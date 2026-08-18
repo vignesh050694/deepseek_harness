@@ -241,6 +241,11 @@
     - id: ui-goal
       name: '@deepseek-ai/dsh-client-ui-goal'
 
+    # User-story surface: the AddStoryDock above the composer records new
+    # stories and lists the durable userStories session projection.
+    - id: ui-user-story
+      name: '@deepseek-ai/dsh-client-ui-user-story'
+
     # Per-message feedback: Like/Dislike plus an optional note in the
     # assistant-message action strip, over the messageFeedback Remote.
     - id: ui-message-feedback

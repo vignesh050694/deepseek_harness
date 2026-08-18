@@ -256,6 +256,9 @@
     - id: goal
       name: '@deepseek-ai/dsh-goal'
 
+    - id: user-story
+      name: '@deepseek-ai/dsh-user-story'
+
     - id: goal-round-driver
       name: '@deepseek-ai/dsh-goal-round-driver'
 
