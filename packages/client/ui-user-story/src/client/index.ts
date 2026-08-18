@@ -107,9 +107,9 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     store: pageStore,
     inject: (actions: PageActions): UserStoryInjected => ({
-      onCreate: async (request) => await controller.create(request),
+      onCreate: async request => await controller.create(request),
       onLoad: () => { void controller.ensure() },
-      onDevelop: async (story) => await developStory(story, () => { actions.close() }),
+      onDevelop: async story => await developStory(story, () => { actions.close() }),
       hooks: { stories: controller },
     }),
   }, UserStoryAction))
@@ -121,9 +121,9 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     store: pageStore,
     inject: (actions: PageActions): UserStoryPageInjected => ({
-      onCreate: async (request) => await controller.create(request),
+      onCreate: async request => await controller.create(request),
       onLoad: () => { void controller.ensure() },
-      onDevelop: async (story) => await developStory(story, () => { actions.close() }),
+      onDevelop: async story => await developStory(story, () => { actions.close() }),
       hooks: { stories: controller },
     }),
   }, UserStoryPage))

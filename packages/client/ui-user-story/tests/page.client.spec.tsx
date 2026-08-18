@@ -39,7 +39,7 @@ function useStoriesOf(view: UserStoryView) {
  * this surface.
  */
 function unusedHook<T>(): SnapshotSelectorHook<T> {
-  return (selector) => selector(undefined as unknown as T)
+  return selector => selector(undefined as unknown as T)
 }
 
 function mount(options: { open?: boolean } = {}) {
