@@ -58,7 +58,7 @@ describe('PartialAccumulator', () => {
 
   it('replaces the accumulated block wholesale on block-end', () => {
     const acc = new PartialAccumulator(1, 0)
-    acc.push(chunk({ type: 'text-delta', index: 0, text: '中间态' }))
+    acc.push(chunk({ type: 'text-delta', index: 0, text: 'Medium间态' }))
     acc.push(chunk({ type: 'block-end', index: 0, block: { type: 'text', text: '定稿全文' } }))
     expect(acc.toPartial().blocks).toEqual([{ kind: 'text', text: '定稿全文' }])
   })
@@ -76,12 +76,12 @@ describe('PartialAccumulator', () => {
   it('compacts sparse indexes into a dense render-order array', () => {
     const acc = new PartialAccumulator(1, 0)
     acc.push(chunk({ type: 'block-start', index: 2, blockType: 'text' }))
-    acc.push(chunk({ type: 'text-delta', index: 2, text: '先到的高位' }))
+    acc.push(chunk({ type: 'text-delta', index: 2, text: '先到的High位' }))
     acc.push(chunk({ type: 'block-start', index: 0, blockType: 'reasoning' }))
     const { blocks } = acc.toPartial()
     expect(blocks).toHaveLength(2) // no undefined holes
     expect(blocks[0]).toEqual({ kind: 'reasoning', text: '' })
-    expect(blocks[1]).toEqual({ kind: 'text', text: '先到的高位' })
+    expect(blocks[1]).toEqual({ kind: 'text', text: '先到的High位' })
   })
 
   it('keeps the snapshot reference stable without changes and swaps it once per mutation', () => {

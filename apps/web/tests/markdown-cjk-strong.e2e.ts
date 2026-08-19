@@ -25,8 +25,8 @@ const DONE = 'CJK_STRONG_DONE'
 const CASES = [
   ['**注意：**内容', '注意：', '注意：内容'],
   ['**Notice:**内容', 'Notice:', 'Notice:内容'],
-  ['**事件中间件（waterfall）**实现', '事件中间件（waterfall）', '事件中间件（waterfall）实现'],
-  ['**事件中间件(waterfall)**实现', '事件中间件(waterfall)', '事件中间件(waterfall)实现'],
+  ['**事件Medium间件（waterfall）**实现', '事件Medium间件（waterfall）', '事件Medium间件（waterfall）实现'],
+  ['**事件Medium间件(waterfall)**实现', '事件Medium间件(waterfall)', '事件Medium间件(waterfall)实现'],
   ['**句号。**后续', '句号。', '句号。后续'],
   ['**Period.**后续', 'Period.', 'Period.后续'],
   ['**提醒！**继续', '提醒！', '提醒！继续'],

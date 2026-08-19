@@ -61,7 +61,7 @@ class DelayedSuccessAdapter extends LlmAdapter {
 
 const SCRIPT: StreamChunk[] = [
   { type: 'block-start', index: 0, blockType: 'text' },
-  { type: 'text-delta', index: 0, text: '  五个字标题  ' },
+  { type: 'text-delta', index: 0, text: '  五个字Title  ' },
   { type: 'finish', reason: { kind: 'stop' } },
 ]
 
@@ -140,7 +140,7 @@ describe('generateSessionTitleWithLlm', () => {
     )
 
     expect(result).toEqual({
-      title: '五个字标题',
+      title: '五个字Title',
       messageSeqs: providerRequest.messages.map(message => message.seq),
       model: { provider: 'current-route', model: 'current-model' },
     })

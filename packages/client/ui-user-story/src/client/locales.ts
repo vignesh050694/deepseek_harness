@@ -3,49 +3,10 @@
 /** Dictionary namespace owned by this plugin. */
 export const NS = 'userStory'
 
-/** Simplified Chinese dictionary (the key-set source of truth). */
-export const zh = {
-  'add.button': '添加用户故事',
-  'add.aria': '添加用户故事',
-  'trigger.label': '用户故事',
-  'trigger.aria': '打开用户故事面板',
-  'panel.title': '用户故事',
-  'panel.close': '关闭',
-  'panel.empty': '还没有用户故事。点击“添加用户故事”开始。',
-  'panel.loading': '加载中…',
-  'panel.error': '加载失败：{message}',
-  'form.title': '标题',
-  'form.title.aria': '故事标题',
-  'form.description': '描述',
-  'form.description.aria': '故事描述',
-  'form.acceptance': '验收标准',
-  'form.acceptance.aria': '验收标准',
-  'form.priority': '优先级',
-  'form.priority.aria': '优先级',
-  'form.status': '状态',
-  'form.status.aria': '状态',
-  'form.submit': '保存',
-  'form.cancel': '取消',
-  'priority.low': '低',
-  'priority.medium': '中',
-  'priority.high': '高',
-  'status.open': '打开',
-  'status.in_progress': '进行中',
-  'status.done': '完成',
-  'story.count': '共 {count} 个用户故事',
-  'develop.button': '开发',
-  'develop.pending': '启动中…',
-  'develop.aria': '针对“{title}”开启新的开发会话',
-  'develop.failed': '启动开发会话失败：{message}',
-  'error.emptyTitle': '标题不能为空',
-  'error.failed': '保存失败：{message}',
-  'empty.none': '还没有用户故事。点击“添加用户故事”开始。',
-} satisfies Record<string, string>
-
 /** The userStory namespace key union. */
-export type UserStoryKey = keyof typeof zh
+export type UserStoryKey = keyof typeof en
 
-/** English dictionary, checked complete against the zh key set. */
+/** English dictionary (the key-set source of truth). */
 export const en = {
   'add.button': 'Add user story',
   'add.aria': 'Add user story',
@@ -82,4 +43,11 @@ export const en = {
   'error.emptyTitle': 'Title cannot be empty',
   'error.failed': 'Failed to save: {message}',
   'empty.none': 'No user stories yet. Click “Add user story” to begin.',
-} satisfies Record<UserStoryKey, string>
+  'destination.label': 'Develop into',
+  'destination.local': 'Local folder',
+  'destination.github': 'GitHub repository',
+  'destination.loading': 'Loading repositories…',
+  'destination.github.disconnected': 'GitHub is not connected; connect it in Settings first.',
+  'destination.github.empty': 'No accessible repositories.',
+  'destination.github.pick': 'Select a repository',
+} satisfies Record<string, string>

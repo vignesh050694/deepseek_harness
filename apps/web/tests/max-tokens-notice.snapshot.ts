@@ -35,7 +35,7 @@ describe('assembled max-tokens turn-end notice', () => {
     mountAssembledApp()
 
     const tree = await screen.findByRole('tree', { name: 'Sessions' }, { timeout: 10_000 })
-    fireEvent.click(await within(tree).findByText('Fixture 历史会话'))
+    fireEvent.click(await within(tree).findByText('Fixture 历史Sessions'))
     // The truncated answer itself stays in the flow: the notice supplements the
     // partial output, it never replaces it.
     await screen.findByText(/条目 3：这一条写到一半被/, undefined, { timeout: 10_000 })
