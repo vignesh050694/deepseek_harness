@@ -1069,6 +1069,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'conversation.session\' (client-ui-conversation), so it exists while that entry is mounted',
     occupants: [
       'client-ui-conversation ChatView id \'chat\'',
+      'client-ui-review ReviewView id \'review\'',
       'client-ui-trajectory TrajectoryView id \'trajectory\'',
       'client-ui-workspace-file-explorer ExplorerView id \'explore\'',
     ],

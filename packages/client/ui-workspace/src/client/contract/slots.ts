@@ -330,9 +330,22 @@ export interface ProjectInfoView {
   setup: ProjectSetupGuideView
 }
 
+/** One workspace's model-derived stack as the Info dialog renders it. */
+export interface ProjectAnalysisView {
+  /** The stack the analyzer found, which may be empty. */
+  technologies: readonly ProjectTechnologyView[]
+  /** Files whose content reached the analyzer. */
+  sampledFiles: number
+  /** Model that produced the answer, which the dialog states beside it. */
+  model: string
+  /** ISO-8601 instant the answer was produced. */
+  generatedAt: string
+}
+
 /**
- * Read one workspace's project info. The verb rejects with a message the
- * dialog renders directly, so the surface never branches on a wire code.
+ * Read one workspace's project info, and derive the stack the read could not
+ * prove. Each verb rejects with a message the dialog renders directly, so the
+ * surface never branches on a wire code.
  */
 export interface ProjectInfoActions {
   /**
@@ -341,6 +354,15 @@ export interface ProjectInfoActions {
    * @returns the info the dialog renders.
    */
   read: (workspaceId: WorkspaceId) => Promise<ProjectInfoView>
+  /**
+   * Derive one workspace's stack with the composed analyzer, which spends a
+   * model request. The dialog asks only for a read that proved no technology
+   * at all, and rejects — with the analyzer's own message — when no analyzer
+   * is composed.
+   * @param workspaceId - Workspace to analyze.
+   * @returns the stack the analyzer found.
+   */
+  analyze: (workspaceId: WorkspaceId) => Promise<ProjectAnalysisView>
 }
 
 /** One workspace's stored digest as the Manage Memory dialog renders it. */

@@ -34,6 +34,9 @@
       "path": "../../feedback/message-feedback"
     },
     {
+      "path": "../../review/adversarial-review"
+    },
+    {
       "path": "../../host/plugin-inventory"
     },
     {

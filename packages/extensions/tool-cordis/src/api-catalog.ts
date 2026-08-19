@@ -82,6 +82,37 @@ export interface TypeApiEntry {
 /** Every harness `ctx.<key>` service, sorted by key. */
 export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
+    key: 'adversarialReview',
+    summary: 'Storage-domain sidecar service over an independent reviewer.',
+    description: 'Storage-domain sidecar service over an independent reviewer. It reads Session history and never appends to a Session log or creates an Agent of its own; the reviewer it dispatches to owns any child agent it needs.',
+    methods: [
+      {
+        signature: 'registerReviewer(reviewer: AdversarialReviewer): () => void',
+        description: 'Contribute one reviewer under its own name. Registering a second reviewer under a name already taken is a composition mistake, not a fallback.',
+        parameters: [{ name: 'reviewer', description: 'the Service Provider to register.' }],
+        returns: 'the registration\'s disposer.',
+      },
+      {
+        signature: '@Remote(\'list\') async list(request: AdversarialReviewListRequest): Promise<AdversarialReviewListResult>',
+        description: 'Read the review history belonging to the current persisted Session lifecycle, newest run first. Runs left by a reused Session id are invisible.',
+        parameters: [{ name: 'request', description: 'the Session to inspect.' }],
+        returns: 'the Session\'s runs or `session-not-found`.',
+      },
+      {
+        signature: '@Remote(\'run\') async run(agent: Agent, request: AdversarialReviewRunRequest): Promise<AdversarialReviewRunResult>',
+        description: 'Examine one Session\'s file changes with the configured reviewer and record the outcome. The run is durable before the reviewer starts, so a reader sees it as under way and a host restart leaves it visible rather than lost.',
+        parameters: [{ name: 'agent', description: 'the reviewed Session\'s agent, used as the reviewer\'s delegation parent.' }, { name: 'request', description: 'what to review and the criteria it claims to satisfy.' }],
+        returns: 'the settled run, or an explicit reason no run was started.',
+      },
+      {
+        signature: '@Remote(\'annotate\') async annotate(request: AdversarialReviewAnnotateRequest): Promise<AdversarialReviewAnnotateResult>',
+        description: 'Record what the reader decided about one finding. The finding\'s text is the reviewer\'s and never changes; only the reader\'s state and note do.',
+        parameters: [{ name: 'request', description: 'the addressed finding and the decision to record.' }],
+        returns: 'the updated finding, or an explicit business failure.',
+      },
+    ],
+  },
+  {
     key: 'agentDefaultModel',
     summary: 'Owns the default model selection independently of any Host or transport.',
     description: 'Owns the default model selection independently of any Host or transport. The composition entry remains usable without a settings provider; when one is mounted, its user layer is read live.',
@@ -1047,10 +1078,28 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the info, or an explicit refusal.',
       },
       {
+        signature: 'registerAnalyzer(analyzer: ProjectInfoAnalyzer): () => void',
+        description: 'Install the composition\'s analyzer: the model-backed stack detection a surface falls back to when the manifest read proves nothing.',
+        parameters: [{ name: 'analyzer', description: 'The analyzer to install.' }],
+        returns: 'the disposer that removes it.',
+      },
+      {
+        signature: 'analyze(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<ProjectAnalysisResult>',
+        description: 'Derive one workspace\'s stack through the registered analyzer. This is the expensive answer — it spends a model request — so the runtime never runs it as part of describe; a surface asks for it when the manifest read reported nothing.\n\nOne analysis runs per workspace at a time: a second caller joins the run already in flight rather than starting a competing one, which is what keeps a reopened dialog from paying twice.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to analyze.' }, { name: 'signal', description: 'Cancellation for the run that this call starts; a joined run keeps its own.' }],
+        returns: 'the analysis, or an explicit refusal.',
+      },
+      {
         signature: '@Remote(\'read\') read(workspaceId: WorkspaceId): Promise<ProjectInfoReadResult>',
         description: 'Describe one workspace for a browser client.',
         parameters: [{ name: 'workspaceId', description: 'Workspace to describe.' }],
         returns: 'the info, or an explicit refusal.',
+      },
+      {
+        signature: '@Remote(\'analyze\') analyzeRemote(workspaceId: WorkspaceId): Promise<ProjectAnalysisResult>',
+        description: 'Derive one workspace\'s stack for a browser client.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to analyze.' }],
+        returns: 'the analysis, or an explicit refusal.',
       },
     ],
   },
@@ -2413,6 +2462,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
 /** Every harness event, sorted by name. */
 export const EVENT_API: readonly EventApiEntry[] = [
   {
+    name: 'adversarial-review/settled',
+    mode: 'emit',
+    signature: '\'adversarial-review/settled\'(review: AdversarialReview): void',
+    summary: 'One review run reached a terminal status and its record is durable.',
+    description: 'One review run reached a terminal status and its record is durable. Emitted after the settled record is committed, so an observer that reads the history sees exactly what this payload carries.',
+    parameters: [{ name: 'review', description: 'the settled run, as `list` would project it.' }],
+  },
+  {
     name: 'agent-loop/config-start-failed',
     mode: 'emit',
     signature: '\'agent-loop/config-start-failed\'(payload: { sessionId: SessionId; error: unknown }): void',
@@ -2875,6 +2932,94 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AdapterRegistrationHandle',
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
+  },
+  {
+    name: 'AdversarialReview',
+    declaration: 'export interface AdversarialReview {\n    readonly reviewId: ReviewId;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId | null;\n    readonly status: ReviewStatus;\n    readonly verdict: ReviewVerdict | null;\n    readonly startedAt: number;\n    readonly endedAt: number | null;\n    readonly reviewer: string;\n    readonly reviewerModel: string | null;\n    readonly failure: string | null;\n    readonly comments: readonly AdversarialReviewComment[];\n    readonly summary: ReviewSummary;\n}',
+  },
+  {
+    name: 'AdversarialReviewAlreadyRunning',
+    declaration: 'export interface AdversarialReviewAlreadyRunning {\n    readonly code: \'already-running\';\n    readonly sessionId: SessionId;\n    readonly reviewId: ReviewId;\n}',
+  },
+  {
+    name: 'AdversarialReviewAnnotateRequest',
+    declaration: 'export interface AdversarialReviewAnnotateRequest {\n    readonly sessionId: SessionId;\n    readonly reviewId: ReviewId;\n    readonly commentId: ReviewCommentId;\n    readonly state: ReviewCommentState;\n    readonly note: string | null;\n}',
+  },
+  {
+    name: 'AdversarialReviewAnnotateResult',
+    declaration: 'export type AdversarialReviewAnnotateResult = AdversarialReviewSuccess<AdversarialReviewComment> | AdversarialReviewRejected<AdversarialReviewSessionNotFound | AdversarialReviewNotFound | AdversarialReviewCommentNotFound | AdversarialReviewNoteTooLarge>;',
+  },
+  {
+    name: 'AdversarialReviewComment',
+    declaration: 'export interface AdversarialReviewComment extends ReviewFinding {\n    readonly commentId: ReviewCommentId;\n    readonly state: ReviewCommentState;\n    readonly note: string | null;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'AdversarialReviewCommentNotFound',
+    declaration: 'export interface AdversarialReviewCommentNotFound {\n    readonly code: \'comment-not-found\';\n    readonly reviewId: ReviewId;\n    readonly commentId: ReviewCommentId;\n}',
+  },
+  {
+    name: 'AdversarialReviewer',
+    declaration: 'export interface AdversarialReviewer {\n    readonly name: string;\n    review(request: AdversarialReviewerRequest): Promise<AdversarialReviewerResult>;\n}',
+  },
+  {
+    name: 'AdversarialReviewerRequest',
+    declaration: 'export interface AdversarialReviewerRequest {\n    readonly parent: Agent;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId | null;\n    readonly changeset: SessionChangeset;\n    readonly acceptanceCriteria: string | null;\n    readonly depth: ReviewDepth;\n    readonly categories: readonly ReviewCategory[];\n    readonly signal: AbortSignal;\n}',
+  },
+  {
+    name: 'AdversarialReviewerResult',
+    declaration: 'export interface AdversarialReviewerResult {\n    readonly findings: readonly ReviewFinding[];\n    readonly reviewerModel: string | null;\n}',
+  },
+  {
+    name: 'AdversarialReviewFailure',
+    declaration: 'export type AdversarialReviewFailure = AdversarialReviewSessionNotFound | AdversarialReviewNotFound | AdversarialReviewCommentNotFound | AdversarialReviewNoReviewer | AdversarialReviewAlreadyRunning | AdversarialReviewNothingToReview | AdversarialReviewNoteTooLarge;',
+  },
+  {
+    name: 'AdversarialReviewListRequest',
+    declaration: 'export interface AdversarialReviewListRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'AdversarialReviewListResult',
+    declaration: 'export type AdversarialReviewListResult = AdversarialReviewSuccess<AdversarialReviewListValue> | AdversarialReviewRejected<AdversarialReviewSessionNotFound>;',
+  },
+  {
+    name: 'AdversarialReviewListValue',
+    declaration: 'export interface AdversarialReviewListValue {\n    readonly reviews: readonly AdversarialReview[];\n}',
+  },
+  {
+    name: 'AdversarialReviewNoReviewer',
+    declaration: 'export interface AdversarialReviewNoReviewer {\n    readonly code: \'no-reviewer\';\n    readonly reviewer: string;\n}',
+  },
+  {
+    name: 'AdversarialReviewNoteTooLarge',
+    declaration: 'export interface AdversarialReviewNoteTooLarge {\n    readonly code: \'note-too-large\';\n    readonly maxBytes: number;\n    readonly actualBytes: number;\n}',
+  },
+  {
+    name: 'AdversarialReviewNotFound',
+    declaration: 'export interface AdversarialReviewNotFound {\n    readonly code: \'review-not-found\';\n    readonly sessionId: SessionId;\n    readonly reviewId: ReviewId;\n}',
+  },
+  {
+    name: 'AdversarialReviewNothingToReview',
+    declaration: 'export interface AdversarialReviewNothingToReview {\n    readonly code: \'nothing-to-review\';\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'AdversarialReviewRejected',
+    declaration: 'export interface AdversarialReviewRejected<E extends AdversarialReviewFailure> {\n    readonly ok: false;\n    readonly error: E;\n}',
+  },
+  {
+    name: 'AdversarialReviewRunRequest',
+    declaration: 'export interface AdversarialReviewRunRequest {\n    readonly messageId: MessageId | null;\n    readonly acceptanceCriteria: string | null;\n}',
+  },
+  {
+    name: 'AdversarialReviewRunResult',
+    declaration: 'export type AdversarialReviewRunResult = AdversarialReviewSuccess<AdversarialReview> | AdversarialReviewRejected<AdversarialReviewSessionNotFound | AdversarialReviewNoReviewer | AdversarialReviewAlreadyRunning | AdversarialReviewNothingToReview>;',
+  },
+  {
+    name: 'AdversarialReviewSessionNotFound',
+    declaration: 'export interface AdversarialReviewSessionNotFound {\n    readonly code: \'session-not-found\';\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'AdversarialReviewSuccess',
+    declaration: 'export interface AdversarialReviewSuccess<T> {\n    readonly ok: true;\n    readonly value: T;\n}',
   },
   {
     name: 'Agent',
@@ -3402,7 +3547,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GenerateOptions',
-    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\' | \'project-memory\';\n}',
+    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\' | \'project-memory\' | \'project-info\';\n}',
   },
   {
     name: 'GenericCallView',
@@ -3881,8 +4026,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PreToolDecision = {\n    kind: \'allow\';\n} | {\n    kind: \'deny\';\n    reason: string;\n} | {\n    kind: \'ask\';\n    reason?: string;\n};',
   },
   {
+    name: 'ProjectAnalysis',
+    declaration: 'export interface ProjectAnalysis extends ProjectAnalysisDraft {\n    readonly workspaceId: WorkspaceId;\n}',
+  },
+  {
+    name: 'ProjectAnalysisDraft',
+    declaration: 'export interface ProjectAnalysisDraft {\n    readonly technologies: readonly ProjectTechnology[];\n    readonly sampledFiles: number;\n    readonly model: string;\n    readonly generatedAt: string;\n}',
+  },
+  {
+    name: 'ProjectAnalysisFailure',
+    declaration: 'export interface ProjectAnalysisFailure {\n    readonly code: \'workspace-not-found\' | \'analyzer-unavailable\' | \'analyze-failed\';\n    readonly message: string;\n}',
+  },
+  {
+    name: 'ProjectAnalysisRequest',
+    declaration: 'export interface ProjectAnalysisRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n    readonly signal: AbortSignal;\n}',
+  },
+  {
+    name: 'ProjectAnalysisResult',
+    declaration: 'export type ProjectAnalysisResult = {\n    readonly ok: true;\n    readonly value: ProjectAnalysis;\n} | {\n    readonly ok: false;\n    readonly error: ProjectAnalysisFailure;\n};',
+  },
+  {
     name: 'ProjectInfo',
     declaration: 'export interface ProjectInfo {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly generatedAt: string;\n    readonly executionTarget: WorkspaceExecutionTarget;\n    readonly repositoryUrl?: string;\n    readonly technologies: readonly ProjectTechnology[];\n    readonly prerequisites: readonly ProjectPrerequisite[];\n    readonly setup: ProjectSetupGuide;\n}',
+  },
+  {
+    name: 'ProjectInfoAnalyzer',
+    declaration: 'export interface ProjectInfoAnalyzer {\n    readonly id: string;\n    analyze(request: ProjectAnalysisRequest): Promise<ProjectAnalysisDraft>;\n}',
   },
   {
     name: 'ProjectInfoFailure',
@@ -4155,6 +4324,54 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ResumeAgentOptions',
     declaration: 'export interface ResumeAgentOptions {\n    readonly resumeSessionId: SessionId;\n    readonly agentOptions?: AgentOptions;\n    readonly signal?: AbortSignal;\n    readonly setup?: AgentSetup;\n}',
+  },
+  {
+    name: 'ReviewCategory',
+    declaration: 'export type ReviewCategory = \'bug\' | \'security\' | \'design\' | \'test\' | \'quality\';',
+  },
+  {
+    name: 'ReviewCategoryCounts',
+    declaration: 'export type ReviewCategoryCounts = Readonly<Record<ReviewCategory, number>>;',
+  },
+  {
+    name: 'ReviewCommentId',
+    declaration: 'export type ReviewCommentId = Branded<\'AdversarialReviewCommentId\'>;',
+  },
+  {
+    name: 'ReviewCommentState',
+    declaration: 'export type ReviewCommentState = \'open\' | \'acknowledged\' | \'fixed\' | \'ignored\';',
+  },
+  {
+    name: 'ReviewDepth',
+    declaration: 'export type ReviewDepth = \'quick\' | \'standard\' | \'deep\';',
+  },
+  {
+    name: 'ReviewFinding',
+    declaration: 'export interface ReviewFinding {\n    readonly filePath: string;\n    readonly startLine: number | null;\n    readonly endLine: number | null;\n    readonly severity: ReviewSeverity;\n    readonly category: ReviewCategory;\n    readonly description: string;\n    readonly recommendation: string;\n}',
+  },
+  {
+    name: 'ReviewId',
+    declaration: 'export type ReviewId = Branded<\'AdversarialReviewId\'>;',
+  },
+  {
+    name: 'ReviewSeverity',
+    declaration: 'export type ReviewSeverity = \'blocker\' | \'critical\' | \'major\' | \'minor\';',
+  },
+  {
+    name: 'ReviewSeverityCounts',
+    declaration: 'export type ReviewSeverityCounts = Readonly<Record<ReviewSeverity, number>>;',
+  },
+  {
+    name: 'ReviewStatus',
+    declaration: 'export type ReviewStatus = \'in-progress\' | \'completed\' | \'failed\' | \'timeout\';',
+  },
+  {
+    name: 'ReviewSummary',
+    declaration: 'export interface ReviewSummary {\n    readonly total: number;\n    readonly open: number;\n    readonly byCategory: ReviewCategoryCounts;\n    readonly bySeverity: ReviewSeverityCounts;\n}',
+  },
+  {
+    name: 'ReviewVerdict',
+    declaration: 'export type ReviewVerdict = \'pass\' | \'changes-requested\';',
   },
   {
     name: 'RpcError',

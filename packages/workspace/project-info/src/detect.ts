@@ -14,11 +14,18 @@ import { parse as parseYaml } from 'yaml'
 import { parse as parseToml } from 'smol-toml'
 import type { ProjectTechCategory, ProjectTechRole, ProjectTechnology } from './types.ts'
 
-/** Section order the result is sorted into; the surface renders it in this order. */
-const CATEGORY_ORDER: readonly ProjectTechCategory[] = ['frontend', 'backend', 'database', 'devtools']
+/**
+ * Section order the result is sorted into; the surface renders it in this
+ * order. Exported because it is also the closed category vocabulary an
+ * analyzer's answer is validated against.
+ */
+export const CATEGORY_ORDER: readonly ProjectTechCategory[] = ['frontend', 'backend', 'database', 'devtools']
 
-/** Role order within one section, most defining first. */
-const ROLE_ORDER: readonly ProjectTechRole[] = [
+/**
+ * Role order within one section, most defining first. Exported because it is
+ * also the closed role vocabulary an analyzer's answer is validated against.
+ */
+export const ROLE_ORDER: readonly ProjectTechRole[] = [
   'language',
   'runtime',
   'framework',
@@ -643,8 +650,21 @@ export function detectTechnologies(files: ReadonlyMap<string, string>): ProjectT
     ...detectContainers(files),
     ...detectPackageManagers(files),
   ]
+  return orderTechnologies(all)
+}
+
+/**
+ * Deduplicate by id and sort into display order: section first, then role,
+ * then name. The first entry with an id keeps its evidence, which is what
+ * makes the detection closest to the code outrank a later one naming the same
+ * technology. An analyzer's entries go through this too, so a model-derived
+ * stack reaches a surface in the same order a manifest-derived one does.
+ * @param entries - Detections in discovery order, duplicates allowed.
+ * @returns the unique entries, ordered for display.
+ */
+export function orderTechnologies(entries: readonly ProjectTechnology[]): ProjectTechnology[] {
   const unique = new Map<string, ProjectTechnology>()
-  for (const entry of all) {
+  for (const entry of entries) {
     if (!unique.has(entry.id)) unique.set(entry.id, entry)
   }
   return [...unique.values()].sort((left, right) => {

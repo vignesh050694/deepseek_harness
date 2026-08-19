@@ -185,3 +185,71 @@ export interface ProjectInfoFailure {
 export type ProjectInfoReadResult =
   | { readonly ok: true; readonly value: ProjectInfo }
   | { readonly ok: false; readonly error: ProjectInfoFailure }
+
+/** What one analyzer run is asked to describe. */
+export interface ProjectAnalysisRequest {
+  /** Workspace being analyzed. */
+  readonly workspaceId: WorkspaceId
+  /** Canonical workspace directory the analyzer reads. */
+  readonly path: string
+  /** Cancellation for the whole run, including its model request. */
+  readonly signal: AbortSignal
+}
+
+/** An analyzer's finished work, before the runtime names the workspace on it. */
+export interface ProjectAnalysisDraft {
+  /** The stack the analyzer reports, each entry naming the file that proves it. */
+  readonly technologies: readonly ProjectTechnology[]
+  /** Files whose content reached the analyzer. */
+  readonly sampledFiles: number
+  /** Model that produced the answer, which the surface states beside it. */
+  readonly model: string
+  /**
+   * ISO-8601 instant the answer was derived. The analyzer stamps it rather
+   * than the runtime, because an analyzer serving an answer it derived
+   * earlier must report when that answer was derived — a surface reading a
+   * serve time would say a stack was identified from a workspace as it is
+   * now, when it was identified from the workspace as it was.
+   */
+  readonly generatedAt: string
+}
+
+/**
+ * One analysis as the runtime returns it: an analyzer's draft with the
+ * workspace it describes named on it.
+ */
+export interface ProjectAnalysis extends ProjectAnalysisDraft {
+  /** Workspace this describes. */
+  readonly workspaceId: WorkspaceId
+}
+
+/**
+ * The analyzer half of project info: a stack derived from the workspace's
+ * files by a model rather than by the manifest signature table. One
+ * composition registers at most one, and the surface asks for it only when
+ * the manifest read reported nothing — a monorepo whose manifests all sit one
+ * directory below the workspace root is exactly that case.
+ */
+export interface ProjectInfoAnalyzer {
+  /** Stable identity, named in the refusal a failed run produces. */
+  readonly id: string
+  /**
+   * Analyze one workspace.
+   * @param request - Workspace to analyze and cancellation for the run.
+   * @returns the stack the analyzer found, which may be empty.
+   */
+  analyze(request: ProjectAnalysisRequest): Promise<ProjectAnalysisDraft>
+}
+
+/** Why an analysis was refused. */
+export interface ProjectAnalysisFailure {
+  /** Closed refusal vocabulary. */
+  readonly code: 'workspace-not-found' | 'analyzer-unavailable' | 'analyze-failed'
+  /** Message a surface renders directly. */
+  readonly message: string
+}
+
+/** One analysis's outcome: the stack, or an explicit refusal. */
+export type ProjectAnalysisResult =
+  | { readonly ok: true; readonly value: ProjectAnalysis }
+  | { readonly ok: false; readonly error: ProjectAnalysisFailure }

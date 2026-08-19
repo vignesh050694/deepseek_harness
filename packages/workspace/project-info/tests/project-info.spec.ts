@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import type { WorkspaceExecutionTarget, WorkspaceId, WorkspaceSource } from '@deepseek-ai/dsh-workspace/types'
+import type { ProjectAnalysisRequest, ProjectInfoAnalyzer, ProjectTechnology } from '../src/types.ts'
 import { ProjectInfoRuntime } from '../src/index.ts'
 
 /** One registered workspace, as much of it as the runtime reads. */
@@ -297,5 +298,181 @@ describe('registry lifetime', () => {
     await fiber.dispose()
     expect(ctx.get('projectInfo')).toBeUndefined()
     await ctx.fiber.dispose()
+  })
+})
+
+describe('the analyzer seam', () => {
+  /** An analyzer that answers with a fixed stack and records every request. */
+  function stubAnalyzer(technologies: ProjectTechnology[] = []) {
+    const seen: ProjectAnalysisRequest[] = []
+    const analyzer: ProjectInfoAnalyzer = {
+      id: 'stub',
+      analyze: async (request) => {
+        seen.push(request)
+        return {
+          technologies,
+          sampledFiles: technologies.length,
+          model: 'stub-model',
+          generatedAt: '2026-08-19T10:00:00.000Z',
+        }
+      },
+    }
+    return { analyzer, seen }
+  }
+
+  it('refuses an analysis when no analyzer is composed', async () => {
+    const path = await seedWorkspace({ 'README.md': '# Demo\n' })
+    const { workspaces, info } = await harness()
+    const id = 'ws-1' as WorkspaceId
+    workspaces.add(id, { path, title: 'Demo', source: { kind: 'local' }, executionTarget: { kind: 'local' } })
+    const result = await info.analyze(id)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('analyzer-unavailable')
+  })
+
+  it('refuses an analysis of a workspace it does not have', async () => {
+    const { info } = await harness()
+    info.registerAnalyzer(stubAnalyzer().analyzer)
+    const result = await info.analyze('ws-missing' as WorkspaceId)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('workspace-not-found')
+  })
+
+  it('names the workspace on the analyzer answer and passes its stamp through', async () => {
+    const path = await seedWorkspace({ 'frontend/package.json': '{}' })
+    const { workspaces, info } = await harness()
+    const id = 'ws-1' as WorkspaceId
+    workspaces.add(id, { path, title: 'Demo', source: { kind: 'local' }, executionTarget: { kind: 'local' } })
+    const { analyzer, seen } = stubAnalyzer([
+      { id: 'vue', name: 'Vue', category: 'frontend', role: 'framework', evidence: 'frontend/package.json' },
+    ])
+    info.registerAnalyzer(analyzer)
+    const result = await info.analyze(id)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.workspaceId).toBe(id)
+    expect(result.value.model).toBe('stub-model')
+    expect(result.value.technologies.map(entry => entry.id)).toEqual(['vue'])
+    // The analyzer's own stamp reaches the caller unchanged: a cached answer
+    // has to report when it was derived, not when it was served.
+    expect(result.value.generatedAt).toBe('2026-08-19T10:00:00.000Z')
+    expect(seen[0]?.path).toBe(path)
+  })
+
+  it('joins a second caller to the analysis already in flight', async () => {
+    const path = await seedWorkspace({ 'frontend/package.json': '{}' })
+    const { workspaces, info } = await harness()
+    const id = 'ws-1' as WorkspaceId
+    workspaces.add(id, { path, title: 'Demo', source: { kind: 'local' }, executionTarget: { kind: 'local' } })
+    const releases: (() => void)[] = []
+    let runs = 0
+    info.registerAnalyzer({
+      id: 'slow',
+      analyze: async () => {
+        runs += 1
+        await new Promise<void>((resolve) => { releases.push(resolve) })
+        return { technologies: [], sampledFiles: 0, model: 'stub-model', generatedAt: '2026-08-19T10:00:00.000Z' }
+      },
+    })
+    const first = info.analyze(id)
+    const second = info.analyze(id)
+    await vi.waitFor(() => { expect(releases.length).toBe(1) })
+    releases[0]?.()
+    expect((await first).ok).toBe(true)
+    expect((await second).ok).toBe(true)
+    expect(runs).toBe(1)
+    // The slot is released with the run, so the next caller starts a new one.
+    const third = info.analyze(id)
+    await vi.waitFor(() => { expect(releases.length).toBe(2) })
+    releases[1]?.()
+    expect((await third).ok).toBe(true)
+    expect(runs).toBe(2)
+  })
+
+  it('reports an analyzer that threw as a refusal naming it', async () => {
+    const path = await seedWorkspace({ 'frontend/package.json': '{}' })
+    const { workspaces, info } = await harness()
+    const id = 'ws-1' as WorkspaceId
+    workspaces.add(id, { path, title: 'Demo', source: { kind: 'local' }, executionTarget: { kind: 'local' } })
+    info.registerAnalyzer({
+      id: 'broken',
+      analyze: () => Promise.reject(new Error('upstream refused')),
+    })
+    const result = await info.analyze(id)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('analyze-failed')
+    expect(result.error.message).toContain("analyzer 'broken'")
+    expect(result.error.message).toContain('upstream refused')
+  })
+
+  it('reports an analyzer that rejected with something other than an error', async () => {
+    const path = await seedWorkspace({ 'frontend/package.json': '{}' })
+    const { workspaces, info } = await harness()
+    const id = 'ws-1' as WorkspaceId
+    workspaces.add(id, { path, title: 'Demo', source: { kind: 'local' }, executionTarget: { kind: 'local' } })
+    info.registerAnalyzer({
+      id: 'broken',
+      // eslint-disable-next-line prefer-promise-reject-errors -- a rejection is not always an Error.
+      analyze: () => Promise.reject('upstream said no'),
+    })
+    const result = await info.analyze(id)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.message).toContain('upstream said no')
+  })
+
+  it('refuses a second analyzer rather than replacing the first', async () => {
+    const { info } = await harness()
+    info.registerAnalyzer(stubAnalyzer().analyzer)
+    expect(() => info.registerAnalyzer({ ...stubAnalyzer().analyzer, id: 'other' }))
+      .toThrow(/already registered/)
+  })
+
+  it('leaves the seam empty again once the registration is disposed', async () => {
+    const path = await seedWorkspace({ 'frontend/package.json': '{}' })
+    const { workspaces, info } = await harness()
+    const id = 'ws-1' as WorkspaceId
+    workspaces.add(id, { path, title: 'Demo', source: { kind: 'local' }, executionTarget: { kind: 'local' } })
+    const dispose = info.registerAnalyzer(stubAnalyzer().analyzer)
+    expect((await info.analyze(id)).ok).toBe(true)
+    dispose()
+    const result = await info.analyze(id)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('analyzer-unavailable')
+  })
+
+  it('leaves a later registration alone when an earlier disposer runs again', async () => {
+    const path = await seedWorkspace({ 'frontend/package.json': '{}' })
+    const { workspaces, info } = await harness()
+    const id = 'ws-1' as WorkspaceId
+    workspaces.add(id, { path, title: 'Demo', source: { kind: 'local' }, executionTarget: { kind: 'local' } })
+    const first = info.registerAnalyzer(stubAnalyzer().analyzer)
+    first()
+    info.registerAnalyzer(stubAnalyzer([
+      { id: 'vue', name: 'Vue', category: 'frontend', role: 'framework', evidence: 'frontend/package.json' },
+    ]).analyzer)
+    first()
+    const result = await info.analyze(id)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.technologies.map(entry => entry.id)).toEqual(['vue'])
+  })
+
+  it('answers the browser Remote with the same analysis', async () => {
+    const path = await seedWorkspace({ 'frontend/package.json': '{}' })
+    const { workspaces, info } = await harness()
+    const id = 'ws-1' as WorkspaceId
+    workspaces.add(id, { path, title: 'Demo', source: { kind: 'local' }, executionTarget: { kind: 'local' } })
+    info.registerAnalyzer(stubAnalyzer([
+      { id: 'vue', name: 'Vue', category: 'frontend', role: 'framework', evidence: 'frontend/package.json' },
+    ]).analyzer)
+    const result = await info.analyzeRemote(id)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.technologies.map(entry => entry.id)).toEqual(['vue'])
   })
 })

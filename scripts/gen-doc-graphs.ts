@@ -222,6 +222,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns local per-assistant-message feedback, lifecycle and target validation, per-item compare-and-set, and the Host unary Remote contract without entering Session history or telemetry.',
   },
   {
+    key: 'adversarialReview',
+    pkg: 'adversarial-review',
+    title: 'Adversarial review',
+    mode: 'seam',
+    implementations: ['adversarial-review-subagent'],
+    consumers: ['session-changeset'],
+    note: 'Registers reviewers, stores each run and its findings in a lifecycle-bound sidecar, and derives the verdict from the severities reported so a reviewer cannot declare work acceptable while reporting blockers against it.',
+  },
+  {
     key: 'sessionChangeset',
     pkg: 'session-changeset',
     title: 'Per-message session changesets',

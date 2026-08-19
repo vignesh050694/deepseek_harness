@@ -165,6 +165,7 @@ export function apply(ctx: ClientContext): void {
       // No projection: the Client view mirrors the Remote reply field for
       // field, so this assignment is itself the check that they agree.
       read: async workspaceId => unwrapReply(await ctx.remote.projectInfo.read(workspaceId)),
+      analyze: async workspaceId => unwrapReply(await ctx.remote.projectInfo.analyze(workspaceId)),
     },
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {
       await ctx.workspaces.insertBefore(workspaceId, beforeWorkspaceId)

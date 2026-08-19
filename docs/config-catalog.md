@@ -86,6 +86,80 @@ Depends on: [`agentCore`](../packages/examples/agent-spine-demo/src/index.ts) ·
 
 Source: [`packages/examples/acp-demo/src/index.ts:39`](../packages/examples/acp-demo/src/index.ts)
 
+<a id="deepseek-aidsh-adversarial-review"></a>
+
+## `@deepseek-ai/dsh-adversarial-review`
+
+Requires: `storageDomain` · `sessionPersistence` · `sessions` · `sessionChangeset`
+
+```ts config-catalog
+/** Required deployment policy for review runs. */
+export interface Config {
+  /** Registry name of the reviewer that examines code; a run fails loud when it is absent. */
+  readonly reviewer: string
+  /** Whole-millisecond deadline for one examination, after which the run is recorded as `timeout`. */
+  readonly timeoutMs: number
+  /** Maximum findings retained from one examination, most severe first. */
+  readonly maxFindings: number
+  /** Maximum runs retained per Session; older runs are dropped once exceeded. */
+  readonly retainRuns: number
+  /** Maximum UTF-8 byte length accepted for one reader note. */
+  readonly maxNoteBytes: number
+  /** How thoroughly the reviewer should work. */
+  readonly depth: ReviewDepth
+  /** Finding categories the reviewer reports; a finding outside them is dropped. */
+  readonly categories: ReviewCategory[]
+  /** Least severe level retained; a finding below it is dropped. */
+  readonly minSeverity: ReviewSeverity
+}
+
+/** How thoroughly a reviewer should work; providers map this to their own effort. */
+export type ReviewDepth = 'quick' | 'standard' | 'deep'
+
+/** What kind of defect a finding reports. */
+export type ReviewCategory = 'bug' | 'security' | 'design' | 'test' | 'quality'
+
+/** How much a finding should block acceptance, most severe first. */
+export type ReviewSeverity = 'blocker' | 'critical' | 'major' | 'minor'
+```
+
+Source: [`packages/review/adversarial-review/src/index.ts:95`](../packages/review/adversarial-review/src/index.ts)
+
+<a id="deepseek-aidsh-adversarial-review-subagent"></a>
+
+## `@deepseek-ai/dsh-adversarial-review-subagent`
+
+Requires: `adversarialReview` · `subagents`
+
+```ts config-catalog
+/** Required deployment policy for the reviewing child. */
+export interface Config {
+  /** Registry name this reviewer registers under on `ctx.adversarialReview`. */
+  reviewerName: string
+  /**
+   * Subagent provider that establishes the child. It must be one whose children
+   * start fresh; a seeding provider would hand the reviewer the conversation it
+   * is supposed to judge from the outside, and the plugin refuses to use one.
+   */
+  subagentProvider: string
+  /**
+   * Tools the child may use, by global tool name. Everything else is removed
+   * from the child's prompt and refuses to execute, which is how read-only
+   * access is enforced rather than merely requested. An unknown name fails loud
+   * at the child's creation.
+   */
+  allowTools: string[]
+  /** Provider route for the reviewer's model requests; empty inherits the parent's route. */
+  provider: string
+  /** Model id for the reviewer's requests; empty inherits the parent's model. */
+  model: string
+  /** Cap on the rendered diff section of the brief, in characters. */
+  maxBriefBytes: number
+}
+```
+
+Source: [`packages/review/adversarial-review-subagent/src/index.ts:45`](../packages/review/adversarial-review-subagent/src/index.ts)
+
 <a id="deepseek-aidsh-agent-default-model"></a>
 
 ## `@deepseek-ai/dsh-agent-default-model`
@@ -1483,7 +1557,44 @@ export interface Config {
 }
 ```
 
-Source: [`packages/workspace/project-info/src/index.ts:48`](../packages/workspace/project-info/src/index.ts)
+Source: [`packages/workspace/project-info/src/index.ts:57`](../packages/workspace/project-info/src/index.ts)
+
+<a id="deepseek-aidsh-project-info-llm"></a>
+
+## `@deepseek-ai/dsh-project-info-llm`
+
+Requires: `projectInfo` · `llm` · `fs`
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /** LLM provider route for the analysis request. */
+  provider: string
+  /** Model on that provider. */
+  model: string
+  /** Directory levels below the workspace root the manifest walk descends. */
+  maxDepth?: number
+  /** Ceiling on manifests one walk collects. */
+  maxManifests?: number
+  /** Ceiling on directories one walk lists, which bounds a workspace of many shallow packages. */
+  maxDirectories?: number
+  /** Ceiling on bytes read from one manifest; a larger file is read truncated. */
+  maxFileBytes?: number
+  /**
+   * UTF-8 byte budget for one request's manifest content. The default of
+   * 200000 is roughly 50000 tokens at this repository's four-characters-per-token
+   * estimate; the cap is enforced in bytes because no tokenizer is available
+   * to the host.
+   */
+  maxInputBytes?: number
+  /** Budget for the whole analysis, walk and model request together. */
+  timeoutMs?: number
+  /** Maximum output tokens for the answer. */
+  maxOutputTokens?: number
+}
+```
+
+Source: [`packages/workspace/project-info-llm/src/index.ts:41`](../packages/workspace/project-info-llm/src/index.ts)
 
 <a id="deepseek-aidsh-project-memory-llm"></a>
 
@@ -3338,6 +3449,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-permission-presets` ([`packages/client/ui-permission-presets/src/index.ts`](../packages/client/ui-permission-presets/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-plan` ([`packages/client/ui-plan/src/index.ts`](../packages/client/ui-plan/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-remote-host` ([`packages/client/ui-remote-host/src/index.ts`](../packages/client/ui-remote-host/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-review` ([`packages/client/ui-review/src/index.ts`](../packages/client/ui-review/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings` ([`packages/client/ui-settings/src/index.ts`](../packages/client/ui-settings/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings-general` ([`packages/client/ui-settings-general/src/index.ts`](../packages/client/ui-settings-general/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings-models` ([`packages/client/ui-settings-models/src/index.ts`](../packages/client/ui-settings-models/src/index.ts))

@@ -6,6 +6,12 @@
  * Dialog-owned state only, and the read runs once per open: the answer
  * describes files on disk that this dialog never edits, so there is nothing
  * for it to re-read after.
+ *
+ * A read that proves no technology at all is the one case that costs more
+ * than a read. A monorepo states its stack one directory below the root,
+ * where the read does not look, so the dialog follows an empty stack with one
+ * analysis — a model request over every manifest the workspace holds — and
+ * says so while it runs.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
@@ -14,8 +20,8 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceId } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
-  ProjectInfoActions, ProjectInfoView, ProjectPrerequisiteView, ProjectSetupStepView, ProjectTechnologyView,
-  WorkspaceBrowserProps,
+  ProjectAnalysisView, ProjectInfoActions, ProjectInfoView, ProjectPrerequisiteView, ProjectSetupStepView,
+  ProjectTechnologyView, WorkspaceBrowserProps,
 } from './contract/slots.ts'
 import type { WorkspaceKey } from './locales.ts'
 import css from './ProjectInfoDialog.module.css'
@@ -156,6 +162,70 @@ function TechCategory({ label, entries, t }: {
   )
 }
 
+/**
+ * The Tech Stack half. A read that proved anything is rendered as it is; only
+ * an empty one reaches the analysis, so a workspace whose root manifests
+ * describe it never waits on a model request and never shows a stack the
+ * model wrote.
+ * @param props.detected - What the manifest read proved.
+ * @param props.analysis - The analyzer's answer, once it has one.
+ * @param props.analyzing - Whether an analysis is running now.
+ * @param props.analysisError - Message of a refused analysis, rendered beside the empty statement.
+ * @param props.t - the browser root's locale seat.
+ * @returns the sections, the progress line, or the statement that nothing was found.
+ */
+function TechStack({ detected, analysis, analyzing, analysisError, t }: {
+  detected: readonly ProjectTechnologyView[]
+  analysis: ProjectAnalysisView | null
+  analyzing: boolean
+  analysisError: string | null
+  t: Translate
+}) {
+  const entries = detected.length > 0 ? detected : analysis?.technologies ?? []
+  if (entries.length === 0) {
+    return (
+      <>
+        {analyzing
+          ? (
+            <div className={css.analyzing}>
+              <span className={css.spinner} aria-hidden="true" />
+              <span>{t('info.analyzing')}</span>
+            </div>
+          )
+          : (
+            <div className={css.empty}>
+              {analysis === null ? t('info.noTechnologies') : t('info.analyzeEmpty')}
+            </div>
+          )}
+        {analysisError !== null && <div className={css.error} role="alert">
+          {t('info.analyzeFailed', { reason: analysisError })}
+        </div>}
+      </>
+    )
+  }
+  return (
+    <>
+      {detected.length === 0 && analysis !== null && (
+        <div className={css.analyzedBy}>
+          {t('info.analyzedBy', {
+            model: analysis.model,
+            files: analysis.sampledFiles,
+            when: stampOf(analysis.generatedAt),
+          })}
+        </div>
+      )}
+      {CATEGORIES.map(category => (
+        <TechCategory
+          key={category.id}
+          label={t(category.label)}
+          entries={entries.filter(entry => entry.category === category.id)}
+          t={t}
+        />
+      ))}
+    </>
+  )
+}
+
 /** One prerequisite row: what the project asks for, and what the machine answered. */
 function PrerequisiteRow({ entry, t }: { entry: ProjectPrerequisiteView; t: Translate }) {
   const expected = entry.constraint ?? t('info.prereq.anyVersion')
@@ -218,6 +288,9 @@ export function ProjectInfoDialog({ target, actions, onClose, t }: {
   const [info, setInfo] = useState<ProjectInfoView | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [analysis, setAnalysis] = useState<ProjectAnalysisView | null>(null)
+  const [analyzing, setAnalyzing] = useState(false)
+  const [analysisError, setAnalysisError] = useState<string | null>(null)
   // Supersedes a read still in flight when the dialog reopens on another
   // workspace, so a slow first read cannot overwrite the second one's answer.
   const readRef = useRef(0)
@@ -236,11 +309,33 @@ export function ProjectInfoDialog({ target, actions, onClose, t }: {
     setLoading(true)
     setInfo(null)
     setError(null)
+    setAnalysis(null)
+    setAnalyzing(false)
+    setAnalysisError(null)
     actionsRef.current.read(workspaceId)
       .then((value) => {
         if (readRef.current !== token) return
         setInfo(value)
         setLoading(false)
+        // The one case a read cannot answer: no manifest at the root proved
+        // anything, which is what a monorepo looks like from up there.
+        if (value.technologies.length > 0) return
+        setAnalyzing(true)
+        actionsRef.current.analyze(workspaceId)
+          .then((derived) => {
+            if (readRef.current !== token) return
+            setAnalysis(derived)
+            setAnalyzing(false)
+          })
+          .catch((cause: unknown) => {
+            if (readRef.current !== token) return
+            // A refused analysis leaves the read's own answer standing: the
+            // dialog states that nothing was detected and why the wider
+            // search did not happen, rather than replacing the whole dialog
+            // with an error.
+            setAnalysisError(messageOf(cause))
+            setAnalyzing(false)
+          })
       })
       .catch((cause: unknown) => {
         if (readRef.current !== token) return
@@ -279,16 +374,13 @@ export function ProjectInfoDialog({ target, actions, onClose, t }: {
 
           <section className={css.section}>
             <h3 className={css.sectionTitle}>{t('info.techStack')}</h3>
-            {info.technologies.length === 0
-              ? <div className={css.empty}>{t('info.noTechnologies')}</div>
-              : CATEGORIES.map(category => (
-                <TechCategory
-                  key={category.id}
-                  label={t(category.label)}
-                  entries={info.technologies.filter(entry => entry.category === category.id)}
-                  t={t}
-                />
-              ))}
+            <TechStack
+              detected={info.technologies}
+              analysis={analysis}
+              analyzing={analyzing}
+              analysisError={analysisError}
+              t={t}
+            />
           </section>
 
           <section className={css.section}>

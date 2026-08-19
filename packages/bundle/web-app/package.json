@@ -44,6 +44,8 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/dsh-adversarial-review": "workspace:^",
+    "@deepseek-ai/dsh-adversarial-review-subagent": "workspace:^",
     "@deepseek-ai/dsh-agent-presets": "workspace:^",
     "@deepseek-ai/dsh-api-remotes": "workspace:^",
     "@deepseek-ai/dsh-app-boot": "workspace:^",
@@ -70,6 +72,7 @@
     "@deepseek-ai/dsh-client-ui-permission-presets": "workspace:^",
     "@deepseek-ai/dsh-client-ui-plan": "workspace:^",
     "@deepseek-ai/dsh-client-ui-remote-host": "workspace:^",
+    "@deepseek-ai/dsh-client-ui-review": "workspace:^",
     "@deepseek-ai/dsh-client-ui-settings": "workspace:^",
     "@deepseek-ai/dsh-client-ui-settings-general": "workspace:^",
     "@deepseek-ai/dsh-client-ui-settings-models": "workspace:^",
@@ -101,6 +104,7 @@
     "@deepseek-ai/dsh-host-workspace-file-explorer": "workspace:^",
     "@deepseek-ai/dsh-message-feedback": "workspace:^",
     "@deepseek-ai/dsh-project-info": "workspace:^",
+    "@deepseek-ai/dsh-project-info-llm": "workspace:^",
     "@deepseek-ai/dsh-project-memory": "workspace:^",
     "@deepseek-ai/dsh-project-memory-context": "workspace:^",
     "@deepseek-ai/dsh-project-memory-llm": "workspace:^",

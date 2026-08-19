@@ -221,14 +221,44 @@ Every read is a fresh read. There is no stored result and no cache: the facts li
 async describe(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<ProjectInfoReadResult>
 
 /**
+ * Install the composition's analyzer: the model-backed stack detection a
+ * surface falls back to when the manifest read proves nothing.
+ * @param analyzer - The analyzer to install.
+ * @returns the disposer that removes it.
+ */
+registerAnalyzer(analyzer: ProjectInfoAnalyzer): () => void
+
+/**
+ * Derive one workspace's stack through the registered analyzer. This is the
+ * expensive answer — it spends a model request — so the runtime never runs
+ * it as part of {@link describe}; a surface asks for it when the manifest
+ * read reported nothing.
+ *
+ * One analysis runs per workspace at a time: a second caller joins the run
+ * already in flight rather than starting a competing one, which is what
+ * keeps a reopened dialog from paying twice.
+ * @param workspaceId - Workspace to analyze.
+ * @param signal - Cancellation for the run that this call starts; a joined run keeps its own.
+ * @returns the analysis, or an explicit refusal.
+ */
+analyze(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<ProjectAnalysisResult>
+
+/**
  * Describe one workspace for a browser client.
  * @param workspaceId - Workspace to describe.
  * @returns the info, or an explicit refusal.
  */
 @Remote('read') read(workspaceId: WorkspaceId): Promise<ProjectInfoReadResult>
+
+/**
+ * Derive one workspace's stack for a browser client.
+ * @param workspaceId - Workspace to analyze.
+ * @returns the analysis, or an explicit refusal.
+ */
+@Remote('analyze') analyzeRemote(workspaceId: WorkspaceId): Promise<ProjectAnalysisResult>
 ```
 
-Source: [`packages/workspace/project-info/src/index.ts:90`](../../packages/workspace/project-info/src/index.ts)
+Source: [`packages/workspace/project-info/src/index.ts:107`](../../packages/workspace/project-info/src/index.ts)
 
 <a id="ctxworkspacefileexplorer--workspacefileexplorer"></a>
 

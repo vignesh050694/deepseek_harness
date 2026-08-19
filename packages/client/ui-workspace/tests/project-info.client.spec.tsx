@@ -12,7 +12,7 @@ import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts
 import { ProjectRowItem } from '../src/client/rows/Rows.tsx'
 import type { GroupNode } from '../src/client/tree.ts'
 import { ProjectInfoDialog } from '../src/client/ProjectInfoDialog.tsx'
-import type { ProjectInfoView } from '../src/client/contract/slots.ts'
+import type { ProjectAnalysisView, ProjectInfoView } from '../src/client/contract/slots.ts'
 import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -57,22 +57,43 @@ function info(overrides: Partial<ProjectInfoView> = {}): ProjectInfoView {
   }
 }
 
+/** One analysis with everything the dialog can render beside a read. */
+function analysis(overrides: Partial<ProjectAnalysisView> = {}): ProjectAnalysisView {
+  return {
+    technologies: [
+      { id: 'fastapi', name: 'FastAPI', category: 'backend', role: 'server-framework', evidence: 'backend/pyproject.toml' },
+    ],
+    sampledFiles: 4,
+    model: 'deepseek/deepseek-v4-flash',
+    generatedAt: '2026-08-19T10:05:00.000Z',
+    ...overrides,
+  }
+}
+
 /** Render the dialog open on one workspace and let its read settle. */
-async function openDialog(value: ProjectInfoView | Error = info()) {
+async function openDialog(
+  value: ProjectInfoView | Error = info(),
+  derived: ProjectAnalysisView | Error | Promise<never> = new Error('project-info: no analyzer is registered'),
+) {
   const read = vi.fn(async () => {
     if (value instanceof Error) throw value
     return value
   })
+  const analyze = vi.fn(async () => {
+    if (derived instanceof Promise) return derived
+    if (derived instanceof Error) throw derived
+    return derived
+  })
   render(
     <ProjectInfoDialog
       target={{ workspaceId: WORKSPACE, title: 'Demo' }}
-      actions={{ read }}
+      actions={{ read, analyze }}
       onClose={() => {}}
       t={t}
     />,
   )
   await waitFor(() => { expect(read).toHaveBeenCalledWith(WORKSPACE) })
-  return read
+  return { read, analyze }
 }
 
 describe('the Info row action', () => {
@@ -222,8 +243,50 @@ describe('the Info dialog', () => {
 
   it('renders nothing while closed', () => {
     const read = vi.fn()
-    render(<ProjectInfoDialog target={null} actions={{ read }} onClose={() => {}} t={t} />)
+    const analyze = vi.fn()
+    render(<ProjectInfoDialog target={null} actions={{ read, analyze }} onClose={() => {}} t={t} />)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(read).not.toHaveBeenCalled()
+    expect(analyze).not.toHaveBeenCalled()
+  })
+})
+
+describe('the Info dialog with nothing detected at the workspace root', () => {
+  it('spends no analysis when the read proved a technology', async () => {
+    const { analyze } = await openDialog()
+    expect(analyze).not.toHaveBeenCalled()
+  })
+
+  it('says the whole workspace is being read while the analysis runs', async () => {
+    // A promise that never settles is the running state itself: what the
+    // reader sees for as long as the model takes.
+    const { analyze } = await openDialog(info({ technologies: [] }), new Promise<never>(() => {}))
+    await waitFor(() => { expect(analyze).toHaveBeenCalledWith(WORKSPACE) })
+    expect(screen.getByText(en['info.analyzing'])).toBeTruthy()
+    expect(screen.queryByText(en['info.noTechnologies'])).toBeNull()
+  })
+
+  it('renders the analyzed stack and states which model produced it', async () => {
+    await openDialog(info({ technologies: [] }), analysis())
+    await waitFor(() => { expect(screen.getByText('FastAPI')).toBeTruthy() })
+    expect(screen.getByText('Detected in backend/pyproject.toml')).toBeTruthy()
+    expect(screen.getByText(/Identified by deepseek\/deepseek-v4-flash from 4 manifest files/)).toBeTruthy()
+    expect(screen.queryByText(en['info.analyzing'])).toBeNull()
+  })
+
+  it('says the analysis found nothing either rather than repeating the read', async () => {
+    await openDialog(info({ technologies: [] }), analysis({ technologies: [] }))
+    await waitFor(() => { expect(screen.getByText(en['info.analyzeEmpty'])).toBeTruthy() })
+  })
+
+  it('keeps the read standing and states why the wider search did not happen', async () => {
+    await openDialog(info({ technologies: [] }), new Error('project-info: no analyzer is registered'))
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent)
+        .toBe('The stack could not be identified with the model: project-info: no analyzer is registered')
+    })
+    // The dialog is still the description it read; only the stack half failed.
+    expect(screen.getByText(en['info.noTechnologies'])).toBeTruthy()
+    expect(screen.getByText('Step 1: Install dependencies')).toBeTruthy()
   })
 })

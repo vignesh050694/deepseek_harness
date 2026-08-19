@@ -23,7 +23,16 @@ import { detectTechnologies } from './detect.ts'
 import { buildSetupGuide } from './setup.ts'
 import { derivePrerequisites, prerequisiteStatus } from './prerequisites.ts'
 import { probeVersions } from './probe.ts'
-import type { ProjectInfo, ProjectInfoFailure, ProjectInfoReadResult, ProjectPrerequisite } from './types.ts'
+import type {
+  ProjectAnalysis,
+  ProjectAnalysisFailure,
+  ProjectAnalysisResult,
+  ProjectInfo,
+  ProjectInfoAnalyzer,
+  ProjectInfoFailure,
+  ProjectInfoReadResult,
+  ProjectPrerequisite,
+} from './types.ts'
 
 export type * from './types.ts'
 export * from './detect.ts'
@@ -77,6 +86,14 @@ function failed(code: ProjectInfoFailure['code'], message: string): { ok: false;
   return Object.freeze({ ok: false as const, error: Object.freeze({ code, message }) })
 }
 
+/** Build a frozen refusal branch of an analysis. */
+function analysisFailed(
+  code: ProjectAnalysisFailure['code'],
+  message: string,
+): { ok: false; error: ProjectAnalysisFailure } {
+  return Object.freeze({ ok: false as const, error: Object.freeze({ code, message }) })
+}
+
 /**
  * The project-info runtime (`ctx.projectInfo`): reads one workspace's
  * manifests and reports the stack they prove, the tools they require, and the
@@ -95,6 +112,12 @@ export class ProjectInfoRuntime extends TypertRemoteService {
   private readonly maxFileBytes: number
   private readonly probeTimeoutMs: number
   private readonly probeEnvironment: boolean
+
+  /** The composition's analyzer, absent until one registers. */
+  private analyzer: ProjectInfoAnalyzer | undefined
+
+  /** Analyses in flight, keyed by workspace, so a second caller joins the first run. */
+  private readonly running = new Map<WorkspaceId, Promise<ProjectAnalysisResult>>()
 
   /**
    * @param ctx - Host context carrying the workspace registry and the filesystem and subprocess seams.
@@ -185,6 +208,79 @@ export class ProjectInfoRuntime extends TypertRemoteService {
   }
 
   /**
+   * Install the composition's analyzer: the model-backed stack detection a
+   * surface falls back to when the manifest read proves nothing.
+   * @param analyzer - The analyzer to install.
+   * @returns the disposer that removes it.
+   */
+  registerAnalyzer(analyzer: ProjectInfoAnalyzer): () => void {
+    if (this.analyzer !== undefined) {
+      throw new Error(
+        `project-info: analyzer '${this.analyzer.id}' is already registered; '${analyzer.id}' cannot replace it`,
+      )
+    }
+    // The seam holds this analyzer for the whole life of the registration:
+    // a second registration is refused above, and the effect's disposer runs
+    // once, so the slot it clears is always the one it filled.
+    const dispose = this.ctx.effect(() => {
+      this.analyzer = analyzer
+      return () => { this.analyzer = undefined }
+    }, 'project-info.registerAnalyzer()')
+    return () => void dispose()
+  }
+
+  /**
+   * Derive one workspace's stack through the registered analyzer. This is the
+   * expensive answer — it spends a model request — so the runtime never runs
+   * it as part of {@link describe}; a surface asks for it when the manifest
+   * read reported nothing.
+   *
+   * One analysis runs per workspace at a time: a second caller joins the run
+   * already in flight rather than starting a competing one, which is what
+   * keeps a reopened dialog from paying twice.
+   * @param workspaceId - Workspace to analyze.
+   * @param signal - Cancellation for the run that this call starts; a joined run keeps its own.
+   * @returns the analysis, or an explicit refusal.
+   */
+  analyze(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<ProjectAnalysisResult> {
+    const joined = this.running.get(workspaceId)
+    if (joined !== undefined) return joined
+    const run = this.runAnalysis(workspaceId, signal).finally(() => {
+      this.running.delete(workspaceId)
+    })
+    this.running.set(workspaceId, run)
+    return run
+  }
+
+  /** One analysis, from the workspace lookup to the stamped result. */
+  private async runAnalysis(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<ProjectAnalysisResult> {
+    const workspace = this.ctx.workspaceRegistry.get(workspaceId)
+    if (workspace === undefined) {
+      return analysisFailed('workspace-not-found', `project-info: no workspace '${workspaceId}'`)
+    }
+    const analyzer = this.analyzer
+    if (analyzer === undefined) {
+      return analysisFailed('analyzer-unavailable', 'project-info: no analyzer is registered')
+    }
+    try {
+      const draft = await analyzer.analyze({
+        workspaceId,
+        path: workspace.path,
+        signal: signal ?? new AbortController().signal,
+      })
+      const analysis: ProjectAnalysis = { workspaceId, ...draft }
+      return Object.freeze({ ok: true as const, value: Object.freeze(analysis) })
+    } catch (error) {
+      return analysisFailed(
+        'analyze-failed',
+        `project-info: analyzer '${analyzer.id}' failed for workspace '${workspaceId}': ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      )
+    }
+  }
+
+  /**
    * Describe one workspace for a browser client.
    * @param workspaceId - Workspace to describe.
    * @returns the info, or an explicit refusal.
@@ -192,6 +288,16 @@ export class ProjectInfoRuntime extends TypertRemoteService {
   @Remote('read')
   read(workspaceId: WorkspaceId): Promise<ProjectInfoReadResult> {
     return this.describe(workspaceId)
+  }
+
+  /**
+   * Derive one workspace's stack for a browser client.
+   * @param workspaceId - Workspace to analyze.
+   * @returns the analysis, or an explicit refusal.
+   */
+  @Remote('analyze')
+  analyzeRemote(workspaceId: WorkspaceId): Promise<ProjectAnalysisResult> {
+    return this.analyze(workspaceId)
   }
 }
 

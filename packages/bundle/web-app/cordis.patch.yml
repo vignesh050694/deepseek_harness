@@ -111,6 +111,38 @@
         gitTimeoutMs: 5000
         gitOutputMaxBytes: 1048576
 
+    # Independent adversarial review of a Session's changes. The seam owns the
+    # durable run history and the Remote face; the reviewer below examines the
+    # code. `reviewer` names which registered reviewer runs, so retiring the
+    # provider row without changing this one fails loud as `no-reviewer`
+    # rather than silently reviewing nothing.
+    - id: adversarial-review
+      name: '@deepseek-ai/dsh-adversarial-review'
+      config:
+        reviewer: subagent
+        timeoutMs: 300000
+        maxFindings: 50
+        retainRuns: 20
+        maxNoteBytes: 4096
+        depth: standard
+        categories: [bug, security, design, test, quality]
+        minSeverity: minor
+
+    # The reviewer itself: one isolated read-only child per examination. It
+    # names its own route rather than inheriting the session default, which is
+    # what makes the reviewing model different from the writing one; retargeting
+    # the product means moving this row with `agent-default-model`. Leaving
+    # provider/model empty is a valid composition and means the same model
+    # reviews its own work.
+    - id: adversarial-review-subagent
+      name: '@deepseek-ai/dsh-adversarial-review-subagent'
+      config:
+        subagentProvider: spawn
+        allowTools: [read, glob, grep]
+        provider: openrouter
+        model: deepseek/deepseek-v4-flash
+        maxBriefBytes: 60000
+
     # Browser Session export: `/export` command plus the shared download dialog.
     - id: session-log-download
       name: '@deepseek-ai/dsh-session-log-export'
@@ -160,6 +192,18 @@
     # manifests, so nothing here is stored and nothing goes stale.
     - id: project-info
       name: '@deepseek-ai/dsh-project-info'
+
+    # The analyzer behind the Info surface's fallback: a workspace whose root
+    # manifests prove nothing — a monorepo states its stack one directory
+    # down — is read whole and identified with one model request. It names its
+    # own route for the same reason the summarizer does: this is a bulk-input
+    # auxiliary call a deployment may want to route elsewhere, so retargeting
+    # the product moves this row with `agent-default-model`.
+    - id: project-info-llm
+      name: '@deepseek-ai/dsh-project-info-llm'
+      config:
+        provider: openrouter
+        model: deepseek/deepseek-v4-flash
 
     - id: session-projection-cache
       name: '@deepseek-ai/dsh-session-projection-cache'
@@ -383,6 +427,11 @@
     # Workspace file explorer: read-only IDE-style file tree and preview.
     - id: ui-workspace-file-explorer
       name: '@deepseek-ai/dsh-client-ui-workspace-file-explorer'
+
+    # Adversarial review dashboard: the verdict, findings, and reader decisions
+    # over the adversarialReview Remote, as a view tab beside the explorer.
+    - id: ui-review
+      name: '@deepseek-ai/dsh-client-ui-review'
 
 # ── the agent plane moves behind agent presets ─────────────────────────────
 #

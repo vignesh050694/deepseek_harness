@@ -6,6 +6,8 @@ What one workspace is built from, and what a newcomer has to run to get it worki
 
 - `describe(workspaceId, signal?)` returns the description, or an explicit refusal (`workspace-not-found`, `read-failed`).
 - `read(workspaceId)` is the same operation for a browser client, over the generated `projectInfo` Remote namespace.
+- `registerAnalyzer(analyzer)` installs the composition's model-backed stack detection and returns the disposer.
+- `analyze(workspaceId, signal?)` runs that analyzer, or refuses (`workspace-not-found`, `analyzer-unavailable`, `analyze-failed`). `analyze` is also the browser client's verb over the same Remote namespace.
 
 Four rules govern a description.
 
@@ -24,6 +26,12 @@ The **technologies** are categorized as `frontend`, `backend`, `database`, and `
 The **prerequisites** are the tools a manifest proves the project needs — Node.js, Python, Go, Rust, Docker — each with the range it declares and how the machine compares: `satisfied`, `mismatch`, `missing`, or `unchecked`.
 
 The **setup guide** carries a source, the derived steps, and a copyable Quick Start block. Guidance has a precedence: an authored `SETUP.md`, `docs/SETUP.md`, or `CONTRIBUTING.md` outranks a README's own "Getting Started" section, which outranks steps deduced from the detected stack. The derived steps are built either way, because the Quick Start block is made of them and an authored document rarely states the run and test commands in a form a surface can copy. A step whose command nothing states is reported with a note saying so rather than filled with a plausible default: a wrong command costs a newcomer more than a missing one.
+
+### The analyzer
+
+A description is derived from a fixed, shallow read, which leaves two workspaces with no stack: a monorepo whose manifests all sit below the root, and a project built on a technology the signature table does not name. `analyze` is the answer to both, and it is a separate verb rather than part of a read because it spends a model request — [`dsh-project-info-llm`](../project-info-llm/README.md) is the analyzer this repository ships, and a composition that mounts none leaves `analyze` refusing with `analyzer-unavailable`.
+
+Three rules govern an analysis. **The runtime never runs it on its own**: `describe` stays a handful of stats, and a surface asks for an analysis only when a description reported no technology at all. **One analysis runs per workspace at a time**: a second caller joins the run in flight and receives its result, which is what keeps a reopened surface from paying twice. **An analyzer stamps its own answer**: a cached answer served later reports when the workspace was read, not when the surface asked. **An analyzer's failure is a refusal, not an exception**: the analyzer's own error message reaches the caller inside `analyze-failed`, and the description the surface already has stands beside it.
 
 ### Constraint comparison
 
@@ -47,8 +55,8 @@ Independent: no operation contributes request tokens, so nothing here can invali
 
 ## Known Limitations and Deferred Work
 
-- **Detection is a fixed signature table** — a technology no table entry names is not reported, however plainly a manifest declares it. Adding one means adding its signature and its evidence file to the read list; there is no way for a deployment to contribute its own.
-- **The read is shallow** — only the listed root paths and `prisma/schema.prisma` are opened, so a monorepo's per-package manifests, a nested service's `docker-compose.yml`, and a Django app's settings module contribute nothing. A workspace whose real stack lives one directory down reports the root's stack only.
+- **Detection is a fixed signature table** — a technology no table entry names is not reported, however plainly a manifest declares it. Adding one means adding its signature and its evidence file to the read list; there is no way for a deployment to contribute its own. A composed analyzer covers this case for a workspace the table finds nothing in, and no other.
+- **The read is shallow** — only the listed root paths and `prisma/schema.prisma` are opened, so a monorepo's per-package manifests, a nested service's `docker-compose.yml`, and a Django app's settings module contribute nothing. A workspace whose real stack lives one directory down reports the root's stack only, and its prerequisites and setup steps are derived from that same empty root read even when an analysis later names its stack.
 - **A declared version is not an installed one** — a technology's version comes from what the manifest declares, not from the lockfile that resolved it or the `node_modules` tree that holds it, so a project pinned to `^18.2.0` and running 18.3.1 reports 18.2.0.
 - **Probes trust `PATH`** — a version comes from whichever binary the spawned process resolves, which is not necessarily the one a person's shell, version manager, or project-local environment would select for the setup commands.
 - **No incremental read** — every read repeats the whole scan and every probe; there is no fingerprint that lets an unchanged workspace skip the work, which is the cost of storing nothing.
