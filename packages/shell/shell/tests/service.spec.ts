@@ -18,6 +18,7 @@ class StubExecutor extends ShellExecutor {
       stdoutMaxBytes: request.stdoutMaxBytes ?? 64_000,
       ...request.signal ? { signal: request.signal } : {},
       sandboxPolicy: request.sandboxPolicy,
+      remote: request.remote,
     }
   }
 

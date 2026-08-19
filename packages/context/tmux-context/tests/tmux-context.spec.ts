@@ -62,6 +62,7 @@ class FakeBash extends ShellExecutor {
       stdoutMaxBytes: request.stdoutMaxBytes ?? 64_000,
       signal: request.signal,
       sandboxPolicy: request.sandboxPolicy,
+      remote: request.remote,
     }
   }
   override async run(spec: ShellExecSpec): Promise<ShellRunResult> {

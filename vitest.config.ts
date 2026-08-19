@@ -82,6 +82,16 @@ const pwshCoverageExclusions = spawnSync(resolvePwshPath(), ['-NoLogo', '-NoProf
       'packages/shell/pwsh-sandbox/src/**/*.ts',
     ]
 
+// storage-postgres' conformance run needs a reachable server, which the suite
+// gates on POSTGRES_TEST_URL exactly as this exemption does — so the package
+// is exempt precisely on the hosts whose suites skip, while CI runs a postgres
+// service and still enforces the full bar. Every statement that does not touch
+// the medium (name validation, teardown, configuration, credential fallback)
+// is still covered by suites that run everywhere.
+const postgresCoverageExclusions = process.env['POSTGRES_TEST_URL'] === undefined
+  ? ['packages/storage/storage-postgres/src/**/*.ts']
+  : []
+
 const testIncludes = [
   'packages/*/*/tests/**/*.spec.{ts,tsx}',
   'apps/*/tests/**/*.spec.ts',
@@ -265,6 +275,7 @@ export default defineConfig({
         ...windowsOnlyCoverageExclusions,
         ...windowsRunnerCoverageExclusions,
         ...pwshCoverageExclusions,
+        ...postgresCoverageExclusions,
       ],
       // 100% or it doesn't merge (docs/testing.md: excessive tests are welcome).
       // Per-file so a well-covered big file can't subsidize a bare one.

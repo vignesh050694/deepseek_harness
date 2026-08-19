@@ -1,7 +1,5 @@
 # Bash Executor
 
-English | [中文](shell.zh.md)
-
 The bash execution seam is split across a Service Definition ([dsh-shell](../../packages/shell/shell), `ctx.shell`), Service Providers ([dsh-bash-local](../../packages/shell/bash-local) and [dsh-bash-sandbox](../../packages/shell/bash-sandbox)), and Consumer ([dsh-tool-bash](../../packages/shell/tool-bash), the `bash` schema). Generic background-job ids, ownership, and controls live in [jobs.md](jobs.md); this seam returns a task-free process handle. Raw process-group mechanics live behind the [subprocess seam](subprocess.md).
 
 Source: [`packages/shell/shell/src/types.ts`](../../packages/shell/shell/src/types.ts)
@@ -62,6 +60,36 @@ interface ShellExecRequest {
   dshEnv?: DshEnvironment | undefined
   /** Fully resolved per-call sandbox policy; sandboxing executors default it. */
   sandboxPolicy?: SandboxExecutionPolicy | undefined
+  /**
+   * The machine this call runs on, resolved by the tool layer from the calling
+   * session. Absent runs locally; a routing executor honors it and every other
+   * executor ignores it, exactly as {@link sandboxPolicy} is inert for an
+   * executor that does not confine.
+   */
+  remote?: ShellRemoteTarget | undefined
+}
+```
+
+```ts type-equiv
+/**
+ * Which machine one run executes on, as the tool layer resolves it from the
+ * calling session.
+ *
+ * Deliberately just an identity and a label: the endpoint, the credential, and
+ * the transport belong to the remote-host domain, which resolves them at
+ * execution time. This seam therefore carries nothing a rendered result, a log
+ * line, or a settings document could leak. The remote-host domain declares a
+ * structurally identical projection of its own, so neither package depends on
+ * the other for the type.
+ *
+ * Absent means the operator's own machine, which is what a composition with no
+ * remote-execution provider always resolves.
+ */
+interface ShellRemoteTarget {
+  /** Opaque id of the remote-host configuration this call routes to. */
+  id: string
+  /** Display name, for the message a failed routed call reports. */
+  name: string
 }
 ```
 
@@ -95,6 +123,8 @@ interface ShellExecSpec {
   dshEnv?: DshEnvironment | undefined
   /** Resolved sandbox policy; ignored by executors that do not confine. */
   sandboxPolicy: SandboxExecutionPolicy | undefined
+  /** Resolved execution target; ignored by executors that do not route. */
+  remote: ShellRemoteTarget | undefined
 }
 ```
 
@@ -266,7 +296,7 @@ abstract run(spec: ShellExecSpec): Promise<ShellRunResult>
 abstract start(spec: ShellExecSpec): ShellProcess
 ```
 
-Source: [`packages/shell/shell/src/index.ts:65`](../../packages/shell/shell/src/index.ts)
+Source: [`packages/shell/shell/src/index.ts:66`](../../packages/shell/shell/src/index.ts)
 
 <a id="ctxshellenv--shellenvregistry"></a>
 

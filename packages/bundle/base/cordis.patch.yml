@@ -60,11 +60,18 @@
 
     # The transport-independent default for Agents created by entry points.
     # Settings may supply a saved selection; consumers read it at creation time.
+    #
+    # This row is also the product's OFFICIAL PROVIDER: the web first-run step
+    # offers a key for whichever route the default names, so retargeting the
+    # product is this row plus the matching adapter route below — never a code
+    # change. Switching to OpenAI is `provider: openai` with a model from that
+    # route (`gpt-5.2`); switching back to the native DeepSeek endpoint is
+    # `provider: deepseek-official` with `deepseek-v4-flash`.
     - id: agent-default-model
       name: '@deepseek-ai/dsh-agent-default-model'
       config:
-        provider: deepseek-official
-        model: deepseek-v4-flash
+        provider: openrouter
+        model: deepseek/deepseek-v4-flash
 
     - id: jobs
       name: '@deepseek-ai/dsh-jobs-local'
@@ -85,15 +92,27 @@
     - id: credentials
       name: '@deepseek-ai/dsh-credentials-local'
 
-    # The pi-ai multi-provider twin, mounted dormant: zero routes (and no extra
-    # models in the picker) until a `llm-pi-ai:` settings section supplies provider
-    # profiles — then those routes register live, keys resolving per request
-    # through their apiKeyEnv references, and drop again when the section empties.
-    # Supplying those profiles is exactly what the web Models page does. Which
+    # The pi-ai multi-provider twin, carrying the shipped `openrouter` route
+    # that `agent-default-model` above defaults to. `openrouter` is a pi-ai
+    # catalog provider, so its endpoint, wire protocol, and model catalog all
+    # come from pi-ai and only the credential reference is stated here; no
+    # secret enters this file, and an unset OPENROUTER_API_KEY is what the web
+    # first-run step prompts for. Retargeting the product at another provider
+    # adds that route here (`openai: { apiKeyEnv: OPENAI_API_KEY }`, or an
+    # OpenAI-compatible gateway declared outright) and points the row above at
+    # it.
+    #
+    # A `llm-pi-ai:` settings section overrides these profiles without a
+    # restart and registers further routes live, dropping them again when it
+    # empties — which is exactly what the web Models page writes. Which
     # adapters exist is composition; which providers run is the user's settings
     # document.
     - id: llm-pi-ai
       name: '@deepseek-ai/dsh-llm-pi-ai'
+      config:
+        providers:
+          openrouter:
+            apiKeyEnv: OPENROUTER_API_KEY
 
     - id: session-persistence-jsonl
       name: '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -255,9 +274,6 @@
 
     - id: goal
       name: '@deepseek-ai/dsh-goal'
-
-    - id: user-story
-      name: '@deepseek-ai/dsh-user-story'
 
     - id: goal-round-driver
       name: '@deepseek-ai/dsh-goal-round-driver'
@@ -446,9 +462,10 @@
     - id: fs-sandbox
       name: '@deepseek-ai/dsh-fs-sandbox'
 
-    # The native DeepSeek adapter. No key or endpoint is inlined: both resolve per
-    # request from the `llm-deepseek:` settings section over this entry, with the
-    # key coming from the credential store below. Thinking defaults are a deployment
-    # choice.
+    # The native DeepSeek adapter, kept mounted beside the pi-ai routes above so
+    # `deepseek-official` stays selectable in the model picker and reachable as a
+    # default. No key or endpoint is inlined: both resolve per request from the
+    # `llm-deepseek:` settings section over this entry, with the key coming from
+    # the credential store below. Thinking defaults are a deployment choice.
     - id: llm-deepseek
       name: '@deepseek-ai/dsh-llm-deepseek'

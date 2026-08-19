@@ -11,6 +11,7 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import WorkspaceRegistry, {
+  RemoteHostId,
   WorkspaceId,
   WorkspaceMoveInvalidError,
   WorkspaceOrderInvalidError,
@@ -129,7 +130,16 @@ function selectiveFailureBackend(
   }
 }
 
-function record(path: string, sessionIds: string[], createdAt = '2026-07-24T00:00:00.000Z'): WorkspaceRecord {
+/**
+ * Media written before a record field existed omit it. `record` builds that
+ * older shape on purpose — every seeded fixture then proves continuously that
+ * the schema defaults upgrade a legacy record on read.
+ */
+type StoredRecord =
+  Omit<WorkspaceRecord, 'source' | 'executionTarget'>
+  & Partial<Pick<WorkspaceRecord, 'source' | 'executionTarget'>>
+
+function record(path: string, sessionIds: string[], createdAt = '2026-07-24T00:00:00.000Z'): StoredRecord {
   return {
     path,
     title: basename(path),
@@ -147,7 +157,7 @@ type StoredDomainState = Omit<WorkspaceDomainState, 'archivedSessionIds'>
   & Partial<Pick<WorkspaceDomainState, 'archivedSessionIds'>>
 
 function storedPool(
-  entries: Array<[string, WorkspaceRecord]>,
+  entries: Array<[string, StoredRecord]>,
   state: StoredDomainState,
 ): MemoryMediaPool {
   const pool = new MemoryMediaPool()
@@ -325,7 +335,7 @@ describe('WorkspaceRegistry lifecycle and bootstrap', () => {
     const second = await makeDir('fallback-second')
     const firstId = WorkspaceId('00000000-0000-4000-8000-000000000020')
     const secondId = WorkspaceId('00000000-0000-4000-8000-000000000021')
-    const entries: Array<[string, WorkspaceRecord]> = [
+    const entries: Array<[string, StoredRecord]> = [
       [secondId, record(second, [], '2026-07-24T00:00:00.000Z')],
       [firstId, record(first, [], '2026-07-24T00:00:00.000Z')],
     ]
@@ -352,15 +362,78 @@ describe('WorkspaceRegistry lifecycle and bootstrap', () => {
 })
 
 describe('WorkspaceRegistry create and lookup', () => {
+  it('records a provisioned origin and keeps it when the path is re-adopted', async () => {
+    const dir = await makeDir('provisioned')
+    const { registry, pool } = await harness()
+    const source = {
+      kind: 'github',
+      fullName: 'octo/hello',
+      remoteUrl: 'https://github.com/octo/hello.git',
+      defaultBranch: 'main',
+    } as const
+    const created = await registry.create(dir, { source })
+    expect(created.source).toEqual(source)
+    expect(storedRecord(pool, created.id).source).toEqual(source)
+    // Re-adoption is idempotent on the record, origin included: the first
+    // registration owns where the directory came from.
+    const reused = await registry.create(dir, { source: { kind: 'local' } })
+    expect(reused).toBe(created)
+    expect(reused.source).toEqual(source)
+  })
+
+  it('defaults a plainly adopted directory, and a record written before the field existed, to a local origin', async () => {
+    const dir = await makeDir('plain')
+    const { registry } = await harness()
+    expect((await registry.create(dir)).source).toEqual({ kind: 'local' })
+
+    const legacyId = WorkspaceId('00000000-0000-4000-8000-0000000000a1')
+    const legacyDir = await makeDir('legacy-origin')
+    const { registry: reopened } = await harness({
+      pool: storedPool([[legacyId, record(legacyDir, [])]], { initialized: true, workspaceIds: [legacyId] }),
+    })
+    expect(reopened.get(legacyId)!.source).toEqual({ kind: 'local' })
+  })
+
+  it('records a remote execution target and keeps it when the path is re-adopted', async () => {
+    const dir = await makeDir('sandboxed')
+    const { registry, pool } = await harness()
+    const executionTarget = {
+      kind: 'sandbox',
+      sandboxId: RemoteHostId('rh1'),
+      sandboxName: 'Dev EC2',
+    } as const
+    const created = await registry.create(dir, { executionTarget })
+    expect(created.executionTarget).toEqual(executionTarget)
+    expect(storedRecord(pool, created.id).executionTarget).toEqual(executionTarget)
+    // Where a Workspace runs is a creation fact like its origin: re-adopting
+    // the path never demotes a sandboxed Workspace to the operator's machine.
+    const reused = await registry.create(dir, { executionTarget: { kind: 'local' } })
+    expect(reused).toBe(created)
+    expect(reused.executionTarget).toEqual(executionTarget)
+  })
+
+  it('defaults a plainly adopted directory, and a record written before the field existed, to local execution', async () => {
+    const dir = await makeDir('plain-execution')
+    const { registry } = await harness()
+    expect((await registry.create(dir)).executionTarget).toEqual({ kind: 'local' })
+
+    const legacyId = WorkspaceId('00000000-0000-4000-8000-0000000000a2')
+    const legacyDir = await makeDir('legacy-execution')
+    const { registry: reopened } = await harness({
+      pool: storedPool([[legacyId, record(legacyDir, [])]], { initialized: true, workspaceIds: [legacyId] }),
+    })
+    expect(reopened.get(legacyId)!.executionTarget).toEqual({ kind: 'local' })
+  })
+
   it('creates newest-first and idempotently reuses a canonical path without retitling', async () => {
     const firstDir = await makeDir('first')
     const secondDir = await makeDir('second')
     const alias = join(base, 'first-link')
     await symlink(firstDir, alias)
     const { registry, pool } = await harness()
-    const first = await registry.create(firstDir, 'Original')
+    const first = await registry.create(firstDir, { title: 'Original' })
     const second = await registry.create(secondDir)
-    const reused = await registry.create(alias, 'Ignored')
+    const reused = await registry.create(alias, { title: 'Ignored' })
     expect(reused).toBe(first)
     expect(first.title).toBe('Original')
     expect(registry.list()).toEqual([second, first])
@@ -373,8 +446,8 @@ describe('WorkspaceRegistry create and lookup', () => {
     const dir = await makeDir('concurrent')
     const { registry, pool } = await harness()
     const [left, right] = await Promise.all([
-      registry.create(dir, 'Winner'),
-      registry.create(dir, 'Loser'),
+      registry.create(dir, { title: 'Winner' }),
+      registry.create(dir, { title: 'Loser' }),
     ])
     expect(left).toBe(right)
     expect(registry.list()).toEqual([left])
@@ -385,8 +458,8 @@ describe('WorkspaceRegistry create and lookup', () => {
     const firstDir = await makeDir('named-first')
     const secondDir = await makeDir('named-second')
     const { registry } = await harness()
-    const first = await registry.create(firstDir, 'Shared')
-    const second = await registry.create(secondDir, 'Shared')
+    const first = await registry.create(firstDir, { title: 'Shared' })
+    const second = await registry.create(secondDir, { title: 'Shared' })
     expect(first.title).toBe('Shared')
     expect(second.title).toBe('Shared')
     expect(registry.list()).toEqual([second, first])

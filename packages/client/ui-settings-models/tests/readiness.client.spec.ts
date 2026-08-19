@@ -2,22 +2,23 @@
 import { describe, expect, it } from 'vitest'
 import type { CredentialView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ModelsSettingsState, ProviderRow } from '../src/client/store.ts'
-import { onboardingReadiness, providerUsable } from '../src/client/store.ts'
+import { onboardingReadiness, onboardingRow, providerUsable } from '../src/client/store.ts'
 
 const missingCredential: CredentialView = { configured: false, writable: true }
 
+/** The route the composed default model names — the one onboarding prompts for. */
 function row(overrides: Partial<ProviderRow> = {}): ProviderRow {
   return {
     entry: {
-      provider: 'deepseek-official',
-      displayName: 'DeepSeek',
-      settingsNs: 'llm-deepseek',
-      settingsPath: [],
+      provider: 'openrouter',
+      displayName: 'OpenRouter',
+      settingsNs: 'llm-pi-ai',
+      settingsPath: ['providers', 'openrouter'],
       active: true,
     },
     configured: true,
     removable: false,
-    apiKeyEnv: 'DEEPSEEK_API_KEY',
+    apiKeyEnv: 'OPENROUTER_API_KEY',
     credential: missingCredential,
     ...overrides,
   }
@@ -49,6 +50,7 @@ function state(overrides: Partial<ModelsSettingsState> = {}): ModelsSettingsStat
     writable: true,
     rows: [row()],
     namespaces: new Map(),
+    defaultProvider: 'openrouter',
     ...overrides,
   }
 }
@@ -71,14 +73,21 @@ describe('onboardingReadiness', () => {
     expect(onboardingReadiness(state({ status: 'idle', rows: [] }))).toEqual({ kind: 'loading' })
     expect(onboardingReadiness(state({ status: 'loading', rows: [] }))).toEqual({ kind: 'loading' })
     expect(onboardingReadiness(state({ rows: [] }))).toEqual({ kind: 'adapter-absent' })
-    expect(onboardingReadiness(state({
-      rows: [row({
-        entry: {
-          ...row().entry,
-          settingsNs: '',
-        },
-      })],
-    }))).toEqual({ kind: 'adapter-absent' })
+    // The default names a route no adapter declares configurable, so the
+    // prompt has no key field to offer and the step steps aside.
+    expect(onboardingReadiness(state({ defaultProvider: 'acme-gateway' })))
+      .toEqual({ kind: 'adapter-absent' })
+    // A host stating no default at all reaches the same place.
+    expect(onboardingReadiness(state({ defaultProvider: null }))).toEqual({ kind: 'adapter-absent' })
+  })
+
+  it('prompts for the route the composed default names, whichever adapter owns it', () => {
+    // Same join, two deployments: the prompt follows agent-default-model
+    // rather than any provider this package names for itself.
+    const rows = [row({ credential: missingCredential }), otherRow({ credential: missingCredential })]
+    expect(onboardingRow(state({ rows }))?.entry.provider).toBe('openrouter')
+    expect(onboardingRow(state({ rows, defaultProvider: 'hfai' }))?.entry.provider).toBe('hfai')
+    expect(onboardingRow(state({ rows, defaultProvider: null }))).toBeUndefined()
   })
 
   it('reports a missing writable effective credential', () => {

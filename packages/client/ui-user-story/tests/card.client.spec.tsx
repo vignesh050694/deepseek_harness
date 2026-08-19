@@ -2,7 +2,7 @@
 /**
  * UserStoryPageBody StoryCard rendering: each recorded story renders as a card
  * carrying the title, a description paragraph only when a description was
- * supplied, an acceptance-criteria paragraph with the "验收标准" label only when
+ * supplied, an acceptance-criteria paragraph with the "Acceptance criteria" label only when
  * criteria were supplied, and a Develop button whose aria-label names the
  * story. The list arrives through the bound useStories selector hook, stubbed
  * here over a fixed view with one described story and one bare story.
@@ -10,15 +10,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
+import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import type { UserStory, UserStoryId } from '@deepseek-ai/dsh-user-story/client'
 import { UserStoryPageBody } from '../src/client/UserStoryAction.tsx'
 import type { UserStoryView } from '../src/client/slots.ts'
-import { zh } from '../src/client/locales.ts'
+import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-const t = makeTranslate(zh, commonZh)
+const t = makeTranslate(en, commonEn)
 
 const withBoth: UserStory = {
   id: 'us-1' as UserStoryId,
@@ -48,11 +48,15 @@ function mount(stories: readonly UserStory[] = [withBoth, bare]) {
   const onCreate = vi.fn(async () => ({ ok: true as const }))
   const onLoad = vi.fn()
   const onDevelop = vi.fn(async () => ({ ok: true as const }))
+  const onGithubStatus = vi.fn(async () => ({ ok: true as const, value: { connected: true as const, account: { login: 'octocat', htmlUrl: 'https://github.com/octocat' } } }))
+  const onGithubRepos = vi.fn(async () => ({ ok: true as const, value: { repos: [] } }))
   render(
     <UserStoryPageBody
       onCreate={onCreate}
       onLoad={onLoad}
       onDevelop={onDevelop}
+      onGithubStatus={onGithubStatus}
+      onGithubRepos={onGithubRepos}
       useStories={useStoriesOf(view)}
       t={t}
     />,
@@ -85,13 +89,13 @@ describe('UserStoryPageBody story card', () => {
     expect(p.tagName).toBe('P')
   })
 
-  it('renders acceptance criteria with the 验收标准 label when defined', () => {
+  it('renders acceptance criteria with the Acceptance criteria label when defined', () => {
     mount()
 
     const paras = Array.from(card('us-1')!.querySelectorAll('p'))
-    const criteria = paras.find(p => p.textContent!.includes('验收标准'))
+    const criteria = paras.find(p => p.textContent.includes('Acceptance criteria'))
     expect(criteria).toBeDefined()
-    expect(criteria!.textContent).toContain('验收标准')
+    expect(criteria!.textContent).toContain('Acceptance criteria')
     expect(criteria!.textContent).toContain('shows an error on bad credentials')
   })
 

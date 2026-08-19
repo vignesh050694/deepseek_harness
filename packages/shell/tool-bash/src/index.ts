@@ -22,8 +22,9 @@ import type {} from '@deepseek-ai/dsh-shell-env'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { ESCALATION_TARGETS, approveEscalation, canonicalPath, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
+import type { RemoteHostService } from '@deepseek-ai/dsh-remote-host'
 import { DSH_ENV_PREFIX } from '@deepseek-ai/dsh-shell'
-import type { ShellRunResult } from '@deepseek-ai/dsh-shell'
+import type { ShellRemoteTarget, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import { processOutcome } from './background.ts'
 import { parseExitStatus, renderProcessRead, renderResult } from './render.ts'
 
@@ -199,6 +200,21 @@ export function apply(ctx: Context, config: Config = {}): void {
   const resolveSandboxPolicy = (exec: ToolExecution): SandboxExecutionPolicy | undefined =>
     sandboxPolicy?.resolve(exec.agent === undefined ? {} : { session: exec.agent.session })
 
+  // Where a call executes is resolved on exactly the terms the sandbox policy
+  // is: only when the composed executor honors the answer, and always from the
+  // calling session, so a workspace configured for a remote sandbox routes
+  // every one of its commands there and every other session stays local. A
+  // composition that advertises routing without the domain that resolves it
+  // would silently run sandboxed work on the operator's machine, so it fails
+  // at tool-plugin load instead.
+  const remoteHosts: RemoteHostService | undefined = ctx.shell.remoteCapable ? ctx.get('remoteHosts') : undefined
+  if (ctx.shell.remoteCapable && remoteHosts === undefined) {
+    throw new Error('tool-bash: the mounted bash executor routes to remote hosts but ctx.remoteHosts is missing')
+  }
+  /** Resolve the machine this call runs on when a routing executor is mounted. */
+  const resolveRemoteTarget = (exec: ToolExecution): ShellRemoteTarget | undefined =>
+    remoteHosts?.resolveForSession(exec.agent?.session)
+
   /**
    * Resolve a sandbox-escalation request through `ctx.approval` BEFORE
    * anything executes, delegating the shared fail-closed sequence (strict
@@ -339,12 +355,14 @@ export function apply(ctx: Context, config: Config = {}): void {
         : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
       const workdir = resolveWorkdir(args.workdir, exec, standingPolicy?.workspaceRoot)
       const dshEnv = ctx.shellEnv.collect(exec)
+      const remote = resolveRemoteTarget(exec)
       const request = {
         command: args.command,
         ...workdir !== undefined ? { workdir } : {},
         ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
         dshEnv,
         ...policy !== undefined ? { sandboxPolicy: policy } : {},
+        ...remote !== undefined ? { remote } : {},
       }
       if (args.run_in_background === true) {
         // Undeclared keys are allowed, so schema omission also needs enforcement.

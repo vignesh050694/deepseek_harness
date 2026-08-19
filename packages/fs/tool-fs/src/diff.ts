@@ -10,14 +10,32 @@ import type { FileDiff } from '@deepseek-ai/dsh-tools'
 /** Context lines shown on each side of an applied hunk. */
 export const DIFF_CONTEXT = 3
 
+/** What one applied `write` or `edit` did to the file it names. */
+export type FsMutationOperation = 'create' | 'update'
+
 /**
- * The `write`/`edit` tools' private `tool/result` `meta` payload: the applied
- * contextual-diff hunks. Attached opaquely (as `unknown`) on the tool result and
- * persisted with the session log — it must be JSON-serializable (the session
- * validates this at `append`), so `presentResult` reproduces the diff card on
- * replay. The producing tool owns and narrows this opaque shape.
+ * The `write`/`edit` tools' `tool/result` `meta` payload: the mutated file,
+ * what happened to it, and the applied contextual-diff hunks. Attached
+ * opaquely (as `unknown`) on the tool result and persisted with the session
+ * log — it must be JSON-serializable (the session validates this at `append`),
+ * so `presentResult` reproduces the diff card on replay. The producing tool
+ * owns and narrows this shape.
+ *
+ * `diffs` is empty for a creation and for an overwrite that changed nothing:
+ * a create's full content is already the `tool/call` arguments, and repeating
+ * it here would store every created file twice in the log. `path` and
+ * `operation` therefore carry the facts a reader cannot recover from `diffs`
+ * alone, and a hunk's `oldText: null` continues to mean a pure insertion
+ * WITHIN a file rather than the creation of one.
  */
-export type FsDiffMeta = { diffs: FileDiff[] }
+export type FsDiffMeta = {
+  /** Backend-resolved path of the mutated file. */
+  path: string
+  /** Whether the call created the file or updated an existing one. */
+  operation: FsMutationOperation
+  /** Applied hunks; empty for a creation or a no-op overwrite. */
+  diffs: FileDiff[]
+}
 
 /**
  * Compute one {@link FileDiff} per hunk between `before` and `after`, each carrying the
@@ -76,4 +94,23 @@ export function diffsFromMeta(meta: unknown): FileDiff[] | undefined {
   const diffs = (meta as Record<string, unknown>).diffs
   if (!Array.isArray(diffs) || diffs.length === 0 || !diffs.every(isFileDiff)) return undefined
   return diffs
+}
+
+/**
+ * Narrow opaque live or replayed result metadata to the mutated file and what
+ * happened to it. Independent of {@link diffsFromMeta} because a creation
+ * carries this record with no hunks at all.
+ * @param meta - result metadata.
+ * @returns the resolved path and operation, or `undefined` for absent or malformed data.
+ */
+export function mutationFromMeta(
+  meta: unknown,
+): { path: string; operation: FsMutationOperation } | undefined {
+  if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return undefined
+  const record = meta as Record<string, unknown>
+  const path = record.path
+  const operation = record.operation
+  if (typeof path !== 'string' || path === '') return undefined
+  if (operation !== 'create' && operation !== 'update') return undefined
+  return { path, operation }
 }

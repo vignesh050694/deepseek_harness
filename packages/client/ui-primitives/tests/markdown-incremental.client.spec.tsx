@@ -224,9 +224,9 @@ describe('freeze dynamics around frontier-sensitive constructs', () => {
 
 describe('multibyte content', () => {
   const CJK_DOC = [
-    '# 标题 🎉',
+    '# Title 🎉',
     '',
-    '这是一段包含 **加粗**、`行内代码` 与表情 😀🚀 的中文段落。',
+    '这是一段包含 **加粗**、`行内代码` 与表情 😀🚀 的Medium文段落。',
     '',
     '- 列表项一 ✅',
     '- 列表项二',
@@ -234,7 +234,7 @@ describe('multibyte content', () => {
     '> 引用一行,带表情 🐟',
     '',
     '```',
-    '中文代码 🎯',
+    'Medium文代码 🎯',
     '```',
     '',
     '| 键 | 值 |',

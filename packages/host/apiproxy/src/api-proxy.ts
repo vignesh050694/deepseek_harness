@@ -18,13 +18,13 @@ import type { ContentBlock, MessageSource } from '@deepseek-ai/dsh-llm'
 import { isAppendSurfaceEvent, isJsonValue } from '@deepseek-ai/dsh-session'
 import type { JsonValue, Session, SessionEvent, SessionEventMap, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
-import { SessionQueryError, type SessionSearchCursor } from '@deepseek-ai/dsh-session-query'
+import { SessionQueryError, type SessionLineageNode, type SessionSearchCursor } from '@deepseek-ai/dsh-session-query'
 import { SubagentError } from '@deepseek-ai/dsh-subagent'
 import type { SubagentListEntry as CatalogSubagentListEntry } from '@deepseek-ai/dsh-subagent'
 import { isUserInvocable } from '@deepseek-ai/dsh-skill'
-import type { Workspace, WorkspaceRecord } from '@deepseek-ai/dsh-workspace'
+import type { Workspace, WorkspaceExecutionTarget, WorkspaceRecord, WorkspaceSource } from '@deepseek-ai/dsh-workspace'
 import {
-  workspaceDomainState, workspaceRecord, WorkspaceId as brandWorkspaceId,
+  workspaceDomainState, workspaceRecord, WorkspaceId as brandWorkspaceId, RemoteHostId as brandRemoteHostId,
   WorkspaceMoveInvalidError, WorkspaceOrderInvalidError, WorkspaceUnknownSessionError,
 } from '@deepseek-ai/dsh-workspace'
 // Type-only: brings the `ctx.tools` Context merge into this program (viewFor reads presenters).
@@ -39,7 +39,7 @@ import type {
   ModelCatalogFailure, ModelProviderGroup,
   ModelReasoning, MuxFrame, PromptContentPart, QuestionResponsePayload, SessionListMetadata, SessionProjectionsBlock, SessionSearchItem,
   QueuedInboxItem, SessionSummary, SettingsNamespaceView, SubagentAddress, JobView, ToolEventView,
-  WorkspaceId, WorkspaceView,
+  WorkspaceExecutionTargetView, WorkspaceId, WorkspaceView,
 } from './api/index.ts'
 import {
   DEFAULT_SESSION_LOG_COMPRESSION_LEVEL,
@@ -98,6 +98,10 @@ import type {
 } from '@deepseek-ai/dsh-user-questions'
 import { UserQuestionError } from '@deepseek-ai/dsh-user-questions'
 import { DirectoryPickerError } from '@deepseek-ai/dsh-host-directory-picker'
+// The value edge narrows explorer rejections to their stable codes; it also
+// resolves `ctx.get('workspaceFileExplorer')`, which stays optional because a
+// deployment may serve the API without mounting the explorer plugin.
+import { FileExplorerError } from '@deepseek-ai/dsh-host-workspace-file-explorer'
 import {
   ApiRemoteSessionNotFound as SessionNotFound,
   ApiRemoteSubagentSessionOwnership as SubagentSessionOwnership,
@@ -601,6 +605,22 @@ function directoryError(error: unknown): RpcError {
   return { code: 'internal', message: error instanceof Error ? error.message : String(error), details: {} }
 }
 
+/** Map an explorer failure onto the wire error vocabulary (unknown throws stay internal). */
+function explorerError(request: RpcRequest<unknown>, error: unknown): RpcResponse<never> {
+  if (error instanceof FileExplorerError) {
+    return err(request, {
+      code: `workspace-explorer-${error.code}`,
+      message: error.message,
+      details: { workspaceId: error.workspaceId, path: error.path },
+    })
+  }
+  return err(request, {
+    code: 'internal',
+    message: error instanceof Error ? error.message : String(error),
+    details: {},
+  })
+}
+
 /** Resolved Agent model and project-directory defaults consumed by the API implementation. */
 export interface ApiProxyDefaults {
   /**
@@ -1041,12 +1061,23 @@ function workspaceNotFound<T>(request: RpcRequest<unknown>, workspaceId: string)
   })
 }
 
+/**
+ * Read one wire execution target into the domain's own spelling. The wire
+ * carries the sandbox id as a plain string; branding it is this boundary's job.
+ */
+function executionTargetOf(view: WorkspaceExecutionTargetView | undefined): WorkspaceExecutionTarget | undefined {
+  if (view === undefined || view.kind === 'local') return view
+  return { kind: 'sandbox', sandboxId: brandRemoteHostId(view.sandboxId), sandboxName: view.sandboxName }
+}
+
 /** Wire projection of one workspace entity (the workspace.* value row). */
 function workspaceView(workspace: Workspace): WorkspaceView {
   return {
     workspaceId: workspace.id,
     path: workspace.path,
     title: workspace.title,
+    source: workspace.source,
+    executionTarget: workspace.executionTarget,
     sessionIds: [...workspace.sessionIds],
     createdAt: workspace.createdAt,
     updatedAt: workspace.updatedAt,
@@ -1060,10 +1091,93 @@ function changedWorkspaceView(workspaceId: string, value: unknown): WorkspaceVie
     workspaceId: workspaceId as WorkspaceId,
     path: record.path,
     title: record.title,
+    source: record.source,
+    executionTarget: record.executionTarget,
     sessionIds: [...record.sessionIds],
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   }
+}
+
+/** Generate a simple Markdown transcript from a JSONL session artifact. */
+function generateSessionMarkdown(content: string): string {
+  const lines = content.split('\n').filter(l => l.trim() !== '')
+  const out: string[] = []
+  const extractText = (blocks: unknown): string => {
+    if (!Array.isArray(blocks)) return ''
+    const texts: string[] = []
+    for (const block of blocks) {
+      if (!block || typeof block !== 'object') continue
+      const b = block as { type?: string; text?: string; content?: unknown }
+      if (b.type === 'text' && typeof b.text === 'string') {
+        texts.push(b.text)
+      } else if (b.type === 'tool-result' && Array.isArray(b.content)) {
+        texts.push(extractText(b.content))
+      }
+    }
+    return texts.filter(t => t).join('\n')
+  }
+  for (const line of lines) {
+    try {
+      const event = JSON.parse(line) as { type?: string; data?: unknown }
+      if (!event.type) continue
+      if (event.type === 'user/message') {
+        const data = event.data as { content?: unknown }
+        const text = extractText(data.content)
+        if (text) {
+          out.push('## User')
+          out.push('')
+          out.push(text)
+          out.push('')
+        }
+      } else if (event.type === 'assistant/message') {
+        const data = event.data as { message?: { content?: unknown }; content?: unknown }
+        const blocks = data.message?.content ?? data.content
+        const text = extractText(blocks)
+        if (text) {
+          out.push('## Assistant')
+          out.push('')
+          out.push(text)
+          out.push('')
+        }
+      } else if (event.type === 'tool/call') {
+        const data = event.data as { name?: string; arguments?: string; callId?: string }
+        if (data.name) {
+          out.push('## Tool Call')
+          out.push('')
+          out.push(`**${data.name}**`)
+          if (data.callId) out.push(`*callId: ${data.callId}*`)
+          if (data.arguments) {
+            out.push('')
+            out.push('```json')
+            out.push(data.arguments)
+            out.push('```')
+          }
+          out.push('')
+        }
+      } else if (event.type === 'tool/result') {
+        const data = event.data as { message?: { content?: unknown }; error?: unknown }
+        const parts = data.message?.content
+        const first = Array.isArray(parts) ? (parts as readonly unknown[])[0] : undefined
+        const blocks = first !== null && typeof first === 'object' ? (first as { content?: unknown }).content : undefined
+        const text = extractText(blocks)
+        if (text) {
+          out.push('## Tool Result')
+          out.push('')
+          out.push(text)
+          out.push('')
+        } else if (data.error) {
+          out.push('## Tool Result (error)')
+          out.push('')
+          out.push(JSON.stringify(data.error))
+          out.push('')
+        }
+      }
+    } catch {
+      // ignore malformed lines
+    }
+  }
+  return out.join('\n')
 }
 
 /**
@@ -1675,12 +1789,27 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     return agent
   }
 
-  /** Resolve or create one path while holding the Host's workspace-create chain. */
-  function ensureWorkspace(path: string): Promise<{ workspace: Workspace; created: boolean }> {
+  /**
+   * Resolve or create one path while holding the Host's workspace-create
+   * chain. `source` records where a newly provisioned directory came from and
+   * `executionTarget` where its commands run; an already registered path keeps
+   * both facts its first registration recorded.
+   */
+  function ensureWorkspace(
+    path: string,
+    source?: WorkspaceSource,
+    executionTarget?: WorkspaceExecutionTarget,
+  ): Promise<{ workspace: Workspace; created: boolean }> {
     const operation = workspaceCreationChain.then(async () => {
       const existing = await ctx.workspaceRegistry.resolveByPath(path)
       if (existing !== undefined) return { workspace: existing, created: false }
-      return { workspace: await ctx.workspaceRegistry.create(path), created: true }
+      return {
+        workspace: await ctx.workspaceRegistry.create(path, {
+          ...source === undefined ? {} : { source },
+          ...executionTarget === undefined ? {} : { executionTarget },
+        }),
+        created: true,
+      }
     })
     workspaceCreationChain = operation.then(() => undefined, () => undefined)
     return operation
@@ -2748,9 +2877,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       },
 
       async create(request) {
-        const { path } = request.payload
+        const { path, source, executionTarget } = request.payload
         try {
-          const { workspace, created } = await ensureWorkspace(path)
+          const { workspace, created } = await ensureWorkspace(path, source, executionTargetOf(executionTarget))
           return ok(request, { workspace: workspaceView(workspace), created })
         } catch (error: unknown) {
           // The registry rejects a path that does not resolve to an existing
@@ -2857,6 +2986,36 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           })
         }
         return ok(request, { archivedSessionIds: [...ctx.workspaceRegistry.archivedSessionIds] })
+      },
+
+      listFiles(request, signal) {
+        const { workspaceId, path } = request.payload
+        const explorer = ctx.get('workspaceFileExplorer')
+        if (explorer === undefined) {
+          return Promise.resolve(err(request, {
+            code: 'internal',
+            message: 'workspace file explorer service is not available',
+            details: {},
+          }))
+        }
+        return explorer.listEntries(brandWorkspaceId(workspaceId), path ?? '', signal)
+          .then(result => ok(request, { entries: result.entries, truncated: result.truncated }))
+          .catch((error: unknown) => explorerError(request, error))
+      },
+
+      readFile(request, signal): Promise<RpcResponse<{ content: string; encoding: 'utf8' | 'base64'; mediaType?: string; size: number; truncated: boolean }>> {
+        const { workspaceId, path } = request.payload
+        const explorer = ctx.get('workspaceFileExplorer')
+        if (explorer === undefined) {
+          return Promise.resolve(err(request, {
+            code: 'internal',
+            message: 'workspace file explorer service is not available',
+            details: {},
+          }))
+        }
+        return explorer.readFile(brandWorkspaceId(workspaceId), path, signal)
+          .then(result => ok(request, result))
+          .catch((error: unknown) => explorerError(request, error)) as Promise<RpcResponse<{ content: string; encoding: 'utf8' | 'base64'; mediaType?: string; size: number; truncated: boolean }>>
       },
     },
 
@@ -3627,6 +3786,70 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             },
           },
         )
+      },
+      async sessionMarkdown(request, signal) {
+        const deps = sessionLogExportDeps(ctx)
+        if (deps.sessionPersistence === undefined) {
+          return new Response('session markdown export is unavailable: missing session-persistence service', { status: 500 })
+        }
+        if (!deps.sessionPersistence.supportsRawArtifacts) {
+          return new Response('session markdown export is unavailable: the persistence backend does not expose per-session raw artifacts', { status: 501 })
+        }
+        let root: SessionRawArtifact | undefined
+        try {
+          await flushLiveSessionLog(deps, request.sessionId, signal)
+          root = await deps.sessionPersistence.readRaw(request.sessionId, signal)
+          signal.throwIfAborted()
+        } catch {
+          signal.throwIfAborted()
+          return new Response('session markdown export failed to prepare the stored artifact', { status: 500 })
+        }
+        if (root === undefined) {
+          return new Response('session not found', { status: 404 })
+        }
+        const parts: string[] = []
+        parts.push(`# Conversation ${String(request.sessionId)}`)
+        parts.push('')
+        parts.push(generateSessionMarkdown(root.content))
+        if (request.includeDescendants) {
+          if (deps.sessionQuery === undefined) {
+            return new Response('session markdown export requires session-query service for descendants', { status: 500 })
+          }
+          try {
+            const lineage = await deps.sessionQuery.traceSession(request.sessionId, signal)
+            signal.throwIfAborted()
+            const visited = new Set<SessionId>()
+            const stack: SessionLineageNode[] = [...lineage.descendants]
+            while (stack.length > 0) {
+              signal.throwIfAborted()
+              const node = stack.pop()
+              if (node === undefined) break
+              const sid = node.session.header.id
+              if (visited.has(sid)) continue
+              visited.add(sid)
+              await flushLiveSessionLog(deps, sid, signal)
+              const raw = await deps.sessionPersistence.readRaw(sid, signal)
+              signal.throwIfAborted()
+              if (raw) {
+                parts.push('')
+                parts.push(`# Session ${sid}`)
+                parts.push('')
+                parts.push(generateSessionMarkdown(raw.content))
+              }
+              stack.push(...node.descendants)
+            }
+          } catch {
+            signal.throwIfAborted()
+            return new Response('session markdown export failed to collect descendants', { status: 500 })
+          }
+        }
+        const markdown = parts.join('\n')
+        return new Response(markdown, {
+          headers: {
+            'content-type': 'text/markdown; charset=utf-8',
+            'content-disposition': `attachment; filename="dsh-session-${String(request.sessionId).replace(/[^A-Za-z0-9_-]/g, '_')}.md"`,
+          },
+        })
       },
     },
 

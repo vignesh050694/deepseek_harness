@@ -9,16 +9,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
+import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import type { SessionListState, WorkspaceListState } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { UserStoryView } from '../src/client/slots.ts'
 import { UserStoryPage } from '../src/client/UserStoryPage.tsx'
-import { zh } from '../src/client/locales.ts'
+import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-const t = makeTranslate(zh, commonZh)
+const t = makeTranslate(en, commonEn)
 
 /** The empty story view the page body renders against (no stories). */
 const emptyView: UserStoryView = { status: 'ready', stories: [], error: null }
@@ -51,6 +51,8 @@ function mount(options: { open?: boolean } = {}) {
       onCreate={vi.fn()}
       onLoad={vi.fn()}
       onDevelop={vi.fn()}
+      onGithubStatus={vi.fn()}
+      onGithubRepos={vi.fn()}
       useSessions={unusedHook<SessionListState>()}
       useWorkspaces={unusedHook<WorkspaceListState>()}
       useStories={useStoriesOf(emptyView)}

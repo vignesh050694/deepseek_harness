@@ -1,4 +1,4 @@
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -36,11 +36,55 @@ async function bench() {
     create, startSession, rename, insertSessionBefore,
   } as never)
   ctx.provide('sessions', { open, clear, search, searchResultLimit: 20, binding, fork } as never)
+  // The generated Remote namespaces mount as dotted cordis sub-services under
+  // a 'remote' Service base, so the dotted inject name resolves structurally.
+  class RemoteService extends Service {
+    constructor(serviceCtx: Context) {
+      super(serviceCtx, 'remote')
+    }
+  }
+  new RemoteService(ctx)
+  const digest = {
+    workspaceId: 'ws', digest: '# Memory', status: 'ok' as const,
+    generatedAt: '2026-08-19T00:00:00.000Z', checkedAt: '2026-08-19T00:00:00.000Z',
+    scanFingerprint: 'scan-1', sampledFiles: 4, totalFiles: 9, source: 'generated' as const,
+  }
+  const memoryRead = vi.fn(async () => ({ ok: true as const, value: { ok: true as const, value: digest } }))
+  const memorySave = vi.fn(async (_id: string, text: string) => ({
+    ok: true as const,
+    value: { ok: true as const, value: { ...digest, digest: text, source: 'user' as const } },
+  }))
+  const memoryRefresh = vi.fn(async () => ({
+    ok: true as const,
+    value: { ok: true as const, value: { digest, regenerated: true } },
+  }))
+  ctx.provide('remote.projectMemory', { read: memoryRead, save: memorySave, refresh: memoryRefresh })
+  const info = {
+    workspaceId: 'ws', path: '/projects/demo', title: 'Demo',
+    generatedAt: '2026-08-19T00:00:00.000Z',
+    executionTarget: { kind: 'local' as const },
+    technologies: [{
+      id: 'react', name: 'React', category: 'frontend' as const, role: 'framework',
+      version: '18.2.0', evidence: 'package.json',
+    }],
+    prerequisites: [{
+      id: 'node', name: 'Node.js', constraint: '>=18.0.0', evidence: 'package.json',
+      detectedVersion: '22.19.0', status: 'satisfied' as const,
+    }],
+    setup: {
+      source: { kind: 'derived' as const },
+      steps: [{ id: 'install', title: 'Install dependencies', commands: ['pnpm install'] }],
+      quickStart: '# Install dependencies\npnpm install',
+    },
+  }
+  const infoRead = vi.fn(async () => ({ ok: true as const, value: { ok: true as const, value: info } }))
+  ctx.provide('remote.projectInfo', { read: infoRead })
   const locale = new LocaleRuntime(ctx)
   ctx.provide('locale', locale)
   return {
     ctx, slots: ctx.get('slots') as SlotRegistry, locale, create, startSession, rename,
     insertSessionBefore, open, clear, search, renameSession, binding, fork,
+    memoryRead, memorySave, memoryRefresh, infoRead, info,
   }
 }
 
@@ -54,7 +98,9 @@ function declare(slots: SlotRegistry, ...names: HoleName[]): () => void {
 
 describe('ui-workspace apply', () => {
   it('declares the services it drives', () => {
-    expect(inject).toEqual(['slots', 'sessions', 'workspaces', 'locale'])
+    expect(inject).toEqual([
+      'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.projectMemory', 'remote.projectInfo',
+    ])
   })
 
   it('registers browser and pickers for declarations arriving before or after apply', async () => {
@@ -65,7 +111,7 @@ describe('ui-workspace apply', () => {
     // Copy rides the standard locale seat: the entry declares the namespace
     // and apply registered both dictionaries.
     expect(before.slots.entries('sidebar.workspaces')[0]!.locale).toBe('workspace')
-    expect(before.locale.bind('workspace')('session.new')).toBe('新会话')
+    expect(before.locale.bind('workspace')('session.new')).toBe('New Session')
 
     const after = await bench()
     await after.ctx.plugin({ inject: [...inject], apply }).await()
@@ -115,6 +161,42 @@ describe('ui-workspace apply', () => {
     expect(b.create).toHaveBeenCalledWith({ path: '/tmp/project' })
   })
 
+  it('declares the two GitHub-flow holes and reports their occupancy per surface', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces', 'conversation.hero.workspace')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    expect(b.slots.spec('sidebar.workspaces.githubFlow')).toMatchObject({ kind: 'single' })
+    expect(b.slots.spec('conversation.hero.workspace.githubFlow')).toMatchObject({ kind: 'single' })
+
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    const picker = (b.slots.entries('conversation.hero.workspace')[0]!.inject as () => WorkspacePickerInjected)()
+    expect(browser.hooks.githubFlow.getSnapshot()).toBe(false)
+    const dispose = b.slots.register({ name: 'sidebar.workspaces.githubFlow' } as never, () => null)
+    // Each surface reports only its own hole, and the two sources stay
+    // independent of each other.
+    expect(browser.hooks.githubFlow.getSnapshot()).toBe(true)
+    expect(browser.hooks.directoryFlow.getSnapshot()).toBe(false)
+    expect(picker.hooks.githubFlow.getSnapshot()).toBe(false)
+    dispose()
+    expect(browser.hooks.githubFlow.getSnapshot()).toBe(false)
+  })
+
+  it('sends a provisioned origin through the create callback of either surface', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces', 'conversation.hero.workspace')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const source = {
+      kind: 'github' as const,
+      fullName: 'octocat/hello',
+      remoteUrl: 'https://github.com/octocat/hello.git',
+      defaultBranch: 'main',
+    }
+
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    await browser.createWorkspace({ path: '/repos/octocat/hello', source })
+    expect(b.create).toHaveBeenCalledWith({ path: '/repos/octocat/hello', source })
+  })
+
   it('declares the two directory-flow holes and reports their occupancy per surface', async () => {
     const b = await bench()
     declare(b.slots, 'sidebar.workspaces', 'conversation.hero.workspace')
@@ -162,5 +244,86 @@ describe('ui-workspace apply', () => {
     expect(b.slots.entries('sidebar.workspaces')).toHaveLength(0)
     expect(b.slots.entries('conversation.hero.workspace')).toHaveLength(0)
     // expect(b.slots.entries('conversation.empty.workspace')).toHaveLength(0)
+  })
+})
+
+describe('ui-workspace project-memory actions', () => {
+  it('flattens the Remote reply into the dialog view', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+
+    const view = await browser.projectMemory?.read('ws' as never)
+
+    expect(b.memoryRead).toHaveBeenCalledWith('ws')
+    expect(view).toEqual({
+      digest: '# Memory',
+      generatedAt: '2026-08-19T00:00:00.000Z',
+      source: 'generated',
+      sampledFiles: 4,
+      totalFiles: 9,
+    })
+  })
+
+  it('reads a workspace with no digest as absence', async () => {
+    const b = await bench()
+    b.memoryRead.mockResolvedValue({ ok: true as const, value: { ok: true as const, value: null } } as never)
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+
+    await expect(browser.projectMemory?.read('ws' as never)).resolves.toBeNull()
+  })
+
+  it('sends the edited text and returns the digest now in force', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+
+    const view = await browser.projectMemory?.save('ws' as never, '# Written by hand')
+
+    expect(b.memorySave).toHaveBeenCalledWith('ws', '# Written by hand')
+    expect(view?.digest).toBe('# Written by hand')
+    expect(view?.source).toBe('user')
+  })
+
+  it('unwraps the regenerated digest out of the refresh result', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+
+    const view = await browser.projectMemory?.regenerate('ws' as never)
+
+    expect(b.memoryRefresh).toHaveBeenCalledWith('ws')
+    expect(view?.digest).toBe('# Memory')
+  })
+
+  it('rejects with the business message when the service refuses', async () => {
+    const b = await bench()
+    b.memoryRefresh.mockResolvedValue({
+      ok: true as const,
+      value: { ok: false as const, error: { code: 'provider-unavailable', message: 'no summarizer provider is composed' } },
+    } as never)
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+
+    await expect(browser.projectMemory?.regenerate('ws' as never))
+      .rejects.toThrow('no summarizer provider is composed')
+  })
+
+  it('rejects with the carrier message when the wire refuses', async () => {
+    const b = await bench()
+    b.memoryRead.mockResolvedValue({
+      ok: false as const, error: { code: 'TRANSPORT', message: 'connection lost' },
+    } as never)
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+
+    await expect(browser.projectMemory?.read('ws' as never)).rejects.toThrow('connection lost')
   })
 })

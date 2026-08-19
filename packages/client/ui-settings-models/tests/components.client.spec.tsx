@@ -147,6 +147,16 @@ function scriptedFace(overrides: {
   const set = overrides.set ?? vi.fn(() => Promise.resolve(ok({})))
   const unset = overrides.unset ?? vi.fn(() => Promise.resolve(ok({})))
   const face = {
+    host: {
+      describe: () => Promise.resolve(ok({
+        version: '0.0.1',
+        cwd: '/tmp',
+        provider: 'deepseek-official',
+        model: 'deepseek-v4-flash',
+        attachedSessions: 0,
+        canOpenPath: false,
+      })),
+    },
     llm: {
       providers: vi.fn(() => Promise.resolve(ok({
         providers: [

@@ -36,6 +36,9 @@
       "path": "../../user-story/user-story"
     },
     {
+      "path": "../../github/github"
+    },
+    {
       "path": "../../runtime-diagnostics/invariants"
     }
   ]

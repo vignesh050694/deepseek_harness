@@ -32,7 +32,9 @@ type UserStoryPageProps =
  * @param props - composed slot props (page store + injected face + locale).
  * @returns the page element tree, or null when closed.
  */
-export function UserStoryPage({ useStore, actions, onCreate, onLoad, onDevelop, useStories, t }: UserStoryPageProps) {
+export function UserStoryPage({
+  useStore, actions, onCreate, onLoad, onDevelop, onGithubStatus, onGithubRepos, useStories, t,
+}: UserStoryPageProps) {
   const open = useStore(s => s.open)
 
   // Escape closes the page; the listener lives only while open.
@@ -61,7 +63,15 @@ export function UserStoryPage({ useStore, actions, onCreate, onLoad, onDevelop, 
         <h1 className={css.title}>{t('panel.title')}</h1>
       </header>
       <main className={css.content}>
-        <UserStoryPageBody onCreate={onCreate} onLoad={onLoad} onDevelop={onDevelop} useStories={useStories} t={t} />
+        <UserStoryPageBody
+          onCreate={onCreate}
+          onLoad={onLoad}
+          onDevelop={onDevelop}
+          onGithubStatus={onGithubStatus}
+          onGithubRepos={onGithubRepos}
+          useStories={useStories}
+          t={t}
+        />
       </main>
     </div>
   )

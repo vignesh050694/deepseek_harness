@@ -366,6 +366,26 @@ export interface Config {
 
 Source: [`packages/shell/bash-local/src/index.ts:41`](../packages/shell/bash-local/src/index.ts)
 
+<a id="deepseek-aidsh-bash-remote"></a>
+
+## `@deepseek-ai/dsh-bash-remote`
+
+Requires: `subprocess` · `sandbox` · `sandboxPolicy` · `remoteHosts`
+
+```ts config-catalog
+/**
+ * Plugin config: the local executor's knobs, verbatim. Where a session's
+ * commands run is per-workspace durable state, not a deployment constant, and
+ * how to reach a machine is the remote-host configuration's — so neither is
+ * here.
+ */
+export type Config = LocalConfig
+```
+
+Depends on: [`LocalConfig`](#deepseek-aidsh-bash-local)
+
+Source: [`packages/remote-host/bash-remote/src/index.ts:41`](../packages/remote-host/bash-remote/src/index.ts)
+
 <a id="deepseek-aidsh-bash-sandbox"></a>
 
 ## `@deepseek-ai/dsh-bash-sandbox`
@@ -624,6 +644,48 @@ Depends on: [`LocalConfig`](#deepseek-aidsh-fs-local)
 
 Source: [`packages/fs/fs-sandbox/src/index.ts:49`](../packages/fs/fs-sandbox/src/index.ts)
 
+<a id="deepseek-aidsh-github"></a>
+
+## `@deepseek-ai/dsh-github`
+
+Requires: `credentials` · `subprocess`
+
+```ts config-catalog
+/** Deployment configuration for the GitHub integration. */
+export interface Config {
+  /**
+   * GitHub OAuth App client id. Absent or empty disables the feature: status
+   * reports disconnected and every per-operation call fails with
+   * `GITHUB_NOT_CONFIGURED`. Required once a deployment opts in.
+   */
+  clientId?: string
+  /** OAuth scope string; defaults to `repo`. */
+  scope?: string
+  /** Directory repos are cloned under; defaults to `<harness home>/repos`. */
+  cloneRoot?: string
+  /** Harness home used when `cloneRoot` is omitted. */
+  dshHome?: string
+  /** Whole-millisecond cap on one GitHub HTTP request. */
+  httpTimeoutMs?: number
+  /** Whole-millisecond cap on one clone. */
+  cloneTimeoutMs?: number
+  /** Endpoint overrides for a proxied deployment or a test double. */
+  endpoints?: Partial<GithubEndpoints>
+}
+
+/** The three GitHub endpoints the integration talks to. */
+export interface GithubEndpoints {
+  /** Device-code request endpoint (`https://github.com/login/device/code`). */
+  deviceCodeUrl: string
+  /** Token-poll endpoint (`https://github.com/login/oauth/access_token`). */
+  tokenUrl: string
+  /** REST API base (`https://api.github.com`). */
+  apiBaseUrl: string
+}
+```
+
+Source: [`packages/github/github/src/index.ts:84`](../packages/github/github/src/index.ts)
+
 <a id="deepseek-aidsh-goal"></a>
 
 ## `@deepseek-ai/dsh-goal`
@@ -800,6 +862,26 @@ export interface Config {
 ```
 
 Source: [`packages/host/webserver/src/index.ts:45`](../packages/host/webserver/src/index.ts)
+
+<a id="deepseek-aidsh-host-workspace-file-explorer"></a>
+
+## `@deepseek-ai/dsh-host-workspace-file-explorer`
+
+Requires: `fs` · `workspaceRegistry`
+
+```ts config-catalog
+/** Validated plugin configuration. */
+export interface Config {
+  /** Complete-result bound of one listing level; see {@link WorkspaceFileExplorer}. */
+  maxEntries: number
+  /** Byte cap for text content returned by readFile. */
+  maxTextBytes: number
+  /** Byte cap for image/binary content returned by readFile. */
+  maxImageBytes: number
+}
+```
+
+Source: [`packages/host/workspace-file-explorer/src/index.ts:88`](../packages/host/workspace-file-explorer/src/index.ts)
 
 <a id="deepseek-aidsh-invariants"></a>
 
@@ -1372,6 +1454,102 @@ export interface PlanModeConfig {
 
 Source: [`packages/plan/plan-mode/src/index.ts:70`](../packages/plan/plan-mode/src/index.ts)
 
+<a id="deepseek-aidsh-project-info"></a>
+
+## `@deepseek-ai/dsh-project-info`
+
+Requires: `workspaceRegistry` · `fs` · `subprocess`
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /**
+   * Ceiling on bytes read from one manifest; a larger file is read truncated.
+   * A README is the only file here that routinely runs long, and its setup
+   * section is near the top.
+   */
+  maxFileBytes?: number
+  /**
+   * Budget for one `--version` invocation. A tool that has not answered
+   * within it counts as absent, which is what the surface shows.
+   */
+  probeTimeoutMs?: number
+  /**
+   * Whether a read may spawn `--version` probes at all. A deployment that
+   * forbids the host from starting processes turns this off and receives
+   * every prerequisite `unchecked` rather than a failed read.
+   */
+  probeEnvironment?: boolean
+}
+```
+
+Source: [`packages/workspace/project-info/src/index.ts:48`](../packages/workspace/project-info/src/index.ts)
+
+<a id="deepseek-aidsh-project-memory-llm"></a>
+
+## `@deepseek-ai/dsh-project-memory-llm`
+
+Requires: `projectMemory` · `llm` · `fs` · `subprocess`
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /** LLM provider route for the summarization request. */
+  provider: string
+  /** Model on that provider. */
+  model: string
+  /**
+   * UTF-8 byte budget for one summarization request's workspace content. The
+   * default is 600000, which is roughly 150000 tokens at this repository's
+   * four-characters-per-token estimate; the cap is enforced in bytes because
+   * no tokenizer is available to the host.
+   */
+  maxInputBytes?: number
+  /** Ceiling on paths one enumeration lists. */
+  maxFiles?: number
+  /** Ceiling on files whose contents are read. */
+  maxSampledFiles?: number
+  /** Ceiling on bytes read from one file; larger files are read truncated. */
+  maxFileBytes?: number
+  /** How many recent commit subjects to include, when the workspace is a git checkout. */
+  commitCount?: number
+  /** Budget for the whole summarization request. */
+  timeoutMs?: number
+  /** Additional globs excluded from the scan, beyond the built-in secret and VCS sets. */
+  excludeGlobs?: string[]
+  /** Maximum output tokens for the digest. */
+  maxOutputTokens?: number
+}
+```
+
+Source: [`packages/project-memory/project-memory-llm/src/index.ts:47`](../packages/project-memory/project-memory-llm/src/index.ts)
+
+<a id="deepseek-aidsh-project-memory-refresh"></a>
+
+## `@deepseek-ai/dsh-project-memory-refresh`
+
+Requires: `projectMemory` · `workspaceRegistry`
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /**
+   * How often every registered workspace is re-scanned. `off` leaves refresh
+   * entirely manual, which is the setting for a deployment with many
+   * workspaces or a metered model budget.
+   */
+  frequency?: (typeof FREQUENCIES)[number]
+  /**
+   * Delay before the first sweep after start. It exists so a harness booting
+   * several workspaces does not begin scanning while the person is still
+   * opening one.
+   */
+  startupDelayMs?: number
+}
+```
+
+Source: [`packages/project-memory/project-memory-refresh/src/index.ts:31`](../packages/project-memory/project-memory-refresh/src/index.ts)
+
 <a id="deepseek-aidsh-pwsh-local"></a>
 
 ## `@deepseek-ai/dsh-pwsh-local`
@@ -1426,6 +1604,32 @@ export type Config = LocalConfig
 Depends on: [`LocalConfig`](#deepseek-aidsh-pwsh-local)
 
 Source: [`packages/shell/pwsh-sandbox/src/index.ts:40`](../packages/shell/pwsh-sandbox/src/index.ts)
+
+<a id="deepseek-aidsh-remote-host"></a>
+
+## `@deepseek-ai/dsh-remote-host`
+
+Requires: `storageDomain` · `credentials`
+
+```ts config-catalog
+/** Deployment bounds for reaching a sandbox. */
+export interface Config {
+  /**
+   * Handshake deadline in milliseconds for one connection attempt.
+   * @default 15000
+   */
+  connectTimeoutMs?: number
+  /**
+   * Interval in milliseconds between keepalive probes on a pooled connection.
+   * A dropped link is what makes a routed command fail late instead of at
+   * once, so this is the knob a deployment on a lossy network raises or lowers.
+   * @default 15000
+   */
+  keepaliveMs?: number
+}
+```
+
+Source: [`packages/remote-host/remote-host/src/index.ts:99`](../packages/remote-host/remote-host/src/index.ts)
 
 <a id="deepseek-aidsh-repeat-tool-reminder"></a>
 
@@ -1543,6 +1747,26 @@ export interface JsonRpcConfig {
 Depends on: `Readable` (`node:stream`) · `Writable` (`node:stream`)
 
 Source: [`packages/sdk/server/src/index.ts:25`](../packages/sdk/server/src/index.ts)
+
+<a id="deepseek-aidsh-session-changeset"></a>
+
+## `@deepseek-ai/dsh-session-changeset`
+
+Requires: `sessionQuery` · `storageDomain` · `sessions`
+
+```ts config-catalog
+/** Required deployment policy for changeset bounds and git observation. */
+export interface Config {
+  /** Maximum diff lines retained per file per message. */
+  readonly maxDiffLinesPerFile: number
+  /** Whole-millisecond cap on one git command. */
+  readonly gitTimeoutMs: number
+  /** Cap on collected output bytes for one git command. */
+  readonly gitOutputMaxBytes: number
+}
+```
+
+Source: [`packages/session/session-changeset/src/index.ts:76`](../packages/session/session-changeset/src/index.ts)
 
 <a id="deepseek-aidsh-session-persistence-jsonl"></a>
 
@@ -1981,6 +2205,52 @@ export interface Config {
 
 Source: [`packages/storage/storage-json/src/index.ts:27`](../packages/storage/storage-json/src/index.ts)
 
+<a id="deepseek-aidsh-storage-postgres"></a>
+
+## `@deepseek-ai/dsh-storage-postgres`
+
+Requires: `storage`
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /** Server host name or address. */
+  host?: string
+  /** Server port. */
+  port?: number
+  /** Database to connect to. It must already exist: the backend creates its schema, never a database. */
+  database: string
+  /** Role to connect as. */
+  user: string
+  /**
+   * Credential reference naming the role's password, resolved through
+   * `ctx.credentials` (falling back to the launching environment) immediately
+   * before each connection attempt. Omit when the server authenticates the
+   * role without a password. The password itself never appears in
+   * configuration.
+   */
+  passwordEnv?: string
+  /**
+   * Schema owning every table this backend creates. It is created when
+   * absent, which needs `CREATE` on the database.
+   */
+  schema?: string
+  /** TLS negotiation mode. `verify-full` additionally checks the server certificate chain and host name. */
+  ssl?: SslMode
+  /** Maximum pooled connections. */
+  poolMax?: number
+  /** Connection establishment budget; rounded up to whole seconds for the driver. */
+  connectTimeoutMs?: number
+  /** How long an idle pooled connection is retained; `0` retains it for the pool's lifetime. */
+  idleTimeoutMs?: number
+}
+
+/** How the backend negotiates TLS with the server. */
+export type SslMode = 'disable' | 'prefer' | 'require' | 'verify-full'
+```
+
+Source: [`packages/storage/storage-postgres/src/index.ts:28`](../packages/storage/storage-postgres/src/index.ts)
+
 <a id="deepseek-aidsh-storage-sqlite"></a>
 
 ## `@deepseek-ai/dsh-storage-sqlite`
@@ -2348,7 +2618,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/tool-bash/src/index.ts:34`](../packages/shell/tool-bash/src/index.ts)
+Source: [`packages/shell/tool-bash/src/index.ts:35`](../packages/shell/tool-bash/src/index.ts)
 
 <a id="deepseek-aidsh-tool-bash-persistent"></a>
 
@@ -2843,6 +3113,26 @@ export type ApprovalPolicy = 'ask' | 'never'
 
 Source: [`packages/interaction/user-approval/src/index.ts:177`](../packages/interaction/user-approval/src/index.ts)
 
+<a id="deepseek-aidsh-user-story"></a>
+
+## `@deepseek-ai/dsh-user-story`
+
+Requires: `storageDomain`
+
+```ts config-catalog
+/** Deployment defaults for story creation. */
+export interface Config {
+  /** Priority used when a create request omits its own.
+   * @default medium */
+  defaultPriority?: UserStoryPriority
+}
+
+/** The three business priority levels a story may carry. */
+export type UserStoryPriority = 'low' | 'medium' | 'high'
+```
+
+Source: [`packages/user-story/user-story/src/index.ts:44`](../packages/user-story/user-story/src/index.ts)
+
 <a id="deepseek-aidsh-web"></a>
 
 ## `@deepseek-ai/dsh-web`
@@ -3038,6 +3328,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-deliverables` — requires `systemPrompt` ([`packages/client/ui-deliverables/src/index.ts`](../packages/client/ui-deliverables/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-directory-picker-browse` ([`packages/client/ui-directory-picker-browse/src/index.ts`](../packages/client/ui-directory-picker-browse/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-directory-picker-native` ([`packages/client/ui-directory-picker-native/src/index.ts`](../packages/client/ui-directory-picker-native/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-github` ([`packages/client/ui-github/src/index.ts`](../packages/client/ui-github/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-goal` ([`packages/client/ui-goal/src/index.ts`](../packages/client/ui-goal/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-input-trigger` ([`packages/client/ui-input-trigger/src/index.ts`](../packages/client/ui-input-trigger/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-jobs` ([`packages/client/ui-jobs/src/index.ts`](../packages/client/ui-jobs/src/index.ts))
@@ -3046,6 +3337,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-model-selection` ([`packages/client/ui-model-selection/src/index.ts`](../packages/client/ui-model-selection/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-permission-presets` ([`packages/client/ui-permission-presets/src/index.ts`](../packages/client/ui-permission-presets/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-plan` ([`packages/client/ui-plan/src/index.ts`](../packages/client/ui-plan/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-remote-host` ([`packages/client/ui-remote-host/src/index.ts`](../packages/client/ui-remote-host/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings` ([`packages/client/ui-settings/src/index.ts`](../packages/client/ui-settings/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings-general` ([`packages/client/ui-settings-general/src/index.ts`](../packages/client/ui-settings-general/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings-models` ([`packages/client/ui-settings-models/src/index.ts`](../packages/client/ui-settings-models/src/index.ts))
@@ -3058,8 +3350,10 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-tool` ([`packages/client/ui-tool/src/index.ts`](../packages/client/ui-tool/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-trajectory` ([`packages/client/ui-trajectory/src/index.ts`](../packages/client/ui-trajectory/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-user-questions` ([`packages/client/ui-user-questions/src/index.ts`](../packages/client/ui-user-questions/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-user-story` ([`packages/client/ui-user-story/src/index.ts`](../packages/client/ui-user-story/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-workflow-run` ([`packages/client/ui-workflow-run/src/index.ts`](../packages/client/ui-workflow-run/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-workspace` ([`packages/client/ui-workspace/src/index.ts`](../packages/client/ui-workspace/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-workspace-file-explorer` ([`packages/client/ui-workspace-file-explorer/src/index.ts`](../packages/client/ui-workspace-file-explorer/src/index.ts))
 - `@deepseek-ai/dsh-command-compact` — requires `commands` · `compaction` ([`packages/compaction/command-compact/src/index.ts`](../packages/compaction/command-compact/src/index.ts))
 - `@deepseek-ai/dsh-command-feedback` — requires `commands` ([`packages/feedback/command-feedback/src/index.ts`](../packages/feedback/command-feedback/src/index.ts))
 - `@deepseek-ai/dsh-command-goal` — requires `commands` · `goals` ([`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts))
@@ -3073,6 +3367,8 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-host-plugin-inventory` — requires `loader` ([`packages/host/plugin-inventory/src/index.ts`](../packages/host/plugin-inventory/src/index.ts))
 - `@deepseek-ai/dsh-llm` ([`packages/llm/llm/src/index.ts`](../packages/llm/llm/src/index.ts))
 - `@deepseek-ai/dsh-lsp` ([`packages/lsp/lsp/src/index.ts`](../packages/lsp/lsp/src/index.ts))
+- `@deepseek-ai/dsh-project-memory` — requires `storageDomain` · `workspaceRegistry` ([`packages/project-memory/project-memory/src/index.ts`](../packages/project-memory/project-memory/src/index.ts))
+- `@deepseek-ai/dsh-project-memory-context` — requires `projectMemory` · `workspaceRegistry` ([`packages/context/project-memory-context/src/index.ts`](../packages/context/project-memory-context/src/index.ts))
 - `@deepseek-ai/dsh-schedule` — requires `agents` · `sessions` · `tools` · `sessionPersistence` ([`packages/schedule/schedule/src/index.ts`](../packages/schedule/schedule/src/index.ts))
 - `@deepseek-ai/dsh-session` ([`packages/core/session/src/index.ts`](../packages/core/session/src/index.ts))
 - `@deepseek-ai/dsh-session-checkpoint-policy` — requires `llm` · `sessionPersistence` · `sessions` · `tools` ([`packages/session/session-checkpoint-policy/src/index.ts`](../packages/session/session-checkpoint-policy/src/index.ts))

@@ -15,6 +15,8 @@ function fakeWorkspace(id: string, over: Partial<WorkspaceView> = {}): Workspace
     workspaceId: id as WorkspaceId,
     path: '/f/ws',
     title: 'ws',
+    source: { kind: 'local' },
+    executionTarget: { kind: 'local' },
     sessionIds: [],
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -219,6 +221,10 @@ export class FakeApiClient implements IApiClient {
       this.record('workspace.insertSessionBefore', payload, this.onWorkspaceInsertSessionBefore(payload)),
     archiveSession: (payload: unknown) =>
       this.record('workspace.archiveSession', payload, this.onWorkspaceArchiveSession(payload)),
+    listFiles: (payload: unknown) =>
+      this.record('workspace.listFiles', payload, Promise.resolve(ok({ entries: [], truncated: false }))),
+    readFile: (payload: unknown) =>
+      this.record('workspace.readFile', payload, Promise.resolve(ok({ content: '', encoding: 'utf8' as const, size: 0, truncated: false }))),
   }
 
   // Payloads stay `unknown` (lint-lane note above); response rows are the real

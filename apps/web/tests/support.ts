@@ -59,8 +59,10 @@ export function probeFreePort(): Promise<number> {
  * until the live composer unlocks. A fresh world has no Workspace, so the boot
  * lands in the Workspace-trigger view state (startup auto-selection has nothing to
  * select); every scenario that types into the composer must connect one
- * first. With nothing to list, activating the textarea raises the dialog directly —
- * adding a workspace is the picker's only entry. The directory is staged here
+ * first. With nothing to list, activating the textarea raises the add route
+ * directly — adding a workspace is the picker's only entry — and the shipped
+ * profile composes two sources, so that route opens the source choice this
+ * helper answers with **Local**. The directory is staged here
  * and adopted through the path editor, which is idempotent across the repeated
  * connects a scenario may make; creating a folder from inside the dialog (the
  * product's other half of the same route) is covered by
@@ -71,9 +73,23 @@ export function probeFreePort(): Promise<number> {
  * @param root - host directory the workspace folder is staged in (the scaffold's `workspaceCwd`).
  * @param name - folder name staged and adopted as the workspace.
  */
+/**
+ * Answer the source choice with the local directory route. A composition with
+ * only one source raises its flow directly and shows no choice, so the step is
+ * conditional rather than assumed: this helper serves both shapes.
+ * @param page - the page under test.
+ * @param title - localized source-dialog title.
+ * @param local - localized label of the local option.
+ */
+async function chooseLocalSource(page: Page, title: string, local: string): Promise<void> {
+  const chooser = page.getByRole('dialog', { name: title })
+  if (await chooser.isVisible()) await chooser.getByRole('button', { name: local }).click()
+}
+
 export async function connectFreshWorkspace(page: Page, root: string, name = 'workspace'): Promise<void> {
   mkdirSync(join(root, name), { recursive: true })
   await page.getByRole('textbox', { name: 'Choose workspace' }).click()
+  await chooseLocalSource(page, 'Setup Workspace Source', 'Local')
   const dialog = page.getByRole('dialog', { name: 'Select Workspace Directory' })
   await dialog.waitFor({ timeout: 10_000 })
   await dialog.getByRole('button', { name: 'Edit path' }).click()
@@ -97,15 +113,16 @@ export async function connectFreshWorkspace(page: Page, root: string, name = 'wo
  */
 export async function connectFreshWorkspaceZh(page: Page, root: string, name = 'workspace'): Promise<void> {
   mkdirSync(join(root, name), { recursive: true })
-  await page.getByRole('textbox', { name: '选择工作区' }).click()
-  const dialog = page.getByRole('dialog', { name: '选择工作区目录' })
+  await page.getByRole('textbox', { name: 'Choose workspace' }).click()
+  await chooseLocalSource(page, 'SettingsWorkspaces来源', '本地')
+  const dialog = page.getByRole('dialog', { name: 'Choose workspace目录' })
   await dialog.waitFor({ timeout: 10_000 })
-  await dialog.getByRole('button', { name: '编辑路径' }).click()
-  const pathInput = dialog.getByRole('textbox', { name: '编辑路径' })
+  await dialog.getByRole('button', { name: 'Edit路径' }).click()
+  const pathInput = dialog.getByRole('textbox', { name: 'Edit路径' })
   await pathInput.fill(join(root, name))
   await pathInput.press('Enter')
-  await dialog.getByRole('button', { name: '打开', exact: true }).click()
-  await page.locator('textarea:enabled[placeholder="描述你想要构建的内容"]')
+  await dialog.getByRole('button', { name: 'Open', exact: true }).click()
+  await page.locator('textarea:enabled[placeholder="Describe what you want to build"]')
     .waitFor({ timeout: 15_000 })
 }
 

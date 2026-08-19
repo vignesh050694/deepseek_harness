@@ -1,0 +1,116 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px;
+}
+
+.heading {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.hint {
+  margin: 0;
+  font-size: 13px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.button {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-border, #ccc);
+  background: var(--dsw-bg-elevated, #fff);
+  cursor: pointer;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.primary {
+  border-color: var(--dsw-accent, #0969da);
+  background: var(--dsw-accent, #0969da);
+  color: #fff;
+}
+
+.code {
+  font-family: monospace;
+  font-size: 18px;
+  letter-spacing: 2px;
+  padding: 6px 10px;
+  border: 1px dashed var(--dsw-border, #ccc);
+  border-radius: 6px;
+  display: inline-block;
+}
+
+.link {
+  color: var(--dsw-accent, #0969da);
+}
+
+.error {
+  color: var(--dsw-danger, #cf222e);
+  font-size: 13px;
+  margin: 0;
+}
+
+.notice {
+  font-size: 13px;
+  margin: 0;
+}
+
+.account {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+
+.repoList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.repo {
+  font-size: 13px;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--dsw-border, #ccc);
+  border-radius: 999px;
+}
+
+.tokenLabel {
+  font-size: 13px;
+}
+
+.tokenInput {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-border, #ccc);
+  background: var(--dsw-bg-elevated, #fff);
+  font-size: 13px;
+}

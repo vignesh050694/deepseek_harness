@@ -1,0 +1,59 @@
+/* The Manage Memory dialog: a wide card whose body is one tall editor. */
+
+.dialog {
+  width: min(860px, 92vw);
+}
+
+.stamp {
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.textarea {
+  box-sizing: border-box;
+  width: 100%;
+  height: min(52vh, 460px);
+  padding: 12px 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  outline: none;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  line-height: 20px;
+  resize: vertical;
+}
+
+.textarea::placeholder {
+  color: var(--dsw-alias-label-dimmed);
+}
+
+.textarea:focus {
+  border-color: var(--dsw-alias-border-l4);
+}
+
+.textarea:disabled {
+  color: var(--dsw-alias-label-dimmed);
+}
+
+/* Pushes Cancel/Save to the trailing edge, leaving Regenerate on the left. */
+.footerSpacer {
+  flex: 1;
+}
+
+.notice {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-warn-label);
+}
+
+.error {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
+}

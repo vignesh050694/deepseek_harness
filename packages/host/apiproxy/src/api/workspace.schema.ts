@@ -7,16 +7,39 @@
 import { z } from 'zod'
 import type { RequestPayload, ResponseValue } from './rpc-map.ts'
 import type { Wire } from './rpc.schema.ts'
-import type { WorkspaceView } from './workspace.ts'
+import type { WorkspaceExecutionTargetView, WorkspaceSourceView, WorkspaceView } from './workspace.ts'
 import { sessionIdSchema, workspaceIdSchema } from './sessions.schema.ts'
 
 export { workspaceIdSchema } from './sessions.schema.ts'
+
+/** Workspace origin row: local adoption, or the repository a clone came from. */
+export const workspaceSourceSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('local') }),
+  z.object({
+    kind: z.literal('github'),
+    fullName: z.string(),
+    remoteUrl: z.string(),
+    defaultBranch: z.string(),
+  }),
+]) satisfies z.ZodType<Wire<WorkspaceSourceView>>
+
+/** Workspace execution-target row: the operator's machine, or one configured sandbox. */
+export const workspaceExecutionTargetSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('local') }),
+  z.object({
+    kind: z.literal('sandbox'),
+    sandboxId: z.string(),
+    sandboxName: z.string(),
+  }),
+]) satisfies z.ZodType<Wire<WorkspaceExecutionTargetView>>
 
 /** WorkspaceView row of every workspace.* response. */
 export const workspaceViewSchema = z.object({
   workspaceId: workspaceIdSchema,
   path: z.string(),
   title: z.string(),
+  source: workspaceSourceSchema,
+  executionTarget: workspaceExecutionTargetSchema,
   sessionIds: z.array(sessionIdSchema),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -31,9 +54,11 @@ export const workspaceListValueSchema = z.object({
   archivedSessionIds: z.array(sessionIdSchema),
 }) satisfies z.ZodType<Wire<ResponseValue<'workspace.list'>>>
 
-/** workspace.create request payload: the existing directory to adopt. */
+/** workspace.create request payload: the existing directory to adopt, and where it came from. */
 export const workspaceCreateRequestSchema = z.object({
   path: z.string(),
+  source: workspaceSourceSchema.optional(),
+  executionTarget: workspaceExecutionTargetSchema.optional(),
 }) satisfies z.ZodType<Wire<RequestPayload<'workspace.create'>>>
 
 /** workspace.create response value. */
@@ -98,3 +123,38 @@ export const workspaceArchiveSessionRequestSchema = z.object({
 export const workspaceArchiveSessionValueSchema = z.object({
   archivedSessionIds: z.array(sessionIdSchema),
 }) satisfies z.ZodType<Wire<ResponseValue<'workspace.archiveSession'>>>
+
+/** One file or directory row in the explorer listing. */
+export const workspaceExplorerEntrySchema = z.object({
+  name: z.string(),
+  path: z.string(),
+  kind: z.enum(['file', 'directory']),
+  hidden: z.boolean(),
+}) satisfies z.ZodType<Wire<import('./workspace.ts').WorkspaceExplorerEntry>>
+
+/** workspace.listFiles request payload. */
+export const workspaceListFilesRequestSchema = z.object({
+  workspaceId: workspaceIdSchema,
+  path: z.string().optional(),
+}) satisfies z.ZodType<Wire<RequestPayload<'workspace.listFiles'>>>
+
+/** workspace.listFiles response value. */
+export const workspaceListFilesValueSchema = z.object({
+  entries: z.array(workspaceExplorerEntrySchema),
+  truncated: z.boolean(),
+}) satisfies z.ZodType<Wire<ResponseValue<'workspace.listFiles'>>>
+
+/** workspace.readFile request payload. */
+export const workspaceReadFileRequestSchema = z.object({
+  workspaceId: workspaceIdSchema,
+  path: z.string(),
+}) satisfies z.ZodType<Wire<RequestPayload<'workspace.readFile'>>>
+
+/** workspace.readFile response value. */
+export const workspaceReadFileValueSchema = z.object({
+  content: z.string(),
+  encoding: z.enum(['utf8', 'base64']),
+  mediaType: z.string().optional(),
+  size: z.number().int().nonnegative(),
+  truncated: z.boolean(),
+}) satisfies z.ZodType<Wire<ResponseValue<'workspace.readFile'>>>

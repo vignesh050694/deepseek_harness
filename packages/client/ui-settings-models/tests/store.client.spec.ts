@@ -43,9 +43,27 @@ function api(overrides: {
   providers?: () => Promise<RpcResponse<{ providers: typeof DIRECTORY }>>
   describeSettings?: () => Promise<RpcResponse<{ writable: boolean; namespaces: typeof NAMESPACES }>>
   describeCredentials?: (refs: string[]) => Promise<RpcResponse<{ credentials: Record<string, unknown> }>>
+  describeHost?: () => Promise<RpcResponse<{
+    version: string
+    cwd: string
+    provider?: string
+    model?: string
+    attachedSessions: number
+    canOpenPath: boolean
+  }>>
 } = {}) {
   const seenRefs: string[][] = []
   const face = {
+    host: {
+      describe: overrides.describeHost ?? (() => Promise.resolve(ok({
+        version: '0.0.1',
+        cwd: '/tmp',
+        provider: 'openai',
+        model: 'gpt-5.2',
+        attachedSessions: 0,
+        canOpenPath: false,
+      }))),
+    },
     llm: {
       providers: overrides.providers ?? (() => Promise.resolve(ok({ providers: DIRECTORY }))),
       models: () => Promise.resolve(ok({ groups: [], failures: [] })),
@@ -96,6 +114,31 @@ describe('ModelsSettingsStore', () => {
     expect(byProvider.get('anthropic')?.apiKeyEnv).toBeUndefined()
     expect(byProvider.get('ghost')).toMatchObject({ configured: false, removable: false })
     expect(state.namespaces.get('llm-pi-ai')?.ns).toBe('llm-pi-ai')
+    // The route the host's default model selection names, carried so first-run
+    // onboarding prompts for the provider a first session actually runs on.
+    expect(state.defaultProvider).toBe('openai')
+  })
+
+  it('carries no default provider when the host states none', async () => {
+    const { face } = api({
+      describeHost: () => Promise.resolve(ok({
+        version: '0.0.1', cwd: '/tmp', attachedSessions: 0, canOpenPath: false,
+      })),
+    })
+    const store = new ModelsSettingsStore(face)
+    await store.load()
+    expect(store.store.getSnapshot().defaultProvider).toBeNull()
+  })
+
+  it('fails the whole join when the host snapshot is refused', async () => {
+    // Not enrichment like the credential describe below: a page that cannot
+    // say which route is the default would prompt for the wrong one.
+    const { face } = api({ describeHost: () => Promise.resolve(fail('host domain unavailable')) })
+    const store = new ModelsSettingsStore(face)
+    await store.load()
+    const state = store.store.getSnapshot()
+    expect(state.status).toBe('error')
+    expect(state.error).toBe('host domain unavailable')
   })
 
   it('degrades the credential badge, not the page, when the credential domain fails', async () => {

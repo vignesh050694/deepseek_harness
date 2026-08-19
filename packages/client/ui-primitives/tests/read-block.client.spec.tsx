@@ -162,9 +162,9 @@ describe('ReadBlock height cap', () => {
 
     fireEvent.click(toggle)
     expect(rowTexts(view.container)).toHaveLength(10)
-    const collapse = view.getByRole('button', { name: '收起内容' })
+    const collapse = view.getByRole('button', { name: 'Show less内容' })
     expect(collapse.getAttribute('aria-expanded')).toBe('true')
-    expect(collapse.textContent).toBe('收起')
+    expect(collapse.textContent).toBe('Show less')
 
     fireEvent.click(collapse)
     expect(gutters(view.container)).toEqual(['1', '2', '9', '10'])
@@ -191,26 +191,26 @@ describe('ReadBlock copy', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(<ReadBlock label="a" lines={lines(3, 41)} totalLines={180} />)
-    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(writeText).toHaveBeenCalledWith('line 41\nline 42\nline 43')
     await act(async () => {
       await Promise.resolve()
     })
-    expect(screen.getByRole('button', { name: '复制成功' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy成功' })).toBeTruthy()
     // While the ok label is showing, further clicks are no-ops.
-    fireEvent.click(screen.getByRole('button', { name: '复制成功' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy成功' }))
     expect(writeText).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1000)
-    expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
   })
 
   it('copies the whole window while the height cap hides its middle', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(<ReadBlock label="a" lines={lines(10)} totalLines={10} maxLines={4} />)
-    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(writeText).toHaveBeenCalledWith(lines(10).map(line => line.text).join('\n'))
-    expect(await screen.findByRole('button', { name: '复制成功' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Copy成功' })).toBeTruthy()
   })
 
   it('does not claim success when the host refuses the write', async () => {
@@ -219,12 +219,12 @@ describe('ReadBlock copy', () => {
       value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
     })
     render(<ReadBlock label="a" lines={lines(1)} totalLines={1} />)
-    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     await act(async () => {
       await Promise.resolve()
     })
-    expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '复制成功' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copy成功' })).toBeNull()
   })
 
   it('merges className onto the wrapper', () => {
@@ -236,6 +236,6 @@ describe('ReadBlock copy', () => {
     // A successful read of an empty file settles to lines: [] with card:'read',
     // so this branch is reachable; copying then would clear the clipboard.
     const view = render(<ReadBlock label="empty.ts" lines={[]} totalLines={0} />)
-    expect(view.queryByRole('button', { name: '复制' })).toBeNull()
+    expect(view.queryByRole('button', { name: 'Copy' })).toBeNull()
   })
 })

@@ -265,3 +265,35 @@
 .cardLabel {
   color: var(--dsw-alias-label-tertiary);
 }
+
+.destination {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 4px 0 12px;
+}
+
+.destinationButton {
+  padding: 4px 12px;
+  border: 1px solid var(--dsw-alias-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.destinationActive {
+  border-color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-label-on-brand, #fff);
+}
+
+.destinationGithub {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex: 1;
+  min-width: 200px;
+}

@@ -17,6 +17,40 @@ import type { RpcRequest, RpcResponse } from './rpc.ts'
  */
 export type WorkspaceId = Branded<'WorkspaceId'>
 
+/**
+ * Where one workspace's directory came from. Deliberately re-declared here
+ * rather than imported from dsh-workspace, for the same reason
+ * {@link WorkspaceId} is: api/ stays browser-importable with zero host-package
+ * dependencies, and the two declarations agree structurally.
+ */
+export type WorkspaceSourceView =
+  | { kind: 'local' }
+  | {
+    kind: 'github'
+    /** `owner/name` identity of the cloned repository. */
+    fullName: string
+    /** Plain HTTPS remote the working copy was cloned from (never token-bearing). */
+    remoteUrl: string
+    /** Branch checked out at clone time. */
+    defaultBranch: string
+  }
+
+/**
+ * Where one workspace's agent commands execute. Deliberately re-declared here
+ * rather than imported from dsh-workspace, for the same reason
+ * {@link WorkspaceSourceView} is: api/ stays browser-importable with zero
+ * host-package dependencies, and the two declarations agree structurally.
+ */
+export type WorkspaceExecutionTargetView =
+  | { kind: 'local' }
+  | {
+    kind: 'sandbox'
+    /** Id of the remote-host configuration every command in this workspace routes to. */
+    sandboxId: string
+    /** Display label recorded when the workspace was created. */
+    sandboxName: string
+  }
+
 /** One workspace row: the record projection every workspace.* value carries. */
 export interface WorkspaceView {
   workspaceId: WorkspaceId
@@ -24,6 +58,18 @@ export interface WorkspaceView {
   path: string
   /** Display title (defaults to the path basename at create). */
   title: string
+  /**
+   * Where the directory came from. A record written before provisioning
+   * existed projects as `{ kind: 'local' }`, so a surface never branches on
+   * absence.
+   */
+  source: WorkspaceSourceView
+  /**
+   * Where this workspace's agent commands run. A record written before remote
+   * execution existed projects as `{ kind: 'local' }`, so a surface never
+   * branches on absence.
+   */
+  executionTarget: WorkspaceExecutionTargetView
   /**
    * Sessions accounted under this workspace, in manually owned order
    * (attach prepends, insertSessionBefore reorders; activity never does).
@@ -49,11 +95,21 @@ export interface WorkspaceApi {
    * Creates (or idempotently resolves) a workspace over an EXISTING directory
    * (no mkdir — a missing or non-directory path fails with
    * `workspace-invalid-path`). A path resolving to a directory already owned
-   * by a workspace returns that workspace (`created: false`). Adoption allows
-   * distinct canonical paths whose basenames produce the same display title;
-   * the registry's basename title default names the new workspace.
+   * by a workspace returns that workspace (`created: false`) and keeps its
+   * recorded source, so re-adopting a path never rewrites where it came from.
+   * Adoption allows distinct canonical paths whose basenames produce the same
+   * display title; the registry's basename title default names the new
+   * workspace. `source` records the origin of a directory the caller
+   * provisioned (a clone); omitted records a local adoption.
+   * `executionTarget` records where the workspace's commands run; omitted
+   * records local execution. Both are stamped once, at the registration that
+   * creates the record.
    */
-  create(request: RpcRequest<{ path: string }>):
+  create(request: RpcRequest<{
+    path: string
+    source?: WorkspaceSourceView
+    executionTarget?: WorkspaceExecutionTargetView
+  }>):
   Promise<RpcResponse<{ workspace: WorkspaceView; created: boolean }>>
 
   /**
@@ -106,4 +162,56 @@ export interface WorkspaceApi {
    */
   archiveSession(request: RpcRequest<{ sessionId: SessionId }>):
   Promise<RpcResponse<{ archivedSessionIds: SessionId[] }>>
+
+  /**
+   * List direct children of a directory within a workspace, filtered by
+   * `.gitignore` rules and a built-in ignore set. The resolved path is
+   * validated to be inside the workspace root; path-traversal attempts fail
+   * with `workspace-explorer-path-outside`.
+   */
+  listFiles(
+    request: RpcRequest<{
+      workspaceId: WorkspaceId
+      path?: string
+    }>,
+    signal: AbortSignal,
+  ): Promise<RpcResponse<{
+    entries: WorkspaceExplorerEntry[]
+    truncated: boolean
+  }>>
+
+  /**
+   * Read a file within a workspace. Text files are returned as UTF-8; images
+   * are base64-encoded with a media-type hint; binary files that fail
+   * UTF-8 decoding are returned as base64. Large files exceeding a per-
+   * deployment cap return a truncated empty response. Non-existent paths,
+   * directories, and paths outside the workspace root fail with typed
+   * error codes.
+   */
+  readFile(
+    request: RpcRequest<{
+      workspaceId: WorkspaceId
+      path: string
+    }>,
+    signal: AbortSignal,
+  ): Promise<RpcResponse<{
+    content: string
+    encoding: 'utf8' | 'base64'
+    /** MIME media type inferred from the file extension. Absent for unknown types. */
+    mediaType?: string
+    size: number
+    truncated: boolean
+  }>>
+}
+
+/** One file or directory row in the explorer listing. */
+export interface WorkspaceExplorerEntry {
+  /** Base name of the child. */
+  name: string
+  /** Relative path from workspace root, using forward slashes. */
+  path: string
+  /** `'file'` or `'directory'`. */
+  kind: 'file' | 'directory'
+  /** Whether the entry is hidden (dot-prefixed on POSIX). */
+  hidden: boolean
 }

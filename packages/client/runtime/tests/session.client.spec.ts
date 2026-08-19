@@ -319,8 +319,8 @@ describe('live event path', () => {
     frames.shift()!(0)
     expect(published).toEqual([[0, 1, 2, 3, 4, 5, 6, 7, 8]])
 
-    feed(ev.chunkText(9, 1, '完成'))
-    feed(ev.assistant(10, 1, '累计完成'))
+    feed(ev.chunkText(9, 1, 'Done'))
+    feed(ev.assistant(10, 1, '累计Done'))
     await Promise.resolve()
     expect(published).toEqual([
       [0, 1, 2, 3, 4, 5, 6, 7, 8],
@@ -546,7 +546,7 @@ describe('prompt and cancel errors', () => {
     const { api, session } = makeSession()
     session.handleBlank(true)
     api.onPrompt = () => Promise.resolve(err({ code: 'agent-busy', message: 'busy', details: { reason: 'x' } }))
-    const result = await session.prompt([{ type: 'text', text: '失败的' }], 'queue')
+    const result = await session.prompt([{ type: 'text', text: 'Failed的' }], 'queue')
     expect(result.ok).toBe(false)
     expect(session.getSnapshot().promptError).toMatchObject({ op: 'send', error: { code: 'agent-busy' } })
     // Failed first prompt: composer + error strip is the retry surface —
@@ -1000,7 +1000,7 @@ describe('reference stability (the memo contract)', () => {
     const settledKey = before.chat.order[0]!
     const settledNode = before.chat.nodes.get(settledKey)
     feed(ev.chunkStart(9, 1))
-    feed(ev.chunkText(10, 1, '与工具无关的流式'))
+    feed(ev.chunkText(10, 1, '与Tools无关的流式'))
     const after = session.getSnapshot()
     expect(after).not.toBe(before)
     expect(after.runningCalls).toBe(before.runningCalls)
@@ -1010,7 +1010,7 @@ describe('reference stability (the memo contract)', () => {
     const resolved = session.getSnapshot()
     expect(resolved.pending).toBe(after.pending)
     expect(resolved.chat.nodes.get(settledKey)).toBe(settledNode)
-    feed(ev.assistant(12, 1, '完成'))
+    feed(ev.assistant(12, 1, 'Done'))
     expect(session.getSnapshot()).not.toBe(resolved)
   })
 })

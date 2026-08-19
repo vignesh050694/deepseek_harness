@@ -276,6 +276,38 @@ describe('workspace.create', () => {
     expect(expectOk(await api.workspace.list(request({}))).items).toHaveLength(1)
   })
 
+  it('projects a provisioned origin and defaults a plain adoption to local', async () => {
+    const { api, root } = await harness()
+    const clone = stageDir(root, 'hello')
+    const plain = stageDir(root, 'plain')
+    const source = {
+      kind: 'github' as const,
+      fullName: 'octo/hello',
+      remoteUrl: 'https://github.com/octo/hello.git',
+      defaultBranch: 'main',
+    }
+    const provisioned = expectOk(await api.workspace.create(request({ path: clone, source })))
+    expect(provisioned.workspace.source).toEqual(source)
+    expect(expectOk(await api.workspace.create(request({ path: plain }))).workspace.source).toEqual({ kind: 'local' })
+    // The list projection carries the same origin the create response did.
+    const listed = expectOk(await api.workspace.list(request({}))).items
+    expect(listed.find(item => item.path === clone)?.source).toEqual(source)
+  })
+
+  it('projects a chosen execution target and defaults a plain adoption to local', async () => {
+    const { api, root } = await harness()
+    const sandboxed = stageDir(root, 'sandboxed')
+    const plain = stageDir(root, 'plain-execution')
+    const executionTarget = { kind: 'sandbox' as const, sandboxId: 'rh1', sandboxName: 'Dev EC2' }
+    const created = expectOk(await api.workspace.create(request({ path: sandboxed, executionTarget })))
+    expect(created.workspace.executionTarget).toEqual(executionTarget)
+    expect(expectOk(await api.workspace.create(request({ path: plain }))).workspace.executionTarget)
+      .toEqual({ kind: 'local' })
+    // The list projection carries the same target the create response did.
+    const listed = expectOk(await api.workspace.list(request({}))).items
+    expect(listed.find(item => item.path === sandboxed)?.executionTarget).toEqual(executionTarget)
+  })
+
   it('adopts only existing directories', async () => {
     const { api, root } = await harness()
     const existing = stageDir(root, 'existing')

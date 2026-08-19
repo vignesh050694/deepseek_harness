@@ -13,6 +13,12 @@
     - button "Agent 预设":
       - img
       - text: Agent 预设
+    - button "GitHub 集成":
+      - img
+      - text: GitHub 集成
+    - button "沙箱环境":
+      - img
+      - text: 沙箱环境
   - button "打开配置文件"
   - button "关闭":
     - img

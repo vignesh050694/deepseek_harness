@@ -116,6 +116,7 @@ export class UserStoryController implements HostObservable<UserStoryView> {
     if (this.disposed) return
     try {
       const carried = await this.remote.list()
+      // oxlint-disable-next-line typescript/no-unnecessary-condition -- dispose() can run during the await.
       if (this.disposed) return
       if (!carried.ok) {
         this.publish({ status: 'error', stories: this.view.stories, error: carried.error.message })
@@ -123,6 +124,7 @@ export class UserStoryController implements HostObservable<UserStoryView> {
       }
       this.publish({ status: 'ready', stories: carried.value.stories, error: null })
     } catch (error) {
+      // oxlint-disable-next-line typescript/no-unnecessary-condition -- dispose() can run during the await.
       if (this.disposed) return
       const message = error instanceof Error ? error.message : 'user story list failed'
       this.publish({ status: 'error', stories: this.view.stories, error: describe(message) })

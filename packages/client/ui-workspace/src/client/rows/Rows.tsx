@@ -8,9 +8,9 @@
 import { useState } from 'react'
 import clsx from 'clsx'
 import {
-  HoverCard, IconArchiveOutline20, IconBranchOutline16, IconEditOutline16,
+  HoverCard, IconArchiveOutline20, IconBranchOutline16, IconCodeOutline16, IconEditOutline16,
   IconEllipsisOutline16, IconFolderClose16, IconFolderOpen16, IconPlusOutline16,
-  IconTrashOutline16, IconTriangleRightFill14, Menu, StateDot,
+  IconListPenOutline16, IconRefreshOutline16, IconTrashOutline16, IconTriangleRightFill14, Menu, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
@@ -26,7 +26,7 @@ function displayTitle(node: SessionNode, t: RowTranslate): string {
   return node.blank ? t('session.new') : node.title
 }
 
-/** Localized compact relative time ("刚刚"/"5分钟" in zh, "now"/"5min" in en). */
+/** Localized compact relative time ("now"/"5分钟" in zh, "now"/"5min" in en). */
 function timeLabel(updatedAt: number, now: number, t: RowTranslate): string {
   const { unit, n } = relativeTime(updatedAt, now)
   return unit === 'now' ? t('time.now') : t(`time.${unit}`, { n })
@@ -111,8 +111,20 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
   group: GroupNode
   onToggle: () => void
   onCreate: () => void
-  /** Real-Workspace actions; absent for the ungrouped bucket (no menu shown). */
-  actions?: { rename: () => void; delete: () => void } | undefined
+  /**
+   * Real-Workspace actions; absent for the ungrouped bucket (no menu shown).
+   * `pull` is present only for a provisioned working copy whose refreshing
+   * occupant is composed.
+   */
+  actions?: {
+    rename: () => void
+    delete: () => void
+    pull?: () => void
+    /** Absent when no project-memory capability is composed. */
+    manageMemory?: (() => void) | undefined
+    /** Absent when no project-info capability is composed. */
+    projectInfo?: (() => void) | undefined
+  } | undefined
   /** Present only for real Workspace rows in the grouped view. */
   drag?: WorkspaceRowDragProps | undefined
   t: RowTranslate
@@ -122,8 +134,18 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
   const label = row.workspaceId === undefined ? t('group.ungrouped') : row.label
   const active = group.expanded && group.containsCurrent
   const [menuOpen, setMenuOpen] = useState(false)
+  const pull = actions?.pull
+  const manageMemory = actions?.manageMemory
+  const projectInfo = actions?.projectInfo
   const workspaceMenuItems = [
+    ...pull === undefined ? [] : [{ id: 'pull', label: t('menu.pull'), icon: <IconRefreshOutline16 /> }],
     { id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> },
+    ...manageMemory === undefined
+      ? []
+      : [{ id: 'memory', label: t('menu.manageMemory'), icon: <IconListPenOutline16 /> }],
+    ...projectInfo === undefined
+      ? []
+      : [{ id: 'info', label: t('menu.projectInfo'), icon: <IconCodeOutline16 /> }],
     { id: 'delete', label: t('delete.workspace'), icon: <IconTrashOutline16 />, danger: true },
   ]
   const ownRow = (
@@ -151,6 +173,16 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
       <span className={css.projectText}>
         <span className={css.title}>{label}</span>
       </span>
+      {/* Where the directory came from, stated on the row itself: a local
+          adoption is the unmarked case, a provisioned working copy is not. */}
+      {group.source?.kind === 'github' && <span className={css.sourceBadge}>{t('source.github.badge')}</span>}
+      {/* Where the row's commands run, stated on the row itself: local
+          execution is the unmarked case, a remote sandbox is not. */}
+      {group.executionTarget?.kind === 'sandbox' && (
+        <span className={css.sourceBadge}>
+          {t('executionTarget.badge', { name: group.executionTarget.sandboxName })}
+        </span>
+      )}
       <span className={css.rowActions}>
         {actions !== undefined && (
           <Menu
@@ -161,9 +193,15 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
               setMenuOpen(false)
               // Unknown ids leave before the dispatch: a future menu row must
               // not inherit the destructive branch as an else fallback.
-              /* v8 ignore next -- workspaceMenuItems carries exactly these two rows today. */
-              if (id !== 'rename' && id !== 'delete') return
+              /* v8 ignore next -- workspaceMenuItems carries exactly these five rows today. */
+              if (id !== 'rename' && id !== 'delete' && id !== 'pull' && id !== 'memory' && id !== 'info') return
               if (id === 'rename') actions.rename()
+              /* v8 ignore next -- the pull row renders only when the callback exists. */
+              else if (id === 'pull') pull?.()
+              /* v8 ignore next -- the memory row renders only when the callback exists. */
+              else if (id === 'memory') manageMemory?.()
+              /* v8 ignore next -- the info row renders only when the callback exists. */
+              else if (id === 'info') projectInfo?.()
               else actions.delete()
             }}
             portal

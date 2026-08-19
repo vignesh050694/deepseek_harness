@@ -60,6 +60,7 @@ class FakeBash extends ShellExecutor {
       ...request.env !== undefined ? { env: request.env } : {},
       ...request.dshEnv !== undefined ? { dshEnv: request.dshEnv } : {},
       sandboxPolicy: request.sandboxPolicy,
+      remote: request.remote,
     }
   }
 
@@ -179,6 +180,7 @@ class ConfiningFakeBash extends ShellExecutor {
       ...request.signal ? { signal: request.signal } : {},
       ...request.dshEnv !== undefined ? { dshEnv: request.dshEnv } : {},
       sandboxPolicy: request.sandboxPolicy,
+      remote: request.remote,
     }
   }
 

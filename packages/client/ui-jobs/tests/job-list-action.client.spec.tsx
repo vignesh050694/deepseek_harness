@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SessionId, SessionListState, JobView } from '@deepseek-ai/dsh-client-runtime/client'
 import { JobListAction, type JobListActionProps } from '../src/client/JobListAction.tsx'
-import { zh } from '../src/client/locales.ts'
+import { en } from '../src/client/locales.ts'
 
 // Live rows render `now - startedAt`, so every assertion needs a pinned clock.
 beforeEach(() => {
@@ -20,7 +20,7 @@ afterEach(() => {
 
 const SESSION = 'session' as SessionId
 const START = 1_700_000_000_000
-const t: JobListActionProps['t'] = makeTranslate(zh)
+const t: JobListActionProps['t'] = makeTranslate(en)
 
 function job(over: Partial<JobView> = {}): JobView {
   return {
@@ -55,7 +55,7 @@ function props(jobs: readonly JobView[] | undefined): JobListActionProps {
  * time rather than split out of a flattened string.
  */
 function rowCells(): string[][] {
-  return within(screen.getByRole('list', { name: zh['list.aria'] }))
+  return within(screen.getByRole('list', { name: en['list.aria'] }))
     .getAllByRole('listitem')
     .map(row => [...row.children]
       .map(cell => cell.textContent ?? '')
@@ -70,16 +70,16 @@ describe('JobListAction visibility', () => {
 
   it('counts only live jobs, and falls back to the total when none are live', () => {
     const { rerender } = render(<JobListAction {...props([job(), job({ id: 'bash-2' as JobView['id'] })])} />)
-    expect(screen.getByRole('button', { name: '2 个后台任务运行中' })).toBeDefined()
+    expect(screen.getByRole('button', { name: '2 个Background jobsRunning' })).toBeDefined()
 
     rerender(<JobListAction {...props([job({ status: 'completed', finishedAt: START + 3_000 })])} />)
-    expect(screen.getByRole('button', { name: '1 个后台任务' })).toBeDefined()
+    expect(screen.getByRole('button', { name: '1 个Background jobs' })).toBeDefined()
   })
 
   it('closes and unmounts when the last job disappears while the list is open', () => {
     const { container, rerender } = render(<JobListAction {...props([job()])} />)
     fireEvent.click(screen.getByRole('button'))
-    expect(screen.getByRole('list', { name: zh['list.aria'] })).toBeDefined()
+    expect(screen.getByRole('list', { name: en['list.aria'] })).toBeDefined()
 
     rerender(<JobListAction {...props([])} />)
     expect(container.innerHTML).toBe('')
@@ -96,10 +96,10 @@ describe('JobListAction rows', () => {
     ])} />)
     fireEvent.click(screen.getByRole('button'))
     expect(rowCells()).toEqual([
-      ['bash', 'earlier live', '运行中', '0秒'],
-      ['bash', 'later live', '运行中', '0秒'],
-      ['bash', 'new done', '已失败', '9秒'],
-      ['bash', 'old done', '已完成', '1秒'],
+      ['bash', 'earlier live', 'Running', '0秒'],
+      ['bash', 'later live', 'Running', '0秒'],
+      ['bash', 'new done', 'failed', '9秒'],
+      ['bash', 'old done', 'Completed', '1秒'],
     ])
   })
 
@@ -130,7 +130,7 @@ describe('JobListAction rows', () => {
     ])} />)
     fireEvent.click(screen.getByRole('button'))
     const words = rowCells().map(cells => cells[2])
-    expect(new Set(words)).toEqual(new Set(['运行中', '正在停止', '已完成', '已取消', '已失败']))
+    expect(new Set(words)).toEqual(new Set(['Running', 'stopping', 'Completed', 'Cancelled', 'failed']))
   })
 })
 
@@ -205,7 +205,7 @@ describe('JobListAction dismissal', () => {
     const trigger = screen.getByRole('button')
     fireEvent.click(trigger)
 
-    fireEvent.pointerDown(screen.getByRole('list', { name: zh['list.aria'] }))
+    fireEvent.pointerDown(screen.getByRole('list', { name: en['list.aria'] }))
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
 
     fireEvent.pointerDown(document.body)

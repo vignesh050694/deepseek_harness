@@ -167,6 +167,10 @@ export class LocalBashExecutor extends ShellExecutor {
       // confines, so the field is inert here (the seam contract) — a
       // sandboxing subclass overrides resolve() to stamp its default instead.
       sandboxPolicy: request.sandboxPolicy,
+      // Carried through for the same reason as the sandbox policy: this
+      // executor runs everything locally, so the field is inert here and a
+      // routing subclass reads it without re-resolving anything.
+      remote: request.remote,
     }
   }
 

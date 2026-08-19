@@ -2,10 +2,8 @@
  * Generate the per-subsystem Cordis service/event reference regions from the
  * Typert catalog projection. Every harness `ctx.<key>` service and event scope
  * maps to exactly one `docs/subsystems/` page through the curated tables below;
- * the generator injects each page's Cordis API reference between its GENERATED markers —
- * byte-identically into both language sides of the pair — and re-records a
- * pair's `.i18n.yaml` only when nothing outside the region changed. The
- * projection enforces event modes, JSDoc parameter/return completeness, and
+ * the generator injects each page's Cordis API reference between its GENERATED
+ * markers. The projection enforces event modes, JSDoc parameter/return completeness, and
  * signature type-link coverage; the inherited (vendor) tier renders to
  * `docs/cordis-api/inherited.md`. `--check` verifies every generated artifact.
  *
@@ -29,12 +27,6 @@ import {
 import type { CordisCatalogPolicy } from '@deepseek-ai/dsh-typert-generator'
 import { renderCordisCoreApiPages } from './cordis-core-api.ts'
 import { contextKeyMap, contextMergeFiles, eventNameList } from './cordis-walk.ts'
-import {
-  blobHash,
-  parsePairMeta,
-  partitionGeneratedRegions,
-  renderPairMeta,
-} from './translation-pairing.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const SUBSYSTEMS_DIR = 'docs/subsystems'
@@ -51,6 +43,9 @@ export { REGION_BEGIN, REGION_END }
  */
 export const SERVICE_PAGE: Record<string, string> = {
   agentLoop: 'core.md',
+  projectMemory: 'project-memory.md',
+  workspaceFileExplorer: 'workspace.md',
+  projectInfo: 'workspace.md',
   agentDefaultModel: 'core.md',
   agentPresets: 'core.md',
   agents: 'core.md',
@@ -70,6 +65,9 @@ export const SERVICE_PAGE: Record<string, string> = {
   e2b: 'subprocess.md',
   fs: 'filesystem.md',
   goals: 'goal.md',
+  github: 'github.md',
+  remoteHosts: 'remote-host.md',
+  userStories: 'user-story.md',
   webServer: 'web-server.md',
   invariants: 'invariants.md',
   llm: 'llm-streaming.md',
@@ -82,6 +80,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   sandboxPolicy: 'sandbox.md',
   sessionPersistence: 'persistence.md',
   sessionQuery: 'session-query.md',
+  sessionChangeset: 'session-query.md',
   sessionReferenceResolver: 'session-reference.md',
   sessionProjectionCache: 'session-projection.md',
   sessionProjections: 'session-projection.md',
@@ -164,6 +163,7 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
  */
 export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'agent': 'core.md',
+  'project-memory': 'project-memory.md',
   'agent-loop': 'core.md',
   'agent-preset': 'core.md',
   'approval': 'approval.md',
@@ -511,6 +511,20 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ConsumeTokenRequest: 'event-local request contract is owned by packages/client/ui-input-trigger/src/types.ts',
   InsertTextRequest: 'event-local request contract is owned by packages/client/ui-input-trigger/src/types.ts',
   AgentHandle: 'agent ownership handle is owned by packages/core/agent/README.md',
+  ExplorerEntry: 'workspace listing row is owned by packages/host/workspace-file-explorer/README.md',
+  ExplorerFileContent: 'workspace file read result is owned by packages/host/workspace-file-explorer/README.md',
+  ProjectMemoryDigest: 'stored workspace digest is owned by packages/project-memory/project-memory/README.md',
+  ProjectMemoryProvider: 'summarizer provider interface is owned by packages/project-memory/project-memory/README.md',
+  ProjectMemoryReadResult: 'digest read result is owned by packages/project-memory/project-memory/README.md',
+  ProjectMemoryRefreshResult: 'refresh result union is owned by packages/project-memory/project-memory/README.md',
+  ProjectMemorySaveResult: 'hand-edited save result is owned by packages/project-memory/project-memory/README.md',
+  ProjectMemoryRefreshReason: 'refresh-reason vocabulary is owned by packages/project-memory/project-memory/README.md',
+  ProjectInfoReadResult: 'workspace description result is owned by packages/workspace/project-info/README.md',
+  SessionChangeset: 'per-message changeset record is owned by packages/session/session-changeset/README.md',
+  SessionChangesetReadRequest: 'changeset read request is owned by packages/session/session-changeset/README.md',
+  SessionChangesetReadResult: 'changeset read result union is owned by packages/session/session-changeset/README.md',
+  SessionChangesetByMessageRequest: 'per-message changeset request is owned by packages/session/session-changeset/README.md',
+  SessionChangesetByMessageResult: 'per-message changeset result union is owned by packages/session/session-changeset/README.md',
   AgentPreset: 'discovered preset record is owned by packages/preset/agent-presets/README.md',
   PresetMetadata: 'preset display text is owned by packages/preset/agent-presets/README.md',
   BashEnvContributor: 'service-local extension type is owned by packages/shell/tool-bash/src/index.ts',
@@ -552,6 +566,31 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   DynamicCordisSnapshotRow: 'dynamic-package payload contract is owned by packages/extensions/cordis-host-runner/src/types.ts',
   DynamicCordisStopResponse: 'dynamic Plugin stop result is owned by packages/extensions/cordis-host-runner/src/types.ts',
   DynamicCordisUndefineReceipt: 'dynamic-package payload contract is owned by packages/extensions/cordis-host-runner/src/types.ts',
+  RemoteHost: 'stored sandbox configuration is owned by packages/remote-host/remote-host/README.md',
+  RemoteHostListResult: 'stored-configuration listing is owned by packages/remote-host/remote-host/README.md',
+  CreateRemoteHostRequest: 'sandbox creation input is owned by packages/remote-host/remote-host/README.md',
+  UpdateRemoteHostRequest: 'sandbox revision input is owned by packages/remote-host/remote-host/README.md',
+  RemoteHostMutationResult: 'stored-configuration acknowledgement is owned by packages/remote-host/remote-host/README.md',
+  RemoteHostRef: 'sandbox addressing input is owned by packages/remote-host/remote-host/README.md',
+  DeleteRemoteHostResult: 'sandbox removal acknowledgement is owned by packages/remote-host/remote-host/README.md',
+  TestRemoteHostRequest: 'connection-test input is owned by packages/remote-host/remote-host/README.md',
+  TestRemoteHostResult: 'connection-test outcome is owned by packages/remote-host/remote-host/README.md',
+  RemoteExecutionAddress: 'sandbox addressing from the shell seam is owned by packages/remote-host/remote-host/README.md',
+  RemoteExecutionRef: 'resolved per-session execution target is owned by packages/remote-host/remote-host/README.md',
+  SshConnection: 'pooled SSH connection handle is owned by packages/remote-host/remote-host/README.md',
+  GithubAccount: 'connected-account summary is owned by packages/github/github/README.md',
+  GithubConnectTokenRequest: 'supplied-token input is owned by packages/github/github/README.md',
+  GithubConnectTokenResult: 'supplied-token acceptance facts are owned by packages/github/github/README.md',
+  GithubConnectionStatus: 'GitHub connection facts are owned by packages/github/github/README.md',
+  GithubDeviceFlowStart: 'device-flow start facts are owned by packages/github/github/README.md',
+  GithubDevicePollResult: 'device-flow poll settlement is owned by packages/github/github/README.md',
+  GithubDisconnectResult: 'disconnect acknowledgement is owned by packages/github/github/README.md',
+  GithubListReposResult: 'repo listing payload is owned by packages/github/github/README.md',
+  ProvisionGithubRepoRequest: 'repo provisioning input is owned by packages/github/github/README.md',
+  ProvisionGithubRepoResult: 'provisioned working-copy facts are owned by packages/github/github/README.md',
+  PullGithubRepoRequest: 'working-copy refresh input is owned by packages/github/github/README.md',
+  PullGithubRepoResult: 'refreshed working-copy facts are owned by packages/github/github/README.md',
+  WorkspaceCreateOptions: 'workspace record fields at create are owned by packages/workspace/workspace/README.md',
   HostCordisInspectProviderRegistration: 'Host inspect provider registration is owned by packages/extensions/cordis-host-runner/src/inspect-registry.ts',
   DomainImpl: 'domain implementation contract is owned by packages/storage/storage-domain/README.md',
   CommandExecution: 'executor return contract is owned by packages/interaction/commands/src/index.ts',
@@ -562,6 +601,9 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   LocaleDict: 'service-local dictionary fields are owned by packages/client/i18n/src/index.ts',
   ThemeTokens: 'service-local token dictionary is owned by packages/client/ui-theme/src/index.ts',
   Translate: 'service-local bound translator is owned by packages/client/i18n/src/index.ts',
+  CreateUserStoryRequest: 'story creation input is owned by packages/user-story/user-story/README.md',
+  CreateUserStoryResult: 'story creation result is owned by packages/user-story/user-story/README.md',
+  UserStoryListResult: 'story listing payload is owned by packages/user-story/user-story/README.md',
   WebUpgradeRoute:
     'upgrade route registration contract is owned by packages/host/webserver/src/index.ts',
   InvariantRegistration: 'service-local lifecycle handle is owned by packages/runtime-diagnostics/invariants/README.md',
@@ -819,71 +861,22 @@ export function computeOutputs(): [string, string][] {
       events.filter(e => EVENT_SCOPE_PAGE[e.scope] === page),
       CORDIS_CATALOG_POLICY,
     )
-    for (const side of [page, page.replace(/\.md$/, '.zh.md')]) {
-      const rel = `${SUBSYSTEMS_DIR}/${side}`
-      let current: string
-      try {
-        current = readFileSync(resolve(root, rel), 'utf8')
-      } catch {
-        // Both pair sides must exist before a region can be injected; the
-        // pairing gate owns pair completeness, this generator names the miss.
-        problems.push(`${rel}: mapped subsystems page does not exist.`)
-        continue
-      }
-      try {
-        outputs.push([rel, spliceRegion(current, region)])
-      } catch (error) {
-        problems.push(`${rel}: ${error instanceof Error ? error.message : String(error)}`)
-      }
+    const rel = `${SUBSYSTEMS_DIR}/${page}`
+    let current: string
+    try {
+      current = readFileSync(resolve(root, rel), 'utf8')
+    } catch {
+      problems.push(`${rel}: mapped subsystems page does not exist.`)
+      continue
+    }
+    try {
+      outputs.push([rel, spliceRegion(current, region)])
+    } catch (error) {
+      problems.push(`${rel}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
   if (problems.length > 0) throw new Error(`gen-cordis-catalog: ${problems.length} page violation(s):\n${problems.map(p => `  ${p}`).join('\n')}`)
   return outputs
-}
-
-/**
- * Re-record a pair's `.i18n.yaml` after a region write ONLY when the write is
- * region-confined: both sides' region-stripped content must be byte-equal to
- * the region-stripped previous content whose hashes the record holds. The
- * caller supplies the previous bytes (read before writing); human-content
- * drift leaves the record untouched so the pairing gate still demands the
- * normal translation flow.
- * @param pageRel - repo-relative English page path (`docs/subsystems/x.md`).
- * @param before - pre-write bytes per repo-relative path.
- * @param scanRoot - repository root override for tests.
- * @returns true when the record was refreshed.
- */
-export function maybeRecordPair(pageRel: string, before: Map<string, Buffer>, scanRoot: string = root): boolean {
-  const zhRel = pageRel.replace(/\.md$/, '.zh.md')
-  const metaRel = pageRel.replace(/\.md$/, '.i18n.yaml')
-  const metaAbs = resolve(scanRoot, metaRel)
-  let meta: string
-  try {
-    meta = readFileSync(metaAbs, 'utf8')
-  } catch {
-    // No record yet: a brand-new pair is recorded by the author's --write
-    // after review, never silently by regeneration.
-    return false
-  }
-  // The record must contain exactly the two valid entries for THIS pair;
-  // a malformed or renamed-key sidecar is the pairing gate's problem to
-  // report, never something regeneration silently repairs into validity.
-  const recorded = parsePairMeta(meta)
-  const names = [pageRel, zhRel].map(rel => rel.split('/').at(-1) ?? rel)
-  if (!recorded || recorded.size !== 2 || !names.every(name => recorded.has(name))) return false
-  for (const rel of [pageRel, zhRel]) {
-    const previous = before.get(rel)
-    if (!previous) return false
-    if (recorded.get(rel.split('/').at(-1) ?? rel) !== blobHash(previous)) return false
-    const current = readFileSync(resolve(scanRoot, rel))
-    const strippedBefore = partitionGeneratedRegions(previous.toString('utf8')).stripped
-    const strippedAfter = partitionGeneratedRegions(current.toString('utf8')).stripped
-    if (strippedBefore !== strippedAfter) return false
-  }
-  const source = readFileSync(resolve(scanRoot, pageRel))
-  const zh = readFileSync(resolve(scanRoot, zhRel))
-  writeFileSync(metaAbs, renderPairMeta(pageRel, blobHash(source), zhRel, blobHash(zh)))
-  return true
 }
 
 /** CLI entry: default regenerates every artifact, `--check` fails if any is
@@ -927,7 +920,6 @@ export function main(): void {
     }
   }
   let changedPages = 0
-  let recorded = 0
   for (const [out, content] of outputs) {
     const destination = resolve(root, out)
     if (before.get(out)?.toString('utf8') === content) continue
@@ -935,16 +927,7 @@ export function main(): void {
     writeFileSync(destination, content)
     changedPages++
   }
-  for (const page of [...new Set([...Object.values(SERVICE_PAGE), ...Object.values(EVENT_SCOPE_PAGE)])]) {
-    const rel = `${SUBSYSTEMS_DIR}/${page}`
-    const zhRel = rel.replace(/\.md$/, '.zh.md')
-    const wroteEither = [rel, zhRel].some((side) => {
-      const previous = before.get(side)
-      return previous !== undefined && previous.toString('utf8') !== readFileSync(resolve(root, side), 'utf8')
-    })
-    if (wroteEither && maybeRecordPair(rel, before)) recorded++
-  }
-  console.log(`gen-cordis-catalog: ${outputs.length} artifact(s) computed, ${changedPages} written, ${recorded} pair record(s) refreshed.`)
+  console.log(`gen-cordis-catalog: ${outputs.length} artifact(s) computed, ${changedPages} written.`)
 }
 
 // Run only when invoked as a script, not when imported by a test.

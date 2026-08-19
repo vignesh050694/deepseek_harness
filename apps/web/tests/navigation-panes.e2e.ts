@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { Browser, Page, Response } from 'playwright'
 import { chromium } from 'playwright'
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8 } from 'fflate'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -303,21 +303,18 @@ describe('web e2e: navigation & panes over a rich seeded session', () => {
     expect(headerBox.x + headerBox.width - (buttonBox.x + buttonBox.width)).toBeLessThanOrEqual(32)
     const responsePromise = page.waitForResponse(response =>
       response.request().method() === 'HEAD'
-      && new URL(response.url()).pathname === '/api/session.export', { timeout: 30_000 })
+      && new URL(response.url()).pathname === '/api/session.markdown', { timeout: 30_000 })
     const downloadPromise = page.waitForEvent('download', { timeout: 30_000 })
     await exportButton.click()
     const response = await responsePromise
     expect(response.status()).toBe(200)
     const download = await downloadPromise
-    expect(download.suggestedFilename()).toMatch(/^dsh-session-.+\.zip$/)
+    expect(download.suggestedFilename()).toMatch(/^dsh-session-.+\.md$/)
     const dialog = page.getByRole('dialog', { name: 'Session download started' })
     await dialog.waitFor({ timeout: 30_000 })
-    // The real host streamed the ZIP; its root entry is the persisted log
-    // text verbatim (the assembled seam: real route, real persistence read).
-    const files = unzipSync(await readFile(await download.path()))
-    expect(Object.keys(files)).toEqual(['session.jsonl'])
-    const content = strFromU8(files['session.jsonl'] as Uint8Array)
-    expect(content.split('\n')[0]).toContain(SEED_ID)
+    // The host streams Markdown; verify the transcript contains seed and content.
+    const content = strFromU8(await readFile(await download.path()))
+    expect(content).toContain(SEED_ID)
     expect(content).toContain('FIRST_DONE')
     await dialog.getByText('Close', { exact: true }).click()
 
@@ -353,14 +350,9 @@ describe('web e2e: navigation & panes over a rich seeded session', () => {
       await input.press('Enter')
       const slashDownload = await slashDownloadPromise
       expect(slashDownload.suggestedFilename()).toBe(download.suggestedFilename())
-      const slashFiles = unzipSync(await readFile(await slashDownload.path()))
-      const slashContent = strFromU8(slashFiles['session.jsonl'] as Uint8Array)
-      const slashEvents = parseSessionLog(slashContent)
-      const exportRun = slashEvents.findLast(event => event.type === 'command/run' && event.data.name === 'export')
-      if (exportRun?.type !== 'command/run') throw new Error('slash ZIP has no export command/run')
-      const exportDone = slashEvents.find(event =>
-        event.type === 'command/done' && event.data.commandId === exportRun.data.commandId)
-      expect(exportDone?.type).toBe('command/done')
+      const slashContent = strFromU8(await readFile(await slashDownload.path()))
+      expect(slashContent).toContain(SEED_ID)
+      expect(slashContent).toContain('FIRST_DONE')
       await page.getByRole('dialog', { name: 'Session download started' }).waitFor({ timeout: 30_000 })
       await page.getByRole('dialog', { name: 'Session download started' })
         .getByText('Close', { exact: true }).click()

@@ -9,15 +9,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
+import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import type { UserStory, UserStoryId } from '@deepseek-ai/dsh-user-story/client'
+import type { GithubConnectionStatus, GithubListReposResult } from '@deepseek-ai/dsh-github/client'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { UserStoryPageBody } from '../src/client/UserStoryAction.tsx'
 import type { DevelopStoryResult, UserStoryView } from '../src/client/slots.ts'
-import { zh } from '../src/client/locales.ts'
+import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-const t = makeTranslate(zh, commonZh)
+const t = makeTranslate(en, commonEn)
 
 function story(overrides: Partial<UserStory> = {}): UserStory {
   return {
@@ -38,37 +40,46 @@ function useStoriesOf(view: UserStoryView) {
 
 /** The Develop button of the single rendered card. */
 function developButton(): HTMLButtonElement {
-  return screen.getByRole('button', { name: /开发/ }) as HTMLButtonElement
+  return screen.getByRole('button', { name: /development session/ }) as HTMLButtonElement
 }
 
 function mount(options: {
   stories?: readonly UserStory[]
   develop?: () => Promise<DevelopStoryResult>
+  githubStatus?: () => Promise<RemoteResult<GithubConnectionStatus>>
+  githubRepos?: () => Promise<RemoteResult<GithubListReposResult>>
 } = {}) {
   const view: UserStoryView = { status: 'ready', stories: options.stories ?? [story()], error: null }
   const onCreate = vi.fn(async () => ({ ok: true as const }))
   const onLoad = vi.fn()
   const onDevelop = vi.fn(options.develop ?? (async () => ({ ok: true as const })))
+  const onGithubStatus = vi.fn(options.githubStatus ?? (async () => ({ ok: true as const, value: { connected: true as const, account: { login: 'octocat', htmlUrl: 'https://github.com/octocat' } } })))
+  const onGithubRepos = vi.fn(options.githubRepos ?? (async () => ({
+    ok: true as const,
+    value: { repos: [{ fullName: 'octocat/hello', name: 'hello', owner: 'octocat', cloneUrl: '', defaultBranch: 'main', isPrivate: false }] },
+  })))
   render(
     <UserStoryPageBody
       onCreate={onCreate}
       onLoad={onLoad}
       onDevelop={onDevelop}
+      onGithubStatus={onGithubStatus}
+      onGithubRepos={onGithubRepos}
       useStories={useStoriesOf(view)}
       t={t}
     />,
   )
-  return { onDevelop }
+  return { onDevelop, onGithubStatus, onGithubRepos }
 }
 
 describe('UserStoryPageBody develop', () => {
-  it('calls onDevelop with the card story when Develop is clicked', async () => {
+  it('calls onDevelop with the card story and the local destination when Develop is clicked', async () => {
     const target = story({ id: 'us-9' as UserStoryId, title: 'Build dashboard' })
     const { onDevelop } = mount({ stories: [target] })
 
     fireEvent.click(developButton())
 
-    await waitFor(() => { expect(onDevelop).toHaveBeenCalledWith(target) })
+    await waitFor(() => { expect(onDevelop).toHaveBeenCalledWith(target, { kind: 'local' }) })
   })
 
   it('disables the button while the develop is in flight', async () => {
@@ -114,5 +125,50 @@ describe('UserStoryPageBody develop', () => {
 
     fireEvent.click(button)
     await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+  })
+
+  it('develops into a selected GitHub repo when the GitHub destination is chosen', async () => {
+    const { onDevelop, onGithubStatus, onGithubRepos } = mount({})
+
+    fireEvent.click(screen.getByRole('button', { name: 'GitHub repository' }))
+
+    const select = await screen.findByRole('combobox', { name: 'Select a repository' })
+    expect(onGithubStatus).toHaveBeenCalledTimes(1)
+    expect(onGithubRepos).toHaveBeenCalledTimes(1)
+    fireEvent.change(select, { target: { value: 'octocat/hello' } })
+
+    fireEvent.click(developButton())
+
+    await waitFor(() => { expect(onDevelop).toHaveBeenCalledWith(story(), { kind: 'github', fullName: 'octocat/hello' }) })
+  })
+
+  it('shows the disconnected note when GitHub is not connected', async () => {
+    mount({ githubStatus: async () => ({ ok: true, value: { connected: false, configured: true } }) })
+
+    fireEvent.click(screen.getByRole('button', { name: 'GitHub repository' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('GitHub is not connected; connect it in Settings first.')).toBeDefined()
+    })
+  })
+
+  it('shows an empty note when the account has no accessible repos', async () => {
+    mount({ githubRepos: async () => ({ ok: true, value: { repos: [] } }) })
+
+    fireEvent.click(screen.getByRole('button', { name: 'GitHub repository' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('No accessible repositories.')).toBeDefined()
+    })
+  })
+
+  it('surfaces a GitHub facts failure inline in the picker', async () => {
+    mount({ githubStatus: async () => ({ ok: false, error: { code: 'GITHUB_NOT_CONFIGURED', message: 'not configured', details: {} } }) })
+
+    fireEvent.click(screen.getByRole('button', { name: 'GitHub repository' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('not configured')
+    })
   })
 })

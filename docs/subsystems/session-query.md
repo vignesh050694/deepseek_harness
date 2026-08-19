@@ -1,7 +1,5 @@
 # Session Query
 
-English | [中文](session-query.zh.md)
-
 Query vocabulary over the live-preferred logical session corpus. The [Service Definition package](../../packages/session-query/session-query) owns exact reads, source precedence, relationship tracing, semantic extraction, and provider-independent filters, while the [SQLite provider](../../packages/session-query/session-query-sqlite) owns the concrete full-text index lifecycle.
 
 Source: [`packages/session-query/session-query/src/types.ts`](../../packages/session-query/session-query/src/types.ts)
@@ -356,6 +354,10 @@ type SessionQueryErrorCode =
   | 'SESSION_QUERY_SOURCE_CONFLICT'
 ```
 
+## Per-message changesets
+
+`ctx.sessionChangeset` is a second reader of the same logical corpus, answering which file operations each human instruction caused. It folds `user/message`, `tool/call`, and `tool/result` (whose `meta` already carries `dsh-tool-fs`'s applied hunks) into per-message operation groups, merges the work of every descendant session that `traceSession` reports, and sweeps the workspace with git for deletions no tool reported. It reads through `readSession` and `traceSession` rather than extending this vocabulary; the attribution rules, git behavior, durable sidecar, and Host contract live in the [package README](../../packages/session/session-changeset/README.md), and the derivation rationale in its [Agent Note](../../.agents/notes/implemented/architecture/2026-08-19-log-derived-session-changesets.md).
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -363,6 +365,56 @@ type SessionQueryErrorCode =
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — this section is byte-identical in both language sides of the page. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxsessionchangeset--sessionchangesetservice"></a>
+
+### `ctx.sessionChangeset` — `SessionChangesetService`
+
+Per-message changeset service.
+
+Every changeset is derived from the session log rather than recorded as the agent works, so attribution costs nothing at tool-call time and sessions written before this package existed fold correctly. The persisted sidecar is a cache of that derivation: losing it costs a recomputation, never a fact.
+
+```ts cordis-catalog
+/**
+ * Read the complete changeset for one session, including the work its
+ * sub-agents performed under the same instructions.
+ * @param request - the session to fold.
+ * @returns the changeset, or `session-not-found` for an unresolvable id.
+ */
+@Remote('read') async read(request: SessionChangesetReadRequest): Promise<SessionChangesetReadResult>
+
+/**
+ * Read only the operations one message triggered. An unrecognized message id
+ * is answered with the empty result and its note rather than trusted: ids are
+ * minted by the fold from the log, never accepted from a caller.
+ * @param request - the session and triggering message to select.
+ * @returns that message's operations, or `session-not-found`.
+ */
+@Remote('byMessage') async byMessage( request: SessionChangesetByMessageRequest, ): Promise<SessionChangesetByMessageResult>
+
+/**
+ * Write one session's current changeset to its durable sidecar.
+ *
+ * A session that cannot be read has nothing to persist, and a derived cache
+ * has nothing to recover, so an unresolvable id resolves without writing.
+ * @param sessionId - the session whose changeset should be stored.
+ * @returns resolution once the row is committed or deliberately skipped.
+ */
+async persist(sessionId: SessionId): Promise<void>
+
+/**
+ * Read the changeset stored for one session, ignoring a row left by a
+ * different lifecycle that reused the same id.
+ * @param sessionId - the session whose stored row should be read.
+ * @param header - the current session header the row must match.
+ * @returns the stored changeset, or `undefined` when absent or stale.
+ */
+storedFor(sessionId: SessionId, header: SessionHeader): SessionChangeset | undefined
+```
+
+Types: [SessionHeader](persistence.md) · [SessionId](core.md)
+
+Source: [`packages/session/session-changeset/src/index.ts:170`](../../packages/session/session-changeset/src/index.ts)
 
 <a id="ctxsessionquery--sessionqueryengine-abstract-seam"></a>
 

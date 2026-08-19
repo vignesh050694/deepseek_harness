@@ -7,18 +7,19 @@
  * useStories selector hook and the open state through the bound useStore
  * hook, both stubbed here over fixed values.
  */
+import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
+import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import type { UserStory, UserStoryId } from '@deepseek-ai/dsh-user-story/client'
 import { UserStoryAction } from '../src/client/UserStoryAction.tsx'
 import type { UserStoryView } from '../src/client/slots.ts'
-import { zh } from '../src/client/locales.ts'
+import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-const t = makeTranslate(zh, commonZh)
+const t = makeTranslate(en, commonEn)
 
 function story(id: string): UserStory {
   return { id: id as UserStoryId, title: `Story ${id}`, priority: 'medium', status: 'open', createdAt: 1 }
@@ -42,19 +43,25 @@ function mount(options: { wide?: boolean; open?: boolean; view?: UserStoryView }
   const actions = { open: vi.fn(), close: vi.fn() }
   render(
     <UserStoryAction
-      {...({ wide: options.wide ?? true, useStore: useStoreOf(options.open ?? false), actions, useStories: useStoriesOf(options.view ?? viewOf({ stories: [story('a')] })), t } as any)}
+      {...({
+        wide: options.wide ?? true,
+        useStore: useStoreOf(options.open ?? false),
+        actions,
+        useStories: useStoriesOf(options.view ?? viewOf({ stories: [story('a')] })),
+        t,
+      } as unknown as ComponentProps<typeof UserStoryAction>)}
     />,
   )
   return { actions }
 }
 
-const trigger = () => screen.getByRole('button', { name: '打开用户故事面板' })
+const trigger = () => screen.getByRole('button', { name: 'Open the user stories panel' })
 
 describe('UserStoryAction trigger', () => {
   it('renders the wide row with the label and a live count badge once ready', () => {
     mount({ view: viewOf({ stories: [story('a'), story('b')] }) })
 
-    expect(trigger().textContent).toContain('用户故事')
+    expect(trigger().textContent).toContain('User stories')
     expect(trigger().textContent).toContain('2')
     expect(trigger().getAttribute('aria-expanded')).toBe('false')
   })
@@ -62,7 +69,7 @@ describe('UserStoryAction trigger', () => {
   it('hides the badge while the list is not ready', () => {
     mount({ view: viewOf({ status: 'loading' }) })
 
-    expect(trigger().textContent).toBe('用户故事')
+    expect(trigger().textContent).toBe('User stories')
   })
 
   it('renders the collapsed rail without label or badge', () => {

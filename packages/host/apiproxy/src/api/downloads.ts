@@ -22,4 +22,18 @@ export interface DownloadsApi {
     request: { sessionId: SessionId; includeDescendants?: boolean },
     signal: AbortSignal,
   ): Promise<Response>
+
+  /**
+   * Return a Markdown transcript of the conversation — root session plus optional
+   * descendants — as a text attachment. The carrier's GET route answers this
+   * directly; the browser never calls it.
+   * @param request - the root session id and whether to include descendants.
+   * @param signal - cancellation for the underlying reads.
+   * @returns the Markdown attachment response; missing services answer 500 and a
+   * missing root session 404 before any byte is produced.
+   */
+  sessionMarkdown(
+    request: { sessionId: SessionId; includeDescendants?: boolean },
+    signal: AbortSignal,
+  ): Promise<Response>
 }

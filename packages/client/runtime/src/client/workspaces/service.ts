@@ -10,6 +10,7 @@ import { createSnapshotStore } from '../contract/store.ts'
 import type { SessionsPort, SessionsPortList } from '../contract/sessions-port.ts'
 import type { IWorkspaces } from '../contract/workspaces.ts'
 import { WorkspaceManager, type WorkspaceListPhase } from './manager.ts'
+import type { WorkspaceCreateInput } from './workspace.ts'
 
 /** Workspace list plus the two-baseline readiness and default-target projection. */
 export interface WorkspaceListState {
@@ -196,7 +197,7 @@ export class WorkspaceRuntime implements IWorkspaces {
    * @param input - the Host create payload.
    * @returns the created or idempotently resolved Workspace.
    */
-  async create(input: { path: string }): Promise<WorkspaceView> {
+  async create(input: WorkspaceCreateInput): Promise<WorkspaceView> {
     const result = await this.manager.create(input)
     if (!result.ok) throw new WorkspaceCreateError(result.error)
     return result.value.workspace
@@ -307,6 +308,47 @@ export class WorkspaceRuntime implements IWorkspaces {
     const result = await this.manager.insertSessionBefore(workspaceId, sessionId, beforeSessionId)
     if (!result.ok) throw new Error(`workspace move failed: ${result.error.code}: ${result.error.message}`)
     return result.value.workspace
+  }
+
+  /**
+   * List direct children of a directory within a workspace, filtered by
+   * `.gitignore` rules and a built-in ignore set.
+   * @param workspaceId - target workspace.
+   * @param path - relative directory path from workspace root; absent lists the root.
+   * @param signal - aborts the wire request.
+   * @returns the filtered entry list and a `truncated` flag.
+   */
+  async listFiles(
+    workspaceId: WorkspaceId,
+    path?: string,
+    signal?: AbortSignal,
+  ): Promise<{ entries: import('@deepseek-ai/dsh-api-remotes/client').WorkspaceExplorerEntry[]; truncated: boolean }> {
+    const response = await this.api.workspace.listFiles(
+      { workspaceId, ...path === undefined ? {} : { path } },
+      signal,
+    )
+    if (!response.result.ok) throw new DirectoryBrowseError(response.result.error)
+    return response.result.value
+  }
+
+  /**
+   * Read a file within a workspace. Text files are returned as UTF-8; images
+   * are base64-encoded with a media-type hint; binary files that fail UTF-8
+   * decoding are returned as base64.
+   * @param workspaceId - target workspace.
+   * @param path - relative file path from workspace root.
+   * @param signal - aborts the wire request.
+   * @returns the file content, encoding, media type, size, and truncation flag.
+   */
+  async readFile(
+    workspaceId: WorkspaceId,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ content: string; encoding: 'utf8' | 'base64'; mediaType: string | undefined; size: number; truncated: boolean }> {
+    const response = await this.api.workspace.readFile({ workspaceId, path }, signal)
+    if (!response.result.ok) throw new DirectoryBrowseError(response.result.error)
+    const { mediaType, ...rest } = response.result.value
+    return { ...rest, mediaType: mediaType ?? undefined }
   }
 
   /**

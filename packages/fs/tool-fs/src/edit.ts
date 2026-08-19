@@ -105,6 +105,9 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
         text: formatEditOutput(value.path, args.replace_all ?? false),
       }],
       presentationMeta: (args, value) => ({
+        path: value.path,
+        // `edit` requires an existing file, so an applied edit is always an update.
+        operation: 'update',
         diffs: computeHunkDiffs(args.file_path, value.before, value.after)
           .map(({ path, oldText, newText }) => ({ path, oldText, newText })),
       }),

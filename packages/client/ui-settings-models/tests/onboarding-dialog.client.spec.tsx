@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
-/** First-run DeepSeek prompt behavior over the shared Models join. */
+/**
+ * First-run default-provider prompt behavior over the shared Models join. The
+ * fixture deployment defaults to `deepseek-official`; the last case retargets
+ * the host default to prove the dialog names no provider of its own.
+ */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Schema from '@deepseek-ai/schemastery'
 import type { RpcResponse, SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-web-react'
-import { DeepSeekOnboardingDialog } from '../src/client/DeepSeekOnboardingDialog.tsx'
-import type { DeepSeekOnboardingDialogProps } from '../src/client/DeepSeekOnboardingDialog.tsx'
+import { DefaultProviderOnboardingDialog } from '../src/client/DefaultProviderOnboardingDialog.tsx'
+import type { DefaultProviderOnboardingDialogProps } from '../src/client/DefaultProviderOnboardingDialog.tsx'
 import { ModelsSettingsStore } from '../src/client/store.ts'
 import { en } from '../src/client/locales.ts'
 
@@ -55,7 +59,7 @@ function deepSeekNamespace(apiKeyEnv: string | null): SettingsNamespaceView {
 
 function harness(options: {
   provider?: boolean
-  providerSettingsNs?: string
+  route?: string
   providerActive?: boolean
   settingsNamespace?: boolean
   apiKeyEnv?: string | null
@@ -66,12 +70,16 @@ function harness(options: {
   providersReject?: boolean
   setFailure?: string
   setReject?: string
+  defaultProvider?: string
 } = {}) {
   if (document.getElementById('root') === null) {
     const appRoot = document.createElement('div')
     appRoot.id = 'root'
     document.body.append(appRoot)
   }
+  // The route the fixture deployment ships; the host default names the same
+  // one unless a case deliberately points it elsewhere.
+  const route = options.route ?? 'deepseek-official'
   let fileConfigured = false
   const configured = options.configured ?? (() => fileConfigured)
   const apiKeyEnv = options.apiKeyEnv === undefined ? 'DEEPSEEK_API_KEY' : options.apiKeyEnv
@@ -83,6 +91,16 @@ function harness(options: {
     return Promise.resolve(ok({}))
   })
   const face = {
+    host: {
+      describe: () => Promise.resolve(ok({
+        version: '0.0.1',
+        cwd: '/tmp',
+        provider: options.defaultProvider ?? route,
+        model: 'deepseek-v4-flash',
+        attachedSessions: 0,
+        canOpenPath: false,
+      })),
+    },
     llm: {
       providers: () => {
         if (options.providersReject === true) return Promise.reject(new Error('provider transport unavailable'))
@@ -90,9 +108,9 @@ function harness(options: {
           providers: options.provider === false
             ? []
             : [{
-              provider: 'deepseek-official',
+              provider: route,
               displayName: 'DeepSeek',
-              settingsNs: options.providerSettingsNs ?? 'llm-deepseek',
+              settingsNs: 'llm-deepseek',
               settingsPath: [],
               active: options.providerActive ?? true,
             }],
@@ -128,8 +146,8 @@ function harness(options: {
   const openSection = vi.fn()
   const complete = vi.fn()
   const unusedHook = (() => { throw new Error('unused standard hook') }) as never
-  const props: DeepSeekOnboardingDialogProps = {
-    stepId: 'deepseek-official',
+  const props: DefaultProviderOnboardingDialogProps = {
+    stepId: 'default-provider',
     complete,
     openSection,
     useSessions: unusedHook,
@@ -145,17 +163,17 @@ function harness(options: {
   }
 }
 
-describe('DeepSeekOnboardingDialog', () => {
+describe('DefaultProviderOnboardingDialog', () => {
   it('renders when the shell root is absent', async () => {
     const h = harness()
     document.getElementById('root')!.remove()
-    render(<DeepSeekOnboardingDialog {...h.props} />)
+    render(<DefaultProviderOnboardingDialog {...h.props} />)
     expect(await screen.findByRole('dialog', { name: en.onboardingTitle })).toBeTruthy()
   })
 
   it('loads a credential-only modal, inerts the product, and focuses the key', async () => {
     const h = harness()
-    render(<DeepSeekOnboardingDialog {...h.props} />)
+    render(<DefaultProviderOnboardingDialog {...h.props} />)
     expect(await screen.findByRole('dialog', { name: en.onboardingTitle })).toBeTruthy()
     expect(document.getElementById('root')?.inert).toBe(true)
     expect(screen.getByText(en.onboardingDescription)).toBeTruthy()
@@ -168,7 +186,7 @@ describe('DeepSeekOnboardingDialog', () => {
     const h = harness()
     const appRoot = document.getElementById('root')!
     appRoot.inert = true
-    const view = render(<DeepSeekOnboardingDialog {...h.props} />)
+    const view = render(<DefaultProviderOnboardingDialog {...h.props} />)
     await screen.findByRole('dialog')
 
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -182,7 +200,7 @@ describe('DeepSeekOnboardingDialog', () => {
 
   it('requires a non-blank key before Save and continue is available', async () => {
     const h = harness()
-    render(<DeepSeekOnboardingDialog {...h.props} />)
+    render(<DefaultProviderOnboardingDialog {...h.props} />)
     await screen.findByRole('dialog')
     const save = screen.getByRole<HTMLButtonElement>('button', { name: en.onboardingSave })
     expect(save.disabled).toBe(true)
@@ -198,7 +216,7 @@ describe('DeepSeekOnboardingDialog', () => {
       [{ setReject: 'connection lost' }, 'connection lost'],
     ] as const) {
       const h = harness(options)
-      const view = render(<DeepSeekOnboardingDialog {...h.props} />)
+      const view = render(<DefaultProviderOnboardingDialog {...h.props} />)
       await screen.findByRole('dialog')
       fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'sk-live' } })
       fireEvent.click(screen.getByRole('button', { name: en.onboardingSave }))
@@ -213,7 +231,7 @@ describe('DeepSeekOnboardingDialog', () => {
 
   it('allows configure-later dismissal without opening settings', async () => {
     const h = harness()
-    render(<DeepSeekOnboardingDialog {...h.props} />)
+    render(<DefaultProviderOnboardingDialog {...h.props} />)
     await screen.findByRole('dialog')
     fireEvent.click(screen.getByRole('button', { name: en.onboardingLater }))
     expect(h.complete).toHaveBeenCalledOnce()
@@ -232,7 +250,7 @@ describe('DeepSeekOnboardingDialog', () => {
       harness({ settingsNamespace: false }),
       harness({ apiKeyEnv: null }),
     ]) {
-      const view = render(<DeepSeekOnboardingDialog {...h.props} />)
+      const view = render(<DefaultProviderOnboardingDialog {...h.props} />)
       await act(async () => { await h.controller.load() })
       expect(screen.queryByRole('dialog')).toBeNull()
       await waitFor(() => { expect(h.complete).toHaveBeenCalledOnce() })
@@ -244,10 +262,9 @@ describe('DeepSeekOnboardingDialog', () => {
   it('skips an absent adapter and an already-configured environment credential', async () => {
     for (const h of [
       harness({ provider: false }),
-      harness({ providerSettingsNs: '' }),
       harness({ configured: () => true, credential: { source: 'env', writable: false } }),
     ]) {
-      const view = render(<DeepSeekOnboardingDialog {...h.props} />)
+      const view = render(<DefaultProviderOnboardingDialog {...h.props} />)
       await act(async () => { await h.controller.load() })
       expect(screen.queryByRole('dialog')).toBeNull()
       await waitFor(() => { expect(h.complete).toHaveBeenCalledOnce() })
@@ -255,9 +272,28 @@ describe('DeepSeekOnboardingDialog', () => {
     }
   })
 
+  it('prompts for whatever route the host reports as the default', async () => {
+    // A deployment whose official provider is not DeepSeek at all: the same
+    // step runs, because nothing in the dialog names a provider.
+    const h = harness({ route: 'acme-gateway' })
+    render(<DefaultProviderOnboardingDialog {...h.props} />)
+    await screen.findByRole('dialog', { name: en.onboardingTitle })
+    fireEvent.change(screen.getByLabelText<HTMLInputElement>(en.keyInput), { target: { value: 'sk-acme' } })
+    fireEvent.click(screen.getByRole('button', { name: en.onboardingSave }))
+    await waitFor(() => { expect(h.set).toHaveBeenCalledOnce() })
+  })
+
+  it('steps aside when the reported default names no configurable route', async () => {
+    const h = harness({ defaultProvider: 'unmounted-gateway' })
+    render(<DefaultProviderOnboardingDialog {...h.props} />)
+    await act(async () => { await h.controller.load() })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => { expect(h.complete).toHaveBeenCalledOnce() })
+  })
+
   it('closes when an external credential invalidation refreshes the shared join', async () => {
     const h = harness()
-    render(<DeepSeekOnboardingDialog {...h.props} />)
+    render(<DefaultProviderOnboardingDialog {...h.props} />)
     await screen.findByRole('dialog')
     h.configure()
     await act(async () => { await h.controller.load() })

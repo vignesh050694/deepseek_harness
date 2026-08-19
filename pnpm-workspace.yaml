@@ -53,6 +53,11 @@ allowBuilds:
   # The Python runtime deploy includes the reviewed workspace postinstall that
   # restores the executable bit on node-pty's macOS spawn helper.
   '@deepseek-ai/dsh-subprocess-local@file:packages/subprocess/subprocess-local': true
+  # The SSH client for remote execution is pure JavaScript; its install script
+  # exists only to compile the optional cpu-features addon that picks a faster
+  # cipher path. Denying both keeps the install toolchain-free on every platform.
+  ssh2: false
+  cpu-features: false
 
 minimumReleaseAgeExclude:
   # Fresh pi-ai releases carry the model catalog updates that are the whole

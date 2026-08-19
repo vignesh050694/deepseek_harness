@@ -28,6 +28,7 @@ function recordingBash(run: (spec: ShellExecSpec) => Promise<ShellRunResult>): {
         ...request.stdin !== undefined ? { stdin: request.stdin } : {},
         ...request.env !== undefined ? { env: request.env } : {},
         sandboxPolicy: request.sandboxPolicy,
+        remote: request.remote,
       }
     },
     async run(spec: ShellExecSpec): Promise<ShellRunResult> {

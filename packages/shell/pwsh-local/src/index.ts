@@ -205,6 +205,9 @@ export class PwshLocalExecutor extends ShellExecutor {
       ...request.env !== undefined ? { env: request.env } : {},
       ...request.dshEnv !== undefined ? { dshEnv: request.dshEnv } : {},
       sandboxPolicy: request.sandboxPolicy,
+      // Inert here: this executor runs everything locally, and the seam
+      // requires the field on a resolved spec.
+      remote: request.remote,
     }
   }
 

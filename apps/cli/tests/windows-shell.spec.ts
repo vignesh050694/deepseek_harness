@@ -2,12 +2,16 @@
  * The shipped shell composition: the base bundle gates both shell stacks by
  * platform on its own rows (`disabled: !!js process.platform`), so exactly
  * one shell stack mounts per host and no separate platform layer exists —
- * the launcher applies nothing beyond the bundle layers. The spec composes
- * the REAL shipped bundle layers (dsh-base + dsh-web-app resolved from the
- * app installation anchor) through the boot's patch algorithm and pins the
- * effective per-platform roster, the preset-level gates that keep tool-bash
- * out of win32 sessions and tool-pwsh out of POSIX sessions, and the
- * cold-start resolution closure for the pwsh rows' bare plugin names.
+ * the launcher applies nothing beyond the bundle layers. The web layer makes
+ * one substitution on that POSIX row: it retires `bash-sandbox` for
+ * `bash-remote`, the same executor plus the arm that routes a workspace
+ * configured for a remote sandbox, keeping the platform gate identical. The
+ * spec composes the REAL shipped bundle layers (dsh-base + dsh-web-app
+ * resolved from the app installation anchor) through the boot's patch
+ * algorithm and pins the effective per-platform roster, the preset-level
+ * gates that keep tool-bash out of win32 sessions and tool-pwsh out of POSIX
+ * sessions, and the cold-start resolution closure for the pwsh rows' bare
+ * plugin names.
  */
 
 import { afterEach, describe, expect, it } from 'vitest'
@@ -32,6 +36,19 @@ function disabledOn(row: { disabled?: unknown }, platform: 'win32' | 'linux'): b
   return value === true
 }
 
+/**
+ * The composed rows indexed by id, asserting the ids are unique first. The
+ * Loader rejects a duplicate id when the tree mounts (`EntryGroup.update`),
+ * but a patch layer that re-declares a lower layer's row under `insert:`
+ * instead of overriding it composes into a list a plain `Map` silently
+ * collapses — so the pin has to name the duplicate before the index hides it.
+ */
+function indexRows(rows: readonly { id: string }[]): Map<string, { id: string; disabled?: unknown }> {
+  const seen = rows.map(row => row.id)
+  expect(seen, 'composed row ids are unique').toEqual([...new Set(seen)])
+  return new Map(rows.map(row => [row.id, row]))
+}
+
 describe('the shipped shell composition (real bundle layers)', () => {
   let home: string
   afterEach(() => { if (home !== undefined) rmSync(home, { recursive: true, force: true }) })
@@ -49,13 +66,17 @@ describe('the shipped shell composition (real bundle layers)', () => {
       profile.layers.map(layer => layer.patches),
       message => warnings.push(message),
     )
-    const byId = new Map(rows.map(row => [row.id, row]))
+    const byId = indexRows(rows)
     // One shared patch set, two rosters: the shell stacks gate themselves.
-    for (const id of ['bash-sandbox', 'pwsh-sandbox', 'tool-bash', 'tool-pwsh']) {
+    for (const id of ['bash-sandbox', 'bash-remote', 'pwsh-sandbox', 'tool-bash', 'tool-pwsh']) {
       expect(byId.has(id), `row ${id}`).toBe(true)
     }
-    expect(disabledOn(byId.get('bash-sandbox')!, 'win32'), 'bash-sandbox on win32').toBe(true)
-    expect(disabledOn(byId.get('bash-sandbox')!, 'linux'), 'bash-sandbox on linux').toBe(false)
+    // The web layer retires the base POSIX executor for the routing one, so
+    // exactly one provider of ctx.shell mounts and it is the one that honors a
+    // workspace's remote sandbox.
+    expect(byId.get('bash-sandbox')?.disabled, 'bash-sandbox is retired in the web profile').toBe(true)
+    expect(disabledOn(byId.get('bash-remote')!, 'win32'), 'bash-remote on win32').toBe(true)
+    expect(disabledOn(byId.get('bash-remote')!, 'linux'), 'bash-remote on linux').toBe(false)
     expect(disabledOn(byId.get('pwsh-sandbox')!, 'win32'), 'pwsh-sandbox on win32').toBe(false)
     expect(disabledOn(byId.get('pwsh-sandbox')!, 'linux'), 'pwsh-sandbox on linux').toBe(true)
     // Host shell-tool rows are disabled on every platform; sessions mount
@@ -87,11 +108,15 @@ describe('the shipped shell composition (real bundle layers)', () => {
       profile.layers.map(layer => layer.patches),
       message => warnings.push(message),
     )
-    const byId = new Map(rows.map(row => [row.id, row]))
+    const byId = indexRows(rows)
     for (const id of ['bash-sandbox', 'tool-bash', 'pwsh-sandbox', 'tool-pwsh']) {
       expect(byId.has(id), `row ${id}`).toBe(true)
     }
-    // No web overlay: the tool rows keep their own gating too.
+    // No web overlay: the base POSIX executor stands, and the tool rows keep
+    // their own gating too.
+    expect(disabledOn(byId.get('bash-sandbox')!, 'win32'), 'bash-sandbox on win32').toBe(true)
+    expect(disabledOn(byId.get('bash-sandbox')!, 'linux'), 'bash-sandbox on linux').toBe(false)
+    expect(byId.has('bash-remote'), 'bash-remote is web-only').toBe(false)
     expect(disabledOn(byId.get('tool-bash')!, 'win32'), 'tool-bash on win32').toBe(true)
     expect(disabledOn(byId.get('tool-bash')!, 'linux'), 'tool-bash on linux').toBe(false)
     expect(disabledOn(byId.get('tool-pwsh')!, 'win32'), 'tool-pwsh on win32').toBe(false)

@@ -1702,6 +1702,11 @@
     },
     {
       "doc": "docs/subsystems/workspace.md",
+      "symbol": "WorkspaceSource",
+      "source": "packages/workspace/workspace/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/workspace.md",
       "symbol": "Workspace",
       "source": "packages/workspace/workspace/src/types.ts"
     },
@@ -1929,6 +1934,216 @@
       "doc": "docs/subsystems/feedback.md",
       "symbol": "MessageFeedbackDeleteResult",
       "source": "packages/feedback/message-feedback/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubScope",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubAccount",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubRepo",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubConnectedStatus",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubDevicePendingStatus",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubDisconnectedStatus",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubConnectionStatus",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubDeviceFlowStart",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubDevicePollPhase",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubDevicePollResult",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubListReposResult",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubConnectTokenRequest",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubConnectTokenResult",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "ProvisionGithubRepoRequest",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "ProvisionGithubRepoResult",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "PullGithubRepoRequest",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "PullGithubRepoResult",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/github.md",
+      "symbol": "GithubDisconnectResult",
+      "source": "packages/github/github/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/user-story.md",
+      "symbol": "UserStoryId",
+      "source": "packages/user-story/user-story/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/user-story.md",
+      "symbol": "UserStoryPriority",
+      "source": "packages/user-story/user-story/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/user-story.md",
+      "symbol": "UserStoryStatus",
+      "source": "packages/user-story/user-story/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/user-story.md",
+      "symbol": "CreateUserStoryRequest",
+      "source": "packages/user-story/user-story/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/user-story.md",
+      "symbol": "UserStory",
+      "source": "packages/user-story/user-story/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/user-story.md",
+      "symbol": "CreateUserStoryResult",
+      "source": "packages/user-story/user-story/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/user-story.md",
+      "symbol": "UserStoryListValue",
+      "source": "packages/user-story/user-story/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/user-story.md",
+      "symbol": "UserStoryListResult",
+      "source": "packages/user-story/user-story/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "RemoteHostId",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "RemoteHostAuthKind",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "RemoteHost",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "RemoteHostSecret",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "RemoteHostEndpoint",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "CreateRemoteHostRequest",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "UpdateRemoteHostRequest",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "RemoteHostRef",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "RemoteHostDraft",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "TestRemoteHostRequest",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "RemoteHostListResult",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "RemoteHostMutationResult",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "DeleteRemoteHostResult",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/remote-host.md",
+      "symbol": "TestRemoteHostResult",
+      "source": "packages/remote-host/remote-host/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/shell.md",
+      "symbol": "ShellRemoteTarget",
+      "source": "packages/shell/shell/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/workspace.md",
+      "symbol": "WorkspaceExecutionTarget",
+      "source": "packages/workspace/workspace/src/types.ts"
     }
   ]
 }

@@ -354,3 +354,14 @@
     transition: none;
   }
 }
+
+/* Workspace-origin chip: marks a row whose directory this harness provisioned. */
+.sourceBadge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-fill-tertiary);
+}

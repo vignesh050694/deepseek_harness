@@ -2,8 +2,6 @@
 
 Status: implemented
 
-English | [中文](2026-07-31-one-route-to-add-a-workspace.zh.md)
-
 ## Problem
 
 Both Workspace surfaces — the sidebar region header's `+` and the conversation hero's chip — offered two ways to get a Workspace: **Open local folder…**, which raised the composed directory flow, and **Create a new workspace**, which took a name and created `<workspaceRoot>/<name>`. The two overlapped: the browse occupant carries its own **New folder** affordance, so picking a directory already covered creating one. Two entries meant two vocabularies for one outcome, a name dialog with its own duplicate-name rule, and a create target the operator could neither see nor choose.
@@ -12,7 +10,7 @@ Removing the weaker entry leaves the sidebar header with exactly one action, whi
 
 ## Decision
 
-Adding a Workspace has one route: pick a host directory through the composed directory flow, new or existing. `menu.addWorkspace` ("添加工作区…" / "Add workspace…") is the entry; the create-by-name dialog and its `create.*` / `menu.createWorkspace` / `workspace.new` strings are gone. The label names the outcome, not the mechanism, because it is now the only door to that outcome — a user looking for "新建" must find it.
+Adding a Workspace has one route **per source**, and at the time of this decision there was one source: pick a host directory through the composed directory flow, new or existing. `menu.addWorkspace` ("添加工作区…" / "Add workspace…") is the entry; the create-by-name dialog and its `create.*` / `menu.createWorkspace` / `workspace.new` strings are gone. The label names the outcome, not the mechanism, because it is now the only door to that outcome — a user looking for "新建" must find it.
 
 **A menu exists to disambiguate between targets.** When the only entry left is the add action — the add-only sidebar surface, or the hero with an empty list — the anchor gesture *is* that action: the flow opens directly and no popover renders. A one-row popover costs a click and offers nothing to choose between. The rule is one predicate (`addIsTheOnlyEntry`) covering both surfaces rather than a per-surface special case.
 
@@ -43,7 +41,7 @@ The direct-open path carries the busy rule the menu entry states: while a pick i
 
 **Keep a one-row popover for consistency with the hero's menu.** Rejected: a popover that offers no choice is a wasted click and reads as unfinished. Consistency here is the *rule* (menu ⇔ a choice exists), not the widget.
 
-**Keep the menu shell for entries we might add later (clone a repo, remote directory).** Rejected under "require a current owner and need": no such entry exists, and restoring a menu when one arrives is a smaller change than shipping an empty frame now.
+**Keep the menu shell for entries we might add later (clone a repo, remote directory).** Rejected under "require a current owner and need": no such entry exists, and restoring a menu when one arrives is a smaller change than shipping an empty frame now. One arrived: [workspace source — a local directory or a GitHub repository](../feature/2026-08-18-workspace-source-local-or-github-repository.md) adds the repository route and, with it, the source choice — restored under this decision's own rule that a choice renders only where one exists.
 
 **Delete the wire's create-by-name branch in the same change.** Rejected because the UI decision did not depend on the backend and CLI deletion, whose separate contracts and tests formed an independently reviewable change.
 
@@ -52,6 +50,6 @@ The direct-open path carries the busy rule the menu entry states: while a pick i
 ## Consequences
 
 - The UI creates Workspace folders only under a directory the operator chooses. No server-controlled configuration constrains that location; a deployment that needs such a constraint must add it deliberately.
-- The picker's configured reach defines the host filesystem available to the remaining route; there is no separate configured parent.
-- A composition that mounts `ui-workspace` without a directory-picker package cannot add a Workspace and omits the button.
+- The picker's configured reach defines the host filesystem available to the local route; there is no separate configured parent.
+- A composition that mounts `ui-workspace` without any source package cannot add a Workspace and omits the button. Under this decision that meant the directory picker alone; the repository route added a second source, so the button is present while either is composed.
 - The hero chip still announces `aria-haspopup="menu"` while the direct-open path raises a dialog instead. Making that truthful means routing the flow's presentation choice up through the `conversation.hero.workspace` owner contract — the flow owns the decision, the chip owns the announcement, and they sit in different packages — so it is a named follow-up rather than a silent inconsistency. The sidebar button this change added makes no popup claim at all.

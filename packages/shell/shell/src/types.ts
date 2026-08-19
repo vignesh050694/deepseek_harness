@@ -30,6 +30,27 @@ export interface ShellSandboxInfo {
 }
 
 /**
+ * Which machine one run executes on, as the tool layer resolves it from the
+ * calling session.
+ *
+ * Deliberately just an identity and a label: the endpoint, the credential, and
+ * the transport belong to the remote-host domain, which resolves them at
+ * execution time. This seam therefore carries nothing a rendered result, a log
+ * line, or a settings document could leak. The remote-host domain declares a
+ * structurally identical projection of its own, so neither package depends on
+ * the other for the type.
+ *
+ * Absent means the operator's own machine, which is what a composition with no
+ * remote-execution provider always resolves.
+ */
+export interface ShellRemoteTarget {
+  /** Opaque id of the remote-host configuration this call routes to. */
+  id: string
+  /** Display name, for the message a failed routed call reports. */
+  name: string
+}
+
+/**
  * A caller's execution REQUEST: `workdir` and `timeoutMs` are optional and
  * filled by {@link ShellExecutor.resolve} from the implementation's config.
  * This is the model-/plugin-facing shape; pass it to `resolve()` to obtain a
@@ -76,6 +97,13 @@ export interface ShellExecRequest {
   dshEnv?: DshEnvironment | undefined
   /** Fully resolved per-call sandbox policy; sandboxing executors default it. */
   sandboxPolicy?: SandboxExecutionPolicy | undefined
+  /**
+   * The machine this call runs on, resolved by the tool layer from the calling
+   * session. Absent runs locally; a routing executor honors it and every other
+   * executor ignores it, exactly as {@link sandboxPolicy} is inert for an
+   * executor that does not confine.
+   */
+  remote?: ShellRemoteTarget | undefined
 }
 
 /**
@@ -107,6 +135,8 @@ export interface ShellExecSpec {
   dshEnv?: DshEnvironment | undefined
   /** Resolved sandbox policy; ignored by executors that do not confine. */
   sandboxPolicy: SandboxExecutionPolicy | undefined
+  /** Resolved execution target; ignored by executors that do not route. */
+  remote: ShellRemoteTarget | undefined
 }
 
 /** The outcome of one completed (or killed) foreground run. */

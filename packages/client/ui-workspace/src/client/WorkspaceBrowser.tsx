@@ -24,6 +24,10 @@ import { deriveFlat, deriveGroups, deriveSearchResults, UNGROUPED_KEY } from './
 import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './rows/Rows.tsx'
 import { FLAT_SESSION_ORDER_KEY } from './stores.ts'
 import { WorkspacePickFlow } from './WorkspacePicker.tsx'
+import { ProjectMemoryDialog } from './ProjectMemoryDialog.tsx'
+import type { ProjectMemoryTarget } from './ProjectMemoryDialog.tsx'
+import { ProjectInfoDialog } from './ProjectInfoDialog.tsx'
+import type { ProjectInfoTarget } from './ProjectInfoDialog.tsx'
 import css from './WorkspaceBrowser.module.css'
 
 /**
@@ -208,6 +212,22 @@ interface WorkspaceDragState {
 }
 
 /** Resolve an insertion side from the full rendered workspace group. */
+/**
+ * Bind one row's refresh request, so the menu callback closes over the facts
+ * the row already proved instead of re-narrowing them when it fires.
+ * @param request - the surface's pull-request callback.
+ * @param fullName - `owner/name` the working copy tracks.
+ * @param path - the working copy's absolute path.
+ * @returns the row's Pull action.
+ */
+function pullRequester(
+  request: (target: { fullName: string; path: string }) => void,
+  fullName: string,
+  path: string,
+): () => void {
+  return () => { request({ fullName, path }) }
+}
+
 function workspaceGroupHalf(e: { clientY: number; currentTarget: HTMLElement }): 'before' | 'after' {
   const rect = e.currentTarget.getBoundingClientRect()
   return e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
@@ -237,10 +257,28 @@ type SessionTreeProps = Pick<
   onRenameRequest: (workspaceId: WorkspaceId, currentTitle: string) => void
   /** Open the browser-owned delete-confirmation dialog for a real Workspace group. */
   onDeleteRequest: (workspaceId: WorkspaceId, currentTitle: string) => void
+  /**
+   * Open the browser-owned project-memory dialog; absent when no
+   * project-memory capability is composed, which leaves the row without the
+   * action rather than offering one nothing would answer.
+   */
+  onManageMemoryRequest?: ((workspaceId: WorkspaceId, currentTitle: string) => void) | undefined
+
+  /**
+   * Open the browser-owned project-info dialog; absent when no project-info
+   * capability is composed, which leaves the row without the action.
+   */
+  onProjectInfoRequest?: ((workspaceId: WorkspaceId, currentTitle: string) => void) | undefined
   /** Open the browser-owned session rename dialog. */
   onSessionRename: (sessionId: SessionNode['id'], currentTitle: string) => void
   /** Archive a session (row menu action; the row disappears on the state echo). */
   onSessionArchive: (sessionId: SessionNode['id']) => void
+  /**
+   * Ask the composed GitHub occupant to fast-forward one provisioned working
+   * copy; absent when no occupant is there to perform it, which is what leaves
+   * the row without a Pull action.
+   */
+  onPullRequest?: ((request: { fullName: string; path: string }) => void) | undefined
   /** Session order behavior: fixed after edits, or additionally promoted by user activity. */
   orderBy: SessionOrderBy
 }
@@ -248,7 +286,8 @@ type SessionTreeProps = Pick<
 /** The scrolling session tree; unmounting drops the sessions subscription and expand-all state. */
 function SessionTree({
   useSessions, startSession, open, forkSession, workspaces, archivedSessionIds,
-  onRenameRequest, onDeleteRequest, onSessionRename, onSessionArchive,
+  onRenameRequest, onDeleteRequest, onManageMemoryRequest, onProjectInfoRequest,
+  onSessionRename, onSessionArchive, onPullRequest,
   insertWorkspaceBefore, insertSessionBefore, orderBy,
   groupExpansion, setGroupExpanded,
   sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t,
@@ -475,6 +514,29 @@ function SessionTree({
                     /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                       if (group.workspaceId !== undefined) onDeleteRequest(group.workspaceId, group.label)
                     },
+                    ...onManageMemoryRequest === undefined
+                      ? {}
+                      : {
+                        manageMemory: () => {
+                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                          if (group.workspaceId !== undefined) onManageMemoryRequest(group.workspaceId, group.label)
+                        },
+                      },
+                    ...onProjectInfoRequest === undefined
+                      ? {}
+                      : {
+                        projectInfo: () => {
+                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                          if (group.workspaceId !== undefined) onProjectInfoRequest(group.workspaceId, group.label)
+                        },
+                      },
+                    // Only a provisioned working copy has a remote to pull
+                    // from, and only the composed GitHub occupant can perform
+                    // the pull: without one the row offers no action nobody
+                    // would answer.
+                    ...group.source?.kind === 'github' && onPullRequest !== undefined && group.cwd !== undefined
+                      ? { pull: pullRequester(onPullRequest, group.source.fullName, group.cwd) }
+                      : {},
                   }}
               />
               {(expandedSessionGroups.includes(group.key)
@@ -751,6 +813,8 @@ export function WorkspaceBrowser({
   forkSession,
   renameWorkspace,
   deleteWorkspace,
+  projectMemory,
+  projectInfo,
   insertWorkspaceBefore,
   archiveSession,
   insertSessionBefore,
@@ -758,15 +822,21 @@ export function WorkspaceBrowser({
   searchSessions,
   searchResultLimit,
   useDirectoryFlow,
+  useGithubFlow,
+  useExecutionTargetFlow,
   renderSlot,
   t,
 }: WorkspaceBrowserProps) {
   const workspaces = useWorkspaces(state => state.items)
   const workspacePhase = useWorkspaces(state => state.phase)
   const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds)
-  // Live occupancy of this surface's directory-flow hole (the same source the
-  // flow reads): a composition without a picking affordance can add nothing.
+  // Live occupancy of this surface's flow holes (the same sources the flow
+  // reads): a composition without any of them can add nothing, and the Pull
+  // action needs the GitHub occupant that performs it.
   const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
+  const githubFlowAvailable = useGithubFlow(occupied => occupied)
+  // The working copy whose refresh the GitHub occupant is being asked for.
+  const [pullTarget, setPullTarget] = useState<{ fullName: string; path: string } | null>(null)
   const groupBy = useStore(s => s.groupBy)
   const orderBy = useStore(s => s.orderBy)
   const groupExpansion = useStore(s => s.groupExpansion)
@@ -865,6 +935,13 @@ export function WorkspaceBrowser({
       controller.abort()
     }
   }, [normalizedQuery, searchSessions])
+
+  // Project-memory dialog, browser-owned for the same reason as rename: the
+  // row that opened it unmounts when its group collapses behind the dialog.
+  const [memoryTarget, setMemoryTarget] = useState<ProjectMemoryTarget | null>(null)
+
+  // Project-info dialog, browser-owned for the same reason.
+  const [infoTarget, setInfoTarget] = useState<ProjectInfoTarget | null>(null)
 
   // Rename dialog (browser-owned so it outlives row unmounts during collapse).
   const [renameTarget, setRenameTarget] = useState<{ workspaceId: WorkspaceId; currentTitle: string } | null>(null)
@@ -1048,9 +1125,9 @@ export function WorkspaceBrowser({
             />
           )}
           {/* Adding is the button's one action, so a composition with no
-              picking affordance has nothing to offer here: the region hides the
-              button rather than leaving a dead one in the header. */}
-          {directoryFlowAvailable && (
+              workspace source at all has nothing to offer here: the region
+              hides the button rather than leaving a dead one in the header. */}
+          {(directoryFlowAvailable || githubFlowAvailable) && (
             <Tooltip label={t('workspace.add')} side="bottom" delayMs={500}>
               <button
                 ref={wsPlusRef}
@@ -1074,7 +1151,12 @@ export function WorkspaceBrowser({
           useWorkspaces={useWorkspaces}
           createWorkspace={createWorkspace}
           useDirectoryFlow={useDirectoryFlow}
+          useGithubFlow={useGithubFlow}
+          useExecutionTargetFlow={useExecutionTargetFlow}
           renderDirectoryFlow={owner => renderSlot('sidebar.workspaces.directoryFlow', owner)}
+          renderGithubFlow={owner => renderSlot('sidebar.workspaces.githubFlow', owner)}
+          renderExecutionTargetFlow={owner => renderSlot('sidebar.workspaces.executionTarget', owner)}
+          pull={{ request: pullTarget, onSettled: () => { setPullTarget(null) } }}
           addOnly
           side="right"
           onPick={(workspaceId) => {
@@ -1162,9 +1244,34 @@ export function WorkspaceBrowser({
                   setDeleteTarget({ workspaceId, title })
                   setDeleteError(null)
                 }}
+                {...projectMemory === undefined
+                  ? {}
+                  : { onManageMemoryRequest: (workspaceId, title) => { setMemoryTarget({ workspaceId, title }) } }}
+                {...projectInfo === undefined
+                  ? {}
+                  : { onProjectInfoRequest: (workspaceId, title) => { setInfoTarget({ workspaceId, title }) } }}
+                {...githubFlowAvailable ? { onPullRequest: setPullTarget } : {}}
               />
             ))}
       </div>
+
+      {projectMemory !== undefined && (
+        <ProjectMemoryDialog
+          target={memoryTarget}
+          actions={projectMemory}
+          onClose={() => { setMemoryTarget(null) }}
+          t={t}
+        />
+      )}
+
+      {projectInfo !== undefined && (
+        <ProjectInfoDialog
+          target={infoTarget}
+          actions={projectInfo}
+          onClose={() => { setInfoTarget(null) }}
+          t={t}
+        />
+      )}
 
       <Modal
         open={renameTarget !== null}

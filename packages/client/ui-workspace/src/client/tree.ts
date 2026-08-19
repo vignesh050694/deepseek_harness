@@ -6,7 +6,7 @@
 import {
   indexSubagentDescendants, type PendingInteractionStatus, type SessionId, type SessionListState,
   type SessionSearchResultItem, type SessionSummary, type SubagentDescendantSummary,
-  type WorkspaceId, type WorkspaceView,
+  type WorkspaceExecutionTargetView, type WorkspaceId, type WorkspaceSourceView, type WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
 
 /** Group key for Sessions outside every Workspace. */
@@ -44,6 +44,10 @@ export interface GroupNode {
   cwd: string | undefined
   /** Workspace creation time (epoch ms); absent only for the ungrouped bucket. */
   createdAt: number | undefined
+  /** Where the backing Workspace directory came from; absent only for the ungrouped bucket. */
+  source: WorkspaceSourceView | undefined
+  /** Where the backing Workspace's commands execute; absent only for the ungrouped bucket. */
+  executionTarget: WorkspaceExecutionTargetView | undefined
   label: string
   /** Total visible sessions in the group. */
   sessionCount: number
@@ -87,6 +91,8 @@ interface Group {
   workspaceId: WorkspaceId | undefined
   cwd: string | undefined
   createdAt: number | undefined
+  source: WorkspaceSourceView | undefined
+  executionTarget: WorkspaceExecutionTargetView | undefined
   label: string
   sessions: SessionSummary[]
 }
@@ -136,6 +142,8 @@ function buildGroup(
   workspaceId: WorkspaceId | undefined,
   cwd: string | undefined,
   createdAt: number | undefined,
+  source: WorkspaceSourceView | undefined,
+  executionTarget: WorkspaceExecutionTargetView | undefined,
   label: string,
   members: readonly SessionSummary[],
   order: 'account' | 'recency',
@@ -144,7 +152,7 @@ function buildGroup(
   // Real Workspace order comes from sessionIds. Ungrouped falls back to
   // recency until the browser supplies its persisted local order.
   if (order === 'recency') sessions.sort(byRecency)
-  return { key, workspaceId, cwd, createdAt, label, sessions }
+  return { key, workspaceId, cwd, createdAt, source, executionTarget, label, sessions }
 }
 
 /** Apply a stored Ungrouped order and append newly loose Sessions by recency. */
@@ -190,7 +198,8 @@ function groupByWorkspace(
     }
     groups.push(buildGroup(
       workspace.workspaceId, workspace.workspaceId, workspace.path,
-      Date.parse(workspace.createdAt), workspace.title, members, 'account',
+      Date.parse(workspace.createdAt), workspace.source, workspace.executionTarget,
+      workspace.title, members, 'account',
     ))
   }
   const stray = list.ids
@@ -200,6 +209,8 @@ function groupByWorkspace(
   if (stray.length > 0) {
     groups.push(buildGroup(
       UNGROUPED_KEY,
+      undefined,
+      undefined,
       undefined,
       undefined,
       undefined,
@@ -262,6 +273,8 @@ export function deriveGroups(
       workspaceId: g.workspaceId,
       cwd: g.cwd,
       createdAt: g.createdAt,
+      source: g.source,
+      executionTarget: g.executionTarget,
       label: g.label,
       sessionCount: g.sessions.length,
       expanded,

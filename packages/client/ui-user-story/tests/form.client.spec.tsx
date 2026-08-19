@@ -9,14 +9,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
+import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { UserStoryPageBody } from '../src/client/UserStoryAction.tsx'
+import type { CreateUserStoryRequest } from '@deepseek-ai/dsh-user-story/client'
 import type { AddStoryResult, UserStoryView } from '../src/client/slots.ts'
-import { zh } from '../src/client/locales.ts'
+import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-const t = makeTranslate(zh, commonZh)
+const t = makeTranslate(en, commonEn)
 
 /** A bound useStories stub over a fixed empty view (the framework-hook double). */
 function useStoriesOf() {
@@ -24,15 +25,19 @@ function useStoriesOf() {
   return function select<S>(selector: (state: UserStoryView) => S): S { return selector(view) }
 }
 
-function mount(options: { create?: () => Promise<AddStoryResult> } = {}) {
-  const onCreate = vi.fn(options.create ?? (async () => ({ ok: true as const })))
+function mount(options: { create?: (request: CreateUserStoryRequest) => Promise<AddStoryResult> } = {}) {
+  const onCreate = vi.fn(options.create ?? (async (_request: CreateUserStoryRequest) => ({ ok: true as const })))
   const onLoad = vi.fn()
   const onDevelop = vi.fn(async () => ({ ok: true as const }))
+  const onGithubStatus = vi.fn(async () => ({ ok: true as const, value: { connected: true as const, account: { login: 'octocat', htmlUrl: 'https://github.com/octocat' } } }))
+  const onGithubRepos = vi.fn(async () => ({ ok: true as const, value: { repos: [] } }))
   render(
     <UserStoryPageBody
       onCreate={onCreate}
       onLoad={onLoad}
       onDevelop={onDevelop}
+      onGithubStatus={onGithubStatus}
+      onGithubRepos={onGithubRepos}
       useStories={useStoriesOf()}
       t={t}
     />,
@@ -88,7 +93,7 @@ describe('AddStoryForm via UserStoryPageBody', () => {
     await waitFor(() => {
       expect(onCreate).toHaveBeenCalledWith({ title: '写登录', priority: 'medium', status: 'open' })
     })
-    const request = onCreate.mock.calls[0]![0]!
+    const request = onCreate.mock.calls[0]![0]
     expect(request).not.toHaveProperty('description')
     expect(request).not.toHaveProperty('acceptanceCriteria')
     // The form resets its fields after a successful save.

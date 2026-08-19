@@ -15,9 +15,10 @@ import type {
   CreateUserStoryRequest,
   UserStory,
 } from '@deepseek-ai/dsh-user-story/client'
+import type { GithubConnectionStatus, GithubRepo } from '@deepseek-ai/dsh-github/client'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsStore, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
-import type { UserStoryInjected, UserStoryView } from './slots.ts'
+import type { DevelopDestination, UserStoryInjected, UserStoryView } from './slots.ts'
 import type { createUserStoryPageStore } from './page-store.ts'
 import type { UserStoryKey } from './locales.ts'
 import css from './UserStoryAction.module.css'
@@ -79,26 +80,145 @@ export interface UserStoryPageProps {
   onCreate: UserStoryInjected['onCreate']
   onLoad: UserStoryInjected['onLoad']
   onDevelop: UserStoryInjected['onDevelop']
+  onGithubStatus: UserStoryInjected['onGithubStatus']
+  onGithubRepos: UserStoryInjected['onGithubRepos']
   useStories: UseStories
   t: PropsLocale<'userStory'>['t']
 }
 
 /**
- * The page body: header copy plus the Add form above the recorded story list.
+ * The page body: header copy plus the Add form above the recorded story list,
+ * with a develop-destination picker (local workspace or a GitHub repository).
  * Rendered full-screen by UserStoryPage (UserStoryPage.tsx); it seeds the
  * shared list on mount.
  */
-export function UserStoryPageBody({ onCreate, onLoad, onDevelop, useStories, t }: UserStoryPageProps) {
+export function UserStoryPageBody({ onCreate, onLoad, onDevelop, onGithubStatus, onGithubRepos, useStories, t }: UserStoryPageProps) {
   // Seed the shared list on mount; a cold view shows the loading copy until
   // the read lands. onLoad is idempotent and collapses concurrent callers.
   useEffect(() => { onLoad() }, [onLoad])
   const view = useStories(v => v)
+  const [destination, setDestination] = useState<DevelopDestination>({ kind: 'local' })
   return (
     <div className={css.pageBody}>
       <AddStoryForm onCreate={onCreate} t={t} />
+      <DestinationPicker
+        destination={destination}
+        onChange={setDestination}
+        onGithubStatus={onGithubStatus}
+        onGithubRepos={onGithubRepos}
+        t={t}
+      />
       {view.status === 'loading' && <div className={css.notice}>{t('panel.loading')}</div>}
       {view.status === 'error' && <div className={css.error} role="alert">{t('panel.error', { message: view.error ?? '' })}</div>}
-      <StoryList view={view} onDevelop={onDevelop} t={t} />
+      <StoryList view={view} destination={destination} onDevelop={onDevelop} t={t} />
+    </div>
+  )
+}
+
+/**
+ * The develop-destination picker: where the next Develop action runs — the
+ * current/recent local workspace, or a connected GitHub repository
+ * (provisioned as a working copy on demand). GitHub facts load from the
+ * Remote once the GitHub option is chosen.
+ */
+function DestinationPicker({ destination, onChange, onGithubStatus, onGithubRepos, t }: {
+  destination: DevelopDestination
+  onChange: (destination: DevelopDestination) => void
+  onGithubStatus: UserStoryInjected['onGithubStatus']
+  onGithubRepos: UserStoryInjected['onGithubRepos']
+  t: PropsLocale<'userStory'>['t']
+}) {
+  const [githubConnection, setGithubConnection] = useState<GithubConnectionStatus>({ connected: false, configured: true })
+  const [githubRepos, setGithubRepos] = useState<readonly GithubRepo[]>([])
+  const [githubError, setGithubError] = useState<string | null>(null)
+  const [githubLoading, setGithubLoading] = useState(false)
+
+  useEffect(() => {
+    if (destination.kind !== 'github') return
+    let cancelled = false
+    setGithubLoading(true)
+    void Promise.all([onGithubStatus(), onGithubRepos()]).then(([status, repos]) => {
+      if (cancelled) return
+      setGithubLoading(false)
+      if (!status.ok) {
+        setGithubError(status.error.message)
+        return
+      }
+      setGithubConnection(status.value)
+      if (!repos.ok) {
+        setGithubError(repos.error.message)
+        return
+      }
+      setGithubRepos(repos.value.repos)
+    })
+    return () => { cancelled = true }
+  }, [destination.kind, onGithubStatus, onGithubRepos])
+
+  return (
+    <div className={css.destination} role="group" aria-label={t('destination.label')}>
+      <button
+        type="button"
+        className={clsx(css.destinationButton, destination.kind === 'local' && css.destinationActive)}
+        aria-pressed={destination.kind === 'local'}
+        onClick={() => { onChange({ kind: 'local' }) }}
+      >
+        {t('destination.local')}
+      </button>
+      <button
+        type="button"
+        className={clsx(css.destinationButton, destination.kind === 'github' && css.destinationActive)}
+        aria-pressed={destination.kind === 'github'}
+        onClick={() => { onChange({ kind: 'github', fullName: '' }) }}
+      >
+        {t('destination.github')}
+      </button>
+      {destination.kind === 'github' && (
+        <GithubDestination
+          connection={githubConnection}
+          repos={githubRepos}
+          loading={githubLoading}
+          error={githubError}
+          onPick={(fullName) => { onChange({ kind: 'github', fullName }) }}
+          t={t}
+        />
+      )}
+    </div>
+  )
+}
+
+/** The GitHub repo chooser shown when the GitHub destination is selected. */
+function GithubDestination({ connection, repos, loading, error, onPick, t }: {
+  connection: GithubConnectionStatus
+  repos: readonly GithubRepo[]
+  loading: boolean
+  error: string | null
+  onPick: (fullName: string) => void
+  t: PropsLocale<'userStory'>['t']
+}) {
+  if (error !== null) {
+    return <span className={css.error} role="alert">{error}</span>
+  }
+  if (loading) return <span className={css.notice}>{t('destination.loading')}</span>
+  if (!connection.connected) {
+    return <span className={css.notice}>{t('destination.github.disconnected')}</span>
+  }
+  return (
+    <div className={css.destinationGithub}>
+      {repos.length === 0 ? (
+        <span className={css.notice}>{t('destination.github.empty')}</span>
+      ) : (
+        <select
+          className={css.select}
+          aria-label={t('destination.github.pick')}
+          defaultValue=""
+          onChange={(e) => { if (e.target.value !== '') onPick(e.target.value) }}
+        >
+          <option value="" disabled>{t('destination.github.pick')}</option>
+          {repos.map(repo => (
+            <option key={repo.fullName} value={repo.fullName}>{repo.fullName}</option>
+          ))}
+        </select>
+      )}
     </div>
   )
 }
@@ -166,7 +286,7 @@ function AddStoryForm({ onCreate, t }: { onCreate: UserStoryInjected['onCreate']
           type="text"
           className={css.input}
           value={title}
-          onChange={e => setTitle(e.target.value)}
+          onChange={(e) =>{  setTitle(e.target.value) }}
           aria-label={t('form.title.aria')}
           autoFocus
         />
@@ -177,7 +297,7 @@ function AddStoryForm({ onCreate, t }: { onCreate: UserStoryInjected['onCreate']
         <textarea
           className={css.textarea}
           value={description}
-          onChange={e => setDescription(e.target.value)}
+          onChange={(e) =>{  setDescription(e.target.value) }}
           aria-label={t('form.description.aria')}
         />
       </label>
@@ -187,7 +307,7 @@ function AddStoryForm({ onCreate, t }: { onCreate: UserStoryInjected['onCreate']
         <textarea
           className={css.textarea}
           value={acceptanceCriteria}
-          onChange={e => setAcceptanceCriteria(e.target.value)}
+          onChange={(e) =>{  setAcceptanceCriteria(e.target.value) }}
           aria-label={t('form.acceptance.aria')}
         />
       </label>
@@ -198,7 +318,7 @@ function AddStoryForm({ onCreate, t }: { onCreate: UserStoryInjected['onCreate']
           <select
             className={css.select}
             value={priority}
-            onChange={e => setPriority(e.target.value as UserStory['priority'])}
+            onChange={(e) =>{  setPriority(e.target.value as UserStory['priority']) }}
             aria-label={t('form.priority.aria')}
           >
             {PRIORITIES.map(p => (
@@ -212,7 +332,7 @@ function AddStoryForm({ onCreate, t }: { onCreate: UserStoryInjected['onCreate']
           <select
             className={css.select}
             value={status}
-            onChange={e => setStatus(e.target.value as UserStory['status'])}
+            onChange={(e) =>{  setStatus(e.target.value as UserStory['status']) }}
             aria-label={t('form.status.aria')}
           >
             {STATUSES.map(s => (
@@ -237,34 +357,46 @@ function AddStoryForm({ onCreate, t }: { onCreate: UserStoryInjected['onCreate']
 }
 
 /** Read-only list of recorded stories, newest last. */
-function StoryList({ view, onDevelop, t }: { view: UserStoryView; onDevelop: UserStoryInjected['onDevelop']; t: PropsLocale<'userStory'>['t'] }) {
+function StoryList({ view, destination, onDevelop, t }: {
+  view: UserStoryView
+  destination: DevelopDestination
+  onDevelop: UserStoryInjected['onDevelop']
+  t: PropsLocale<'userStory'>['t']
+}) {
   if (view.status === 'ready' && view.stories.length === 0) {
     return <div className={css.notice}>{t('panel.empty')}</div>
   }
   if (view.stories.length === 0) return null
   return (
     <ul className={css.list}>
-      {view.stories.map(story => <StoryCard key={story.id} story={story} onDevelop={onDevelop} t={t} />)}
+      {view.stories.map(story => (
+        <StoryCard key={story.id} story={story} destination={destination} onDevelop={onDevelop} t={t} />
+      ))}
     </ul>
   )
 }
 
 /** One recorded story card, with the Develop action that spins a fresh conversation. */
-function StoryCard({ story, onDevelop, t }: { story: UserStory; onDevelop: UserStoryInjected['onDevelop']; t: PropsLocale<'userStory'>['t'] }) {
+function StoryCard({ story, destination, onDevelop, t }: {
+  story: UserStory
+  destination: DevelopDestination
+  onDevelop: UserStoryInjected['onDevelop']
+  t: PropsLocale<'userStory'>['t']
+}) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const handleDevelop = useCallback(async () => {
     setPending(true)
     setError(null)
-    const result = await onDevelop(story)
+    const result = await onDevelop(story, destination)
     setPending(false)
     // On success the page closes and the chat shows the fresh conversation, so
     // only the failure branch needs a visible state here.
     if (!result.ok) {
       setError(t('develop.failed', { message: result.error.message }))
     }
-  }, [onDevelop, story, t])
+  }, [onDevelop, story, destination, t])
 
   return (
     <li className={css.card} data-story-id={story.id}>

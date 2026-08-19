@@ -92,6 +92,9 @@ export interface RpcErrorDetailsMap {
   'subagent-not-resumable': { childSessionId: SessionId }
   'subagent-unauthorized': { childSessionId: SessionId }
   'subagent-delivery-unavailable': { childSessionId: SessionId }
+  'workspace-explorer-workspace-not-found': { workspaceId: string; path: string }
+  'workspace-explorer-path-outside-workspace': { workspaceId: string; path: string }
+  'workspace-explorer-not-a-file': { workspaceId: string; path: string }
   'internal': {}
 }
 

@@ -46,6 +46,14 @@ export interface ModelsSettingsState {
   rows: readonly ProviderRow[]
   /** Namespace views by ns, for the editor's schema/layers/secrets. */
   namespaces: ReadonlyMap<string, SettingsNamespaceView>
+  /**
+   * The provider route the deployment's default model selection names, or
+   * null when the host states no default. First-run onboarding offers a key
+   * for exactly this route, so retargeting the product at another provider is
+   * the `agent-default-model` composition row and its adapter route — never
+   * an edit here.
+   */
+  defaultProvider: string | null
 }
 
 /**
@@ -99,7 +107,13 @@ function apiKeyEnvOf(namespace: SettingsNamespaceView | undefined, path: readonl
 export class ModelsSettingsStore {
   /** The snapshot the section renders from (uSES-safe store). */
   readonly store: SnapshotStore<ModelsSettingsState> = createSnapshotStore<ModelsSettingsState>({
-    status: 'idle', error: null, credentialError: null, writable: false, rows: [], namespaces: new Map(),
+    status: 'idle',
+    error: null,
+    credentialError: null,
+    writable: false,
+    rows: [],
+    namespaces: new Map(),
+    defaultProvider: null,
   })
 
   /** Latest load wins; an older response never overwrites a newer one. */
@@ -108,7 +122,7 @@ export class ModelsSettingsStore {
   /**
    * @param api - the wire face (settings/credentials/llm domains).
    */
-  constructor(private readonly api: Pick<IApiClient, 'settings' | 'credentials' | 'llm'>) {}
+  constructor(private readonly api: Pick<IApiClient, 'settings' | 'credentials' | 'host' | 'llm'>) {}
 
   /**
    * Refresh the whole page snapshot: directory and namespaces in parallel,
@@ -122,16 +136,24 @@ export class ModelsSettingsStore {
     let providers: ConfigurableProviderView[]
     let writable: boolean
     let views: SettingsNamespaceView[]
+    let defaultProvider: string | null
     try {
-      const [providersResponse, settingsResponse] = await Promise.all([
+      // The host snapshot joins here rather than enriching afterwards like the
+      // credentials below: it carries the route first-run onboarding prompts
+      // for, and a page that cannot say which route that is would prompt for
+      // the wrong one instead of reporting that the join failed.
+      const [providersResponse, settingsResponse, hostResponse] = await Promise.all([
         this.api.llm.providers({}),
         this.api.settings.describe({}),
+        this.api.host.describe({}),
       ])
       if (!providersResponse.result.ok) throw new Error(providersResponse.result.error.message)
       if (!settingsResponse.result.ok) throw new Error(settingsResponse.result.error.message)
+      if (!hostResponse.result.ok) throw new Error(hostResponse.result.error.message)
       providers = providersResponse.result.value.providers
       writable = settingsResponse.result.value.writable
       views = settingsResponse.result.value.namespaces
+      defaultProvider = hostResponse.result.value.provider ?? null
     } catch (error) {
       if (generation !== this.generation) return
       this.store.update((s) => {
@@ -185,6 +207,7 @@ export class ModelsSettingsStore {
           : {},
       }))
       s.namespaces = namespaces
+      s.defaultProvider = defaultProvider
     })
   }
 }
@@ -203,6 +226,20 @@ export function providerUsable(row: ProviderRow): boolean {
   if (!row.entry.active) return false
   if (row.apiKeyEnv === undefined) return true
   return row.credential?.configured === true
+}
+
+/**
+ * The joined row first-run onboarding prompts for: the configurable-provider
+ * declaration for the route the deployment's default model selection names.
+ * Absent when the host states no default or no adapter declares that route
+ * configurable, which are the two ways the prompt has no key field to offer.
+ * @param state - current shared Models join snapshot.
+ * @returns the row to prompt for, or undefined when there is none.
+ */
+export function onboardingRow(state: ModelsSettingsState): ProviderRow | undefined {
+  const provider = state.defaultProvider
+  if (provider === null) return undefined
+  return state.rows.find(candidate => candidate.entry.provider === provider)
 }
 
 /** First-run onboarding readiness derived only from the shared Models join. */
@@ -224,10 +261,14 @@ export type OnboardingReadiness =
 /**
  * Project first-run readiness from the provider/settings/credential join used
  * by the Models page. The step exists to leave the user with a model to talk
- * to, so ANY usable provider ends it; only when none exists does the official
- * DeepSeek route — the one route the prompt can offer a key field for — decide
- * whether prompting can help. A missing official configurable-provider
- * declaration means the adapter is not repairable by navigating to Models.
+ * to, so ANY usable provider ends it; only when none exists does the route the
+ * deployment's default model names — the one route the prompt can offer a key
+ * field for — decide whether prompting can help. That route is the official
+ * provider by definition rather than by a second setting: a session created
+ * without an explicit model runs on it, so a key for anything else would leave
+ * the user's first request still unservable. A host stating no default, or a
+ * default naming a route no adapter declares as configurable, means the
+ * adapter is not repairable by navigating to Models.
  * @param state - current shared Models join snapshot.
  * @returns the onboarding state without reading a parallel fact source.
  */
@@ -242,10 +283,7 @@ export function onboardingReadiness(state: ModelsSettingsState): OnboardingReadi
     }
   }
   if (state.rows.some(providerUsable)) return { kind: 'provider-ready' }
-  const row = state.rows.find(candidate =>
-    candidate.entry.provider === 'deepseek-official'
-    && candidate.entry.settingsNs === 'llm-deepseek'
-    && candidate.entry.settingsPath.length === 0)
+  const row = onboardingRow(state)
   if (row === undefined) return { kind: 'adapter-absent' }
   if (!row.entry.active) {
     return {

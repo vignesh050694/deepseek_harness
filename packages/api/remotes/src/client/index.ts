@@ -7,6 +7,11 @@ import dynamicRemote from '@deepseek-ai/dsh-cordis-host-runner/remote'
 import pluginInventoryRemote from '@deepseek-ai/dsh-host-plugin-inventory/remote'
 import messageFeedbackRemote from '@deepseek-ai/dsh-message-feedback/remote'
 import userStoryRemote from '@deepseek-ai/dsh-user-story/remote'
+import projectMemoryRemote from '@deepseek-ai/dsh-project-memory/remote'
+import projectInfoRemote from '@deepseek-ai/dsh-project-info/remote'
+import githubRemote from '@deepseek-ai/dsh-github/remote'
+import remoteHostsRemote from '@deepseek-ai/dsh-remote-host/remote'
+import sessionChangesetRemote from '@deepseek-ai/dsh-session-changeset/remote'
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 
 export type { TypertClientRemote as ClientRemote } from '@deepseek-ai/dsh-typert-protocol'
@@ -16,6 +21,11 @@ export type {} from '@deepseek-ai/dsh-goal/remote'
 export type {} from '@deepseek-ai/dsh-host-plugin-inventory/remote'
 export type {} from '@deepseek-ai/dsh-message-feedback/remote'
 export type {} from '@deepseek-ai/dsh-user-story/remote'
+export type {} from '@deepseek-ai/dsh-project-memory/remote'
+export type {} from '@deepseek-ai/dsh-project-info/remote'
+export type {} from '@deepseek-ai/dsh-github/remote'
+export type {} from '@deepseek-ai/dsh-remote-host/remote'
+export type {} from '@deepseek-ai/dsh-session-changeset/remote'
 // The forwarded-event allowlist's selection seat: without it in the consumer's
 // compilation face `TypertRemoteEvent` is `never` and every `$on` call fails.
 export type { ApiRemoteForwardedEvent } from '../types.ts'
@@ -42,7 +52,7 @@ export type {
   RpcRequest, RpcResponse, RpcResult, SessionId, SessionModels, SessionSearchItem,
   SessionSummary, SettingsNamespaceView, SettingsPathOpView, SkillEntry, StreamChunk,
   SubagentAddress, SubagentCatalog, JobView, ToolCallView, ToolEventView, ToolResultView,
-  WorkspaceId, WorkspaceView,
+  WorkspaceExecutionTargetView, WorkspaceExplorerEntry, WorkspaceId, WorkspaceSourceView, WorkspaceView,
 } from '@deepseek-ai/dsh-client-connection/client'
 export type {} from '@deepseek-ai/dsh-api-gateway/client'
 export type {} from '@deepseek-ai/dsh-cordis-host-runner/remote'
@@ -110,6 +120,11 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     for (const contribution of [
       commandsRemote, goalsRemote, dynamicRemote, pluginInventoryRemote, messageFeedbackRemote,
       userStoryRemote,
+      projectMemoryRemote,
+      projectInfoRemote,
+      githubRemote,
+      remoteHostsRemote,
+      sessionChangesetRemote,
     ]) {
       disposers.push(await ctx.remote.$mount(contribution))
     }

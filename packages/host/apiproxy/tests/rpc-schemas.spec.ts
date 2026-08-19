@@ -346,7 +346,8 @@ describe('host domain schemas', () => {
 
 describe('workspace domain schemas', () => {
   const view = {
-    workspaceId: 'w1', path: '/p', title: 'p', sessionIds: ['s1'],
+    workspaceId: 'w1', path: '/p', title: 'p', source: { kind: 'local' },
+    executionTarget: { kind: 'local' }, sessionIds: ['s1'],
     createdAt: '2026-07-25T00:00:00.000Z', updatedAt: '2026-07-25T00:00:00.000Z',
   }
 
@@ -355,6 +356,13 @@ describe('workspace domain schemas', () => {
     expect(() => workspaceIdSchema.parse('')).toThrow()
     expect(workspaceViewSchema.parse(view).sessionIds).toEqual(['s1'])
     expect(() => workspaceViewSchema.parse({ ...view, sessionIds: 's1' })).toThrow()
+    // The origin discriminates: a github source carries the facts a refresh needs.
+    expect(workspaceViewSchema.parse({
+      ...view,
+      source: { kind: 'github', fullName: 'o/r', remoteUrl: 'https://github.com/o/r.git', defaultBranch: 'main' },
+    }).source).toMatchObject({ kind: 'github' })
+    expect(() => workspaceViewSchema.parse({ ...view, source: { kind: 'github' } })).toThrow()
+    expect(() => workspaceViewSchema.parse({ ...view, source: { kind: 'gitlab' } })).toThrow()
     expect(workspaceListRequestSchema.parse({})).toEqual({})
     expect(workspaceListValueSchema.parse({ items: [view], archivedSessionIds: ['s1'] }).items).toHaveLength(1)
     expect(() => workspaceListValueSchema.parse({ items: [view] })).toThrow()
@@ -518,7 +526,8 @@ describe('events frame schemas', () => {
       { type: 'host/session-status', sessionId: 's', running: true },
       { type: 'host/agent-error', sessionId: 's', message: 'boom' },
       { type: 'host/workspace-changed', workspace: {
-        workspaceId: 'w', path: '/w', title: 'w', sessionIds: [],
+        workspaceId: 'w', path: '/w', title: 'w', source: { kind: 'local' },
+        executionTarget: { kind: 'local' }, sessionIds: [],
         createdAt: '0', updatedAt: '0',
       } },
       { type: 'host/workspace-removed', workspaceId: 'w' },

@@ -8,19 +8,27 @@
  * - WorkspacePicker fills the conversation empty-state hole (menu + error
  *   dialog shared with the browser).
  *
- * Each registration also declares one **directory-flow hole** (`single`
- * kind): the slot a composed picker package's client half fills with its
- * picking interaction — a renderless native-chooser driver or an in-app
- * browsing dialog. ui-workspace owns the trigger (the "Add workspace…"
- * entry, present only while the hole is occupied) and the adoption
- * semantics (`createWorkspace({ path })`, the retryable error dialog,
- * Choose again); the occupant owns everything between `open` and the picked path,
- * including creating a new directory to hand back. That occupant-owned
- * creation is why adding a workspace has a single route: an unoccupied hole
- * leaves the surface with no add affordance at all.
- * Two holes exist because the two menu surfaces are independent slot entries
- * and a hole has exactly one declaring entry — they carry the same owner
- * contract and the same occupant.
+ * Each registration declares two **flow holes** (`single` kind), one per
+ * workspace source:
+ *
+ * - the **directory-flow hole**, filled by a composed picker package's client
+ *   half with its picking interaction — a renderless native-chooser driver or
+ *   an in-app browsing dialog. The occupant owns everything between `open` and
+ *   the picked path, including creating a new directory to hand back.
+ * - the **GitHub-flow hole**, filled by the GitHub package's client half with
+ *   its repository chooser. That occupant owns connecting an account, listing
+ *   repositories, and cloning the chosen one, and hands back the working copy
+ *   it provisioned. It also serves the separate `pull` request a Workspace row
+ *   raises for a working copy that already exists.
+ *
+ * ui-workspace owns the triggers and the adoption semantics in both cases:
+ * which sources a person may choose between (an unoccupied hole is simply not
+ * offered, and with neither occupied the surface has no add affordance at
+ * all), `createWorkspace({ path, source })`, and the retryable error dialog
+ * with its Choose again.
+ * Each hole exists twice because the two menu surfaces are independent slot
+ * entries and a hole has exactly one declaring entry — the pair carries the
+ * same owner contract and the same occupant.
  */
 import type { HostObservable, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: pull the owner SlotMap merges into programs that resolve the
@@ -28,7 +36,7 @@ import type { HostObservable, PropsLocale, PropsRenderSlots, PropsRuntime, Props
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {
-  SessionId, SessionSearchResultItem, WorkspaceId, WorkspaceView,
+  SessionId, SessionSearchResultItem, WorkspaceExecutionTargetView, WorkspaceId, WorkspaceSourceView, WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import type { createWorkspaceViewStore } from '../stores.ts'
 
@@ -50,12 +58,77 @@ export interface DirectoryFlowOwnerProps {
   onError: (message: string) => void
 }
 
+/** The working copy one provisioned repository left on the host. */
+export interface ProvisionedRepo {
+  /** Absolute host path of the working copy. */
+  path: string
+  /** `owner/name` identity of the provisioned repository. */
+  fullName: string
+  /** Plain HTTPS remote the working copy tracks. */
+  remoteUrl: string
+  /** Branch checked out at provisioning time. */
+  defaultBranch: string
+}
+
+/**
+ * Owner share of the GitHub-flow holes: the conversation between the trigger
+ * surface and the repository interaction. `open` requests the repository
+ * chooser, which reports exactly one outcome per open; `pull` is the separate
+ * refresh request a Workspace row raises for a working copy that already
+ * exists, and the occupant reports its own progress and failures for that arm.
+ */
+export interface RepoFlowOwnerProps {
+  /** True while a repository-choosing interaction is requested. */
+  open: boolean
+  /** True while the owner adopts a provisioned working copy (`createWorkspace` in flight). */
+  busy: boolean
+  /** The working copy to fast-forward, or null when no refresh is requested. */
+  pull: { fullName: string; path: string } | null
+  /** The operator chose a repository and the occupant provisioned it; the owner adopts the path. */
+  onProvisioned: (repo: ProvisionedRepo) => void
+  /** The requested pull settled (either way); the owner drops the request. */
+  onPulled: () => void
+  /** The operator dismissed the interaction; the owner just closes the flow. */
+  onCancel: () => void
+  /** The interaction itself failed before a working copy existed; the owner shows its error surface. */
+  onError: (message: string) => void
+}
+
+/**
+ * Owner share of the execution-target holes: the step between a source handing
+ * back a directory and the owner adopting it, where the operator says whether
+ * the workspace's agent commands run on this machine or in a remote sandbox.
+ *
+ * The occupant reports exactly one outcome per open, and reporting
+ * `{ kind: 'local' }` immediately is a complete answer — that is how a
+ * composition with no sandbox configured passes the step through invisibly,
+ * the same way a renderless directory occupant drives a native chooser.
+ */
+export interface ExecutionTargetFlowOwnerProps {
+  /** True while the owner is asking where the workspace being added should run. */
+  open: boolean
+  /** True while the owner adopts the directory (`createWorkspace` in flight). */
+  busy: boolean
+  /** The operator chose a target; the owner records it on the Workspace it creates. */
+  onChosen: (target: WorkspaceExecutionTargetView) => void
+  /** The operator dismissed the step; the owner abandons the whole add. */
+  onCancel: () => void
+}
+
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     /** Directory-flow hole under the conversation empty-state picker (declared by the WorkspacePicker entry). */
     'conversation.hero.workspace.directoryFlow': { kind: 'single'; scope: 'root'; owner: DirectoryFlowOwnerProps }
     /** Directory-flow hole under the sidebar browsing region (declared by the WorkspaceBrowser entry). */
     'sidebar.workspaces.directoryFlow': { kind: 'single'; scope: 'root'; owner: DirectoryFlowOwnerProps }
+    /** GitHub-flow hole under the conversation empty-state picker (declared by the WorkspacePicker entry). */
+    'conversation.hero.workspace.githubFlow': { kind: 'single'; scope: 'root'; owner: RepoFlowOwnerProps }
+    /** GitHub-flow hole under the sidebar browsing region (declared by the WorkspaceBrowser entry). */
+    'sidebar.workspaces.githubFlow': { kind: 'single'; scope: 'root'; owner: RepoFlowOwnerProps }
+    /** Execution-target hole under the conversation empty-state picker (declared by the WorkspacePicker entry). */
+    'conversation.hero.workspace.executionTarget': { kind: 'single'; scope: 'root'; owner: ExecutionTargetFlowOwnerProps }
+    /** Execution-target hole under the sidebar browsing region (declared by the WorkspaceBrowser entry). */
+    'sidebar.workspaces.executionTarget': { kind: 'single'; scope: 'root'; owner: ExecutionTargetFlowOwnerProps }
   }
 }
 
@@ -63,6 +136,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export type DirectoryFlowSlotName =
   | 'conversation.hero.workspace.directoryFlow'
   | 'sidebar.workspaces.directoryFlow'
+
+/** The two GitHub-flow holes; the GitHub package's client half registers its one component into both. */
+export type RepoFlowSlotName =
+  | 'conversation.hero.workspace.githubFlow'
+  | 'sidebar.workspaces.githubFlow'
+
+/** The two execution-target holes; the remote-host package's client half registers its one component into both. */
+export type ExecutionTargetFlowSlotName =
+  | 'conversation.hero.workspace.executionTarget'
+  | 'sidebar.workspaces.executionTarget'
 
 /**
  * Directory-picking share both trigger surfaces consume. Occupancy rides the
@@ -75,13 +158,21 @@ export type DirectoryPickingInjected = {
   hooks: {
     /** True while this surface's directory-flow hole is occupied. */
     directoryFlow: HostObservable<boolean>
+    /** True while this surface's GitHub-flow hole is occupied. */
+    githubFlow: HostObservable<boolean>
+    /** True while this surface's execution-target hole is occupied. */
+    executionTargetFlow: HostObservable<boolean>
   }
 }
 
-/** Component-side view of the picking share: the bound occupancy selector hook. */
+/** Component-side view of the picking share: the bound occupancy selector hooks. */
 export type DirectoryPickingHooks = {
   /** Selector hook over this surface's directory-flow occupancy. */
   useDirectoryFlow: SnapshotSelectorHook<boolean>
+  /** Selector hook over this surface's GitHub-flow occupancy. */
+  useGithubFlow: SnapshotSelectorHook<boolean>
+  /** Selector hook over this surface's execution-target occupancy. */
+  useExecutionTargetFlow: SnapshotSelectorHook<boolean>
 }
 
 /**
@@ -133,14 +224,174 @@ export type WorkspaceBrowserInjected = DirectoryPickingInjected & {
    * the Host response/changed frame; failures leave the order unchanged.
    */
   insertSessionBefore: (workspaceId: WorkspaceId, sessionId: SessionId, beforeSessionId?: SessionId) => Promise<void>
-  /** Adopt a picked host directory as a real Workspace before targeting a Session. */
-  createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  /**
+   * Adopt a host directory as a real Workspace before targeting a Session.
+   * `source` records the repository a provisioned working copy came from;
+   * omitted registers the local adoption a picked directory is.
+   */
+  createWorkspace: (input: {
+    path: string
+    source?: WorkspaceSourceView
+    executionTarget?: WorkspaceExecutionTargetView
+  }) => Promise<WorkspaceView>
+  /**
+   * The project-memory verbs behind the row's Manage Memory action. Absent
+   * when no summarizer capability is composed, which is what leaves the row
+   * without the action — the same rule the Pull action follows.
+   */
+  projectMemory?: ProjectMemoryActions | undefined
+  /**
+   * The project-info verb behind the row's Info action. Absent when no
+   * project-info capability is composed, which is what leaves the row without
+   * the action.
+   */
+  projectInfo?: ProjectInfoActions | undefined
+}
+
+/** One detected technology as the Info dialog renders it. */
+export interface ProjectTechnologyView {
+  /** Stable slug, unique within one result. */
+  id: string
+  /** Display name. */
+  name: string
+  /** Section it belongs to. */
+  category: 'frontend' | 'backend' | 'database' | 'devtools'
+  /** What it does inside that section. */
+  role: string
+  /** The version its evidence states, absent when the evidence names none. */
+  version?: string | undefined
+  /** Workspace-relative file the detection read. */
+  evidence: string
+}
+
+/** One required tool and how this machine compares against the requirement. */
+export interface ProjectPrerequisiteView {
+  /** Stable slug. */
+  id: string
+  /** Display name. */
+  name: string
+  /** The version range the project declares, absent when it constrains none. */
+  constraint?: string | undefined
+  /** Workspace-relative file the requirement was read from. */
+  evidence: string
+  /** The version the probe found, absent when nothing was probed or nothing answered. */
+  detectedVersion?: string | undefined
+  /** How the machine compares; `unchecked` is what a sandbox workspace reports. */
+  status: 'satisfied' | 'mismatch' | 'missing' | 'unchecked'
+}
+
+/** One setup step: what it achieves and the commands that do it. */
+export interface ProjectSetupStepView {
+  /** Which step this is. */
+  id: string
+  /** Short imperative title. */
+  title: string
+  /** Shell commands in run order; empty when the step is a statement. */
+  commands: readonly string[]
+  /** One sentence of context, when the commands alone do not carry it. */
+  note?: string | undefined
+}
+
+/** Where the setup guidance came from, which the dialog states above it. */
+export type ProjectSetupSourceView =
+  | { kind: 'file'; path: string }
+  | { kind: 'readme'; path: string; heading: string }
+  | { kind: 'derived' }
+
+/** The setup half of one project's info. */
+export interface ProjectSetupGuideView {
+  /** Provenance of `document`, or `derived` when there is none. */
+  source: ProjectSetupSourceView
+  /** The authored Markdown, absent for a derived source. */
+  document?: string | undefined
+  /** Steps deduced from the detected stack; present either way. */
+  steps: readonly ProjectSetupStepView[]
+  /** The derived steps as one copyable shell block. */
+  quickStart: string
+}
+
+/** One workspace's project info as the Info dialog renders it. */
+export interface ProjectInfoView {
+  /** Canonical workspace directory. */
+  path: string
+  /** Workspace display title. */
+  title: string
+  /** ISO-8601 instant this result was produced. */
+  generatedAt: string
+  /** Where this workspace's commands run, which is why a sandbox reports nothing probed. */
+  executionTarget: WorkspaceExecutionTargetView
+  /** HTTPS remote this working copy was cloned from, when it was cloned at all. */
+  repositoryUrl?: string | undefined
+  /** Every technology the read found, ordered by section and then role. */
+  technologies: readonly ProjectTechnologyView[]
+  /** Every tool the project requires, with how the machine compares. */
+  prerequisites: readonly ProjectPrerequisiteView[]
+  /** How to set the project up. */
+  setup: ProjectSetupGuideView
+}
+
+/**
+ * Read one workspace's project info. The verb rejects with a message the
+ * dialog renders directly, so the surface never branches on a wire code.
+ */
+export interface ProjectInfoActions {
+  /**
+   * Describe one workspace as of now.
+   * @param workspaceId - Workspace to describe.
+   * @returns the info the dialog renders.
+   */
+  read: (workspaceId: WorkspaceId) => Promise<ProjectInfoView>
+}
+
+/** One workspace's stored digest as the Manage Memory dialog renders it. */
+export interface ProjectMemoryView {
+  /** Markdown digest text. */
+  digest: string
+  /** ISO-8601 instant the text in force was produced. */
+  generatedAt: string
+  /** Whether the summarizer or a person wrote the text in force. */
+  source: 'generated' | 'user'
+  /** Files whose content reached the summarizer. */
+  sampledFiles: number
+  /** Files the scan found before sampling. */
+  totalFiles: number
+}
+
+/**
+ * Read, replace, and regenerate one workspace's project memory. Each verb
+ * rejects with a message the dialog renders directly, so the surface never
+ * branches on a wire code.
+ */
+export interface ProjectMemoryActions {
+  /**
+   * Read the stored digest.
+   * @param workspaceId - Workspace whose memory is shown.
+   * @returns the digest, or `null` when none has been generated yet.
+   */
+  read: (workspaceId: WorkspaceId) => Promise<ProjectMemoryView | null>
+  /**
+   * Replace the digest with text a person wrote. A saved digest is marked
+   * user-authored, so a scheduled sweep no longer overwrites it.
+   * @param workspaceId - Workspace whose memory is being replaced.
+   * @param digest - the Markdown text to store.
+   * @returns the digest now in force.
+   */
+  save: (workspaceId: WorkspaceId, digest: string) => Promise<ProjectMemoryView>
+  /**
+   * Regenerate the digest from the workspace's current content. This is the
+   * explicit request that replaces a hand-edited digest.
+   * @param workspaceId - Workspace to summarize again.
+   * @returns the digest now in force.
+   */
+  regenerate: (workspaceId: WorkspaceId) => Promise<ProjectMemoryView>
 }
 
 /** Full browser props: shell owner share + viewing store + injected actions + the locale seat. */
 export type WorkspaceBrowserProps =
   PropsRuntime<'sidebar.workspaces'>
-  & PropsRenderSlots<'sidebar.workspaces.directoryFlow'>
+  & PropsRenderSlots<
+    'sidebar.workspaces.directoryFlow' | 'sidebar.workspaces.githubFlow' | 'sidebar.workspaces.executionTarget'
+  >
   & PropsStore<ReturnType<typeof createWorkspaceViewStore>>
   & Omit<WorkspaceBrowserInjected, 'hooks'>
   & DirectoryPickingHooks
@@ -152,8 +403,12 @@ export type WorkspaceBrowserProps =
  * supplies the implicit index signature required by the registry.
  */
 export type WorkspacePickerInjected = DirectoryPickingInjected & {
-  /** Adopt a picked host directory as a real Workspace before targeting a Session. */
-  createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  /** Adopt a host directory as a real Workspace, carrying the origin of a provisioned working copy. */
+  createWorkspace: (input: {
+    path: string
+    source?: WorkspaceSourceView
+    executionTarget?: WorkspaceExecutionTargetView
+  }) => Promise<WorkspaceView>
 }
 
 /**
@@ -163,7 +418,11 @@ export type WorkspacePickerInjected = DirectoryPickingInjected & {
  */
 export type WorkspacePickerProps =
   PropsRuntime<'conversation.hero.workspace'>
-  & PropsRenderSlots<'conversation.hero.workspace.directoryFlow'>
+  & PropsRenderSlots<
+    'conversation.hero.workspace.directoryFlow'
+    | 'conversation.hero.workspace.githubFlow'
+    | 'conversation.hero.workspace.executionTarget'
+  >
   & Omit<WorkspacePickerInjected, 'hooks'>
   & DirectoryPickingHooks
   & PropsLocale<'workspace'>

@@ -1,7 +1,7 @@
 /** Test-owned workspaces face: the renderer standard-kit observable plus recorded actions. */
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
-  DirectoryListing, IWorkspaces, SessionId, SnapshotStore, WorkspaceId, WorkspaceListState, WorkspaceView,
+  DirectoryListing, IWorkspaces, SessionId, SnapshotStore, WorkspaceExplorerEntry, WorkspaceId, WorkspaceListState, WorkspaceView,
 } from '@deepseek-ai/dsh-client-runtime/client'
 import { workspaceListState } from './fixtures.ts'
 import type { Stabilizer } from './fixtures.ts'
@@ -211,5 +211,48 @@ export class TestWorkspaces implements IWorkspaces {
     await this.update((draft) => {
       draft.archivedSessionIds = [...draft.archivedSessionIds, sessionId]
     })
+  }
+
+  /**
+   * List workspace directory entries (recorded). The default returns an empty
+   * listing; stub to shape a tree.
+   * @param workspaceId - target workspace.
+   * @param path - relative directory path from workspace root.
+   * @param signal - optional abort signal.
+   * @returns the filtered entry list and a `truncated` flag.
+   */
+  async listFiles(
+    workspaceId: WorkspaceId,
+    path?: string,
+    signal?: AbortSignal,
+  ): Promise<{ entries: WorkspaceExplorerEntry[]; truncated: boolean }> {
+    this.calls.push({ method: 'listFiles', args: [workspaceId, path, signal] })
+    const stub = this.stubs.get('listFiles')
+    if (stub !== undefined) {
+      return await (stub(workspaceId, path, signal) as Promise<{ entries: WorkspaceExplorerEntry[]; truncated: boolean }>)
+    }
+    return { entries: [], truncated: false }
+  }
+
+  /**
+   * Read a workspace file (recorded). The default returns empty text; stub
+   * to shape content.
+   * @param workspaceId - target workspace.
+   * @param path - relative file path from workspace root.
+   * @param signal - optional abort signal.
+   * @returns the file content, encoding, media type, size, and truncation flag.
+   */
+  async readFile(
+    workspaceId: WorkspaceId,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ content: string; encoding: 'utf8' | 'base64'; mediaType: string | undefined; size: number; truncated: boolean }> {
+    this.calls.push({ method: 'readFile', args: [workspaceId, path, signal] })
+    const stub = this.stubs.get('readFile')
+    if (stub !== undefined) {
+      const result = await stub(workspaceId, path, signal) as { content: string; encoding: 'utf8' | 'base64'; mediaType?: string; size: number; truncated: boolean }
+      return { ...result, mediaType: result.mediaType ?? undefined }
+    }
+    return { content: '', encoding: 'utf8', mediaType: undefined, size: 0, truncated: false }
   }
 }

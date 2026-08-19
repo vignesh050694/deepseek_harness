@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { computeHunkDiffs, diffsFromMeta, DIFF_CONTEXT } from '../src/diff.ts'
+import { computeHunkDiffs, diffsFromMeta, mutationFromMeta, DIFF_CONTEXT } from '../src/diff.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-session'
 
 const lines = (n: number): string => Array.from({ length: n }, (_, i) => `line${i + 1}`).join('\n') + '\n'
@@ -109,5 +109,28 @@ describe('diffsFromMeta (defensive narrowing)', () => {
     expect(diffsFromMeta(m({ diffs: [null] }))).toBeUndefined()
     expect(diffsFromMeta(m({ diffs: ['x'] }))).toBeUndefined()
     expect(diffsFromMeta(m({ diffs: [[]] }))).toBeUndefined()
+  })
+})
+
+describe('mutationFromMeta', () => {
+  const m = (value: unknown): JsonValue | undefined => value as JsonValue | undefined
+
+  it('reads the mutated file and its operation, including a hunkless creation', () => {
+    expect(mutationFromMeta(m({ path: '/abs/new.txt', operation: 'create', diffs: [] })))
+      .toEqual({ path: '/abs/new.txt', operation: 'create' })
+    expect(mutationFromMeta(m({ path: '/abs/a.txt', operation: 'update', diffs: [] })))
+      .toEqual({ path: '/abs/a.txt', operation: 'update' })
+  })
+
+  it('rejects absent, malformed, and unknown-operation metadata', () => {
+    expect(mutationFromMeta(undefined)).toBeUndefined()
+    expect(mutationFromMeta(null)).toBeUndefined()
+    expect(mutationFromMeta('x')).toBeUndefined()
+    expect(mutationFromMeta([])).toBeUndefined()
+    expect(mutationFromMeta(m({}))).toBeUndefined()
+    expect(mutationFromMeta(m({ path: '', operation: 'create' }))).toBeUndefined()
+    expect(mutationFromMeta(m({ path: 5, operation: 'create' }))).toBeUndefined()
+    expect(mutationFromMeta(m({ path: '/abs/a', operation: 'delete' }))).toBeUndefined()
+    expect(mutationFromMeta(m({ path: '/abs/a' }))).toBeUndefined()
   })
 })

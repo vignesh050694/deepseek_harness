@@ -11,7 +11,8 @@ const wid = (id: string): WorkspaceId => id as WorkspaceId
 
 function workspace(id: string, sessionIds: SessionId[] = [], createdAt = '2026-01-01T00:00:00.000Z'): WorkspaceView {
   return {
-    workspaceId: wid(id), path: `/w/${id}`, title: id, sessionIds,
+    workspaceId: wid(id), path: `/w/${id}`, title: id, source: { kind: 'local' },
+    executionTarget: { kind: 'local' }, sessionIds,
     createdAt, updatedAt: createdAt,
   }
 }
@@ -312,6 +313,27 @@ describe('WorkspaceRuntime', () => {
     const rejected = workspaces.create({ path: '/missing' })
     await expect(rejected).rejects.toThrow(/workspace-invalid-path: missing/)
     await expect(rejected).rejects.toBeInstanceOf(WorkspaceCreateError)
+  })
+
+  it('sends the origin of a provisioned working copy with its create', async () => {
+    const ctx = new Context()
+    const api = new FakeApiClient()
+    const sessions = new SessionRuntime(ctx, api, fakeRemote())
+    const workspaces = new WorkspaceRuntime(ctx, api, sessions)
+    const source = {
+      kind: 'github' as const,
+      fullName: 'octocat/hello',
+      remoteUrl: 'https://github.com/octocat/hello.git',
+      defaultBranch: 'main',
+    }
+    api.onWorkspaceCreate = () => Promise.resolve(ok({
+      workspace: { ...workspace('cloned'), path: '/repos/octocat/hello', title: 'hello', source },
+      created: true,
+    }))
+
+    await expect(workspaces.create({ path: '/repos/octocat/hello', source })).resolves.toMatchObject({ source })
+    expect(api.callsOf('workspace.create')).toEqual([{ path: '/repos/octocat/hello', source }])
+    expect(workspaces.list.getSnapshot().items[0]).toMatchObject({ source })
   })
 
   it('passes native directory selection and cancellation through without local state', async () => {

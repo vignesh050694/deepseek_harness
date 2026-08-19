@@ -1,0 +1,67 @@
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-border, #ccc);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.choiceText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.choiceName {
+  font-weight: 600;
+}
+
+.choiceHint {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, #666);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.select {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-border, #ccc);
+  background: var(--dsw-bg-elevated, #fff);
+  font: inherit;
+}
+
+.action {
+  min-width: 96px;
+}

@@ -167,13 +167,13 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
       async create(request) {
         return {
           rpcId: request.rpcId,
-          result: { ok: true, value: { workspace: { workspaceId: 'w1' as never, path: '/w', title: 'w', sessionIds: [], createdAt: 't', updatedAt: 't' }, created: true } },
+          result: { ok: true, value: { workspace: { workspaceId: 'w1' as never, path: '/w', title: 'w', source: { kind: 'local' as const }, executionTarget: { kind: 'local' as const }, sessionIds: [], createdAt: 't', updatedAt: 't' }, created: true } },
         }
       },
       async rename(request) {
         return {
           rpcId: request.rpcId,
-          result: { ok: true, value: { workspace: { workspaceId: 'w1' as never, path: '/w', title: 'w', sessionIds: [], createdAt: 't', updatedAt: 't' } } },
+          result: { ok: true, value: { workspace: { workspaceId: 'w1' as never, path: '/w', title: 'w', source: { kind: 'local' as const }, executionTarget: { kind: 'local' as const }, sessionIds: [], createdAt: 't', updatedAt: 't' } } },
         }
       },
       async delete(request) {
@@ -185,11 +185,17 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
       async insertSessionBefore(request) {
         return {
           rpcId: request.rpcId,
-          result: { ok: true, value: { workspace: { workspaceId: 'w1' as never, path: '/w', title: 'w', sessionIds: [], createdAt: 't', updatedAt: 't' } } },
+          result: { ok: true, value: { workspace: { workspaceId: 'w1' as never, path: '/w', title: 'w', source: { kind: 'local' as const }, executionTarget: { kind: 'local' as const }, sessionIds: [], createdAt: 't', updatedAt: 't' } } },
         }
       },
       async archiveSession(request) {
         return { rpcId: request.rpcId, result: { ok: true, value: { archivedSessionIds: [request.payload.sessionId] } } }
+      },
+      async listFiles(request, _signal) {
+        return { rpcId: request.rpcId, result: { ok: true, value: { entries: [], truncated: false } } }
+      },
+      async readFile(request, _signal) {
+        return { rpcId: request.rpcId, result: { ok: true, value: { content: '', encoding: 'utf8' as const, size: 0, truncated: false } } }
       },
     },
     agentPresets: {
@@ -291,6 +297,9 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
     },
     downloads: {
       async sessionLog() {
+        return new Response('stub', { status: 404 })
+      },
+      async sessionMarkdown() {
         return new Response('stub', { status: 404 })
       },
     },

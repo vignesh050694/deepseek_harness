@@ -1,0 +1,147 @@
+/* The repository chooser dialog: this occupant renders its own modal rather
+ * than the shared Modal, keeping the same plain-element styling as the GitHub
+ * settings card it shares a package with. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 40%);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 32px));
+  overflow: auto;
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--dsw-bg-elevated, #fff);
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.button,
+.primary {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-border, #ccc);
+  background: var(--dsw-bg-elevated, #fff);
+  cursor: pointer;
+}
+
+.primary {
+  border-color: var(--dsw-accent, #0969da);
+  background: var(--dsw-accent, #0969da);
+  color: #fff;
+}
+
+.button:disabled,
+.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.input,
+.select {
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-border, #ccc);
+  background: var(--dsw-bg-elevated, #fff);
+  font-size: 13px;
+}
+
+.input {
+  flex: 1;
+}
+
+.label,
+.notice {
+  margin: 0;
+  font-size: 13px;
+}
+
+.error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-danger, #cf222e);
+}
+
+.code {
+  align-self: flex-start;
+  font-family: monospace;
+  font-size: 18px;
+  letter-spacing: 2px;
+  padding: 6px 10px;
+  border: 1px dashed var(--dsw-border, #ccc);
+  border-radius: 6px;
+}
+
+.link {
+  align-self: flex-start;
+  color: var(--dsw-accent, #0969da);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: auto;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--dsw-bg-hover, #f3f4f6);
+}
+
+.row[aria-pressed='true'] {
+  border-color: var(--dsw-accent, #0969da);
+}
+
+.rowName {
+  font-size: 13px;
+}
+
+.rowDescription {
+  flex: 1 1 100%;
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--dsw-border, #ccc);
+  border-radius: 999px;
+}

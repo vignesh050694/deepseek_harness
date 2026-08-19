@@ -29,6 +29,7 @@ export type {
   ShellProcessRead,
   ShellProcessStatus,
   ShellRunResult,
+  ShellRemoteTarget,
   ShellSandboxInfo,
   CollectedOutput,
   DshEnvironment,
@@ -74,6 +75,20 @@ export abstract class ShellExecutor extends Service {
    */
   get sandboxMode(): SandboxMode | undefined {
     return undefined
+  }
+
+  /**
+   * Whether this executor routes a call carrying a
+   * {@link ShellExecSpec.remote} target to that machine. The capability fact
+   * for the tool layer, read once at registration: `false` in the base class —
+   * "this executor runs everything locally" — so a tool never resolves a
+   * target no composed executor would honor, and a composition that drops the
+   * routing executor silently stops routing rather than running a sandboxed
+   * workspace's commands on the operator's machine.
+   * @returns true when this executor honors a resolved remote target.
+   */
+  get remoteCapable(): boolean {
+    return false
   }
 
   /**

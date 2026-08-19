@@ -6,7 +6,9 @@
  * the concrete class. Widening this interface is the explicit act of
  * widening what features may do to the workspaces domain.
  */
-import type { DirectoryListing, SessionId, WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-remotes/client'
+import type {
+  DirectoryListing, SessionId, WorkspaceExecutionTargetView, WorkspaceExplorerEntry, WorkspaceId, WorkspaceSourceView, WorkspaceView,
+} from '@deepseek-ai/dsh-api-remotes/client'
 import type { WorkspaceListState } from '../workspaces/service.ts'
 import type { ObservableSnapshot } from './store.ts'
 
@@ -33,7 +35,11 @@ export interface IWorkspaces {
    * @param input - the Host create payload.
    * @returns the created or idempotently resolved Workspace.
    */
-  create(input: { path: string }): Promise<WorkspaceView>
+  create(input: {
+    path: string
+    source?: WorkspaceSourceView
+    executionTarget?: WorkspaceExecutionTargetView
+  }): Promise<WorkspaceView>
   /**
    * Open the Host's native directory picker.
    * @returns the selected path, or null when the user cancelled.
@@ -91,4 +97,29 @@ export interface IWorkspaces {
    * @param sessionId - session to archive.
    */
   archiveSession(sessionId: SessionId): Promise<void>
+  /**
+   * List direct children of a directory within a workspace, filtered by
+   * `.gitignore` rules and a built-in ignore set. The path is relative to the
+   * workspace root; absent or empty lists the root itself.
+   * @param workspaceId - target workspace.
+   * @param path - relative directory path from workspace root.
+   * @param signal - aborts the wire request.
+   * @returns the filtered entry list and a `truncated` flag.
+   */
+  listFiles(
+    workspaceId: WorkspaceId,
+    path?: string,
+    signal?: AbortSignal,
+  ): Promise<{ entries: WorkspaceExplorerEntry[]; truncated: boolean }>
+  /**
+   * Read a file within a workspace. Text files are returned as UTF-8; images
+   * are base64-encoded with a media-type hint; binary files that fail UTF-8
+   * decoding are returned as base64. Large files exceeding a per-deployment
+   * cap return a truncated empty response.
+   * @param workspaceId - target workspace.
+   * @param path - relative file path from workspace root.
+   * @param signal - aborts the wire request.
+   * @returns the file content, encoding, media type, size, and truncation flag.
+   */
+  readFile(workspaceId: WorkspaceId, path: string, signal?: AbortSignal): Promise<{ content: string; encoding: 'utf8' | 'base64'; mediaType: string | undefined; size: number; truncated: boolean }>
 }

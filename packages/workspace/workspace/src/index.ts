@@ -19,12 +19,22 @@ export { WorkspaceMoveInvalidError } from './entity.ts'
 import { realpathNormalize } from './paths.ts'
 import { workspaceDomainSpec } from './spec.ts'
 import type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
-import type { Workspace, WorkspaceId as WorkspaceIdBrand } from './types.ts'
+import type { RemoteHostId as RemoteHostIdBrand, Workspace, WorkspaceExecutionTarget, WorkspaceId as WorkspaceIdBrand, WorkspaceSource } from './types.ts'
 
-export type { Workspace } from './types.ts'
-export { workspaceDomainState, workspaceRecord, workspaceDomainSpec } from './spec.ts'
+export type { Workspace, WorkspaceExecutionTarget, WorkspaceSource } from './types.ts'
+export { workspaceDomainState, workspaceExecutionTarget, workspaceRecord, workspaceSource, workspaceDomainSpec } from './spec.ts'
 export type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 export { realpathNormalize } from './paths.ts'
+
+/** Record fields {@link WorkspaceRegistry.create} applies when it creates a new record. */
+export interface WorkspaceCreateOptions {
+  /** Display title; defaults to the canonical path's basename. */
+  title?: string
+  /** Where the directory came from; defaults to a local adoption. */
+  source?: WorkspaceSource
+  /** Where this workspace's commands execute; defaults to the operator's machine. */
+  executionTarget?: WorkspaceExecutionTarget
+}
 
 /** Identifies one workspace record (see `src/types.ts` for the brand rationale). */
 export type WorkspaceId = WorkspaceIdBrand
@@ -36,6 +46,19 @@ export type WorkspaceId = WorkspaceIdBrand
  */
 export function WorkspaceId(id: string): WorkspaceId {
   return id as WorkspaceId
+}
+
+/** Identifies one remote-sandbox configuration (see `src/types.ts` for the brand rationale). */
+export type RemoteHostId = RemoteHostIdBrand
+
+/**
+ * Brand a string as a {@link RemoteHostId}. The registry stores the id a wire
+ * caller supplies, so the branding step belongs at that boundary.
+ * @param id - Raw remote-host configuration id.
+ * @returns the same string, branded at compile time.
+ */
+export function RemoteHostId(id: string): RemoteHostId {
+  return id as RemoteHostId
 }
 
 /**
@@ -143,24 +166,25 @@ export class WorkspaceRegistry extends Service {
    * Create or reuse a workspace for an existing directory. The path is
    * canonicalized through `fs.realpath`; a nonexistent path rejects with the
    * original error and a non-directory rejects. Repeated calls for the same
-   * canonical path return the existing entity without changing its title.
+   * canonical path return the existing entity without changing its title or
+   * its source — the first registration owns both.
    * A newly created workspace is prepended to the durable registry order.
    * Different canonical paths may share a display title.
    * @param path - Existing directory to own, in any path spelling.
-   * @param title - Display title used only when a new record is created.
+   * @param options - Record fields applied only when a new record is created.
    * @returns the existing or newly durable workspace.
    */
-  // TODO: `title` lost its last production caller when the gateway's
+  // TODO: `options.title` lost its last production caller when the gateway's
   // create-by-name branch was deleted
   // (.agents/notes/implemented/simplification/2026-07-31-one-route-to-add-a-workspace.md);
-  // drop the parameter with its @param clause and the `create(path, title?)`
-  // lines in this package's README pair.
-  async create(path: string, title?: string): Promise<Workspace> {
+  // drop the field with its JSDoc and the `title` lines in this package's
+  // README pair.
+  async create(path: string, options: WorkspaceCreateOptions = {}): Promise<Workspace> {
     const canonical = await realpathNormalize(path)
     if (!(await stat(canonical)).isDirectory()) {
       throw new Error(`cannot create a workspace at '${canonical}': path is not a directory`)
     }
-    return await this.enqueueOperation(() => this.createCanonical(canonical, title))
+    return await this.enqueueOperation(() => this.createCanonical(canonical, options))
   }
 
   /**
@@ -282,12 +306,12 @@ export class WorkspaceRegistry extends Service {
     return undefined
   }
 
-  private async createCanonical(canonical: string, title?: string): Promise<WorkspaceEntity> {
+  private async createCanonical(canonical: string, options: WorkspaceCreateOptions): Promise<WorkspaceEntity> {
     for (const entity of this.entities.values()) {
       if (entity.path === canonical) return entity
     }
 
-    const workspaceName = title ?? basename(canonical)
+    const workspaceName = options.title ?? basename(canonical)
     const table = this.requireTable()
     const state = this.requireState()
     const id = WorkspaceId(randomUUID())
@@ -295,6 +319,8 @@ export class WorkspaceRegistry extends Service {
     const record: WorkspaceRecord = {
       path: canonical,
       title: workspaceName,
+      source: options.source ?? { kind: 'local' },
+      executionTarget: options.executionTarget ?? { kind: 'local' },
       sessionIds: [],
       createdAt: now,
       updatedAt: now,
@@ -460,6 +486,11 @@ export class WorkspaceRegistry extends Service {
         const record: WorkspaceRecord = {
           path: group.path,
           title: basename(group.path),
+          // Historical session directories are always adopted local paths:
+          // provisioning writes its own record at clone time.
+          source: { kind: 'local' },
+          // Bootstrapped directories predate remote execution entirely.
+          executionTarget: { kind: 'local' },
           sessionIds,
           createdAt,
           updatedAt: createdAt,

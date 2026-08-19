@@ -1,7 +1,5 @@
 # Workspaces
 
-English | [中文](workspace.zh.md)
-
 A workspace is the persistent record of a directory the user works in: a stable id over a canonical path, a display title, and the ordered account of sessions that belong to it. The subsystem is one package ([dsh-workspace](../../packages/workspace/workspace), `ctx.workspaceRegistry`) — an optional host-side capability, not part of the agent-loop spine, and invisible to models (no tools, no prompt text, no session events). It stores its records through the [storage domain form](storage.md) and validates session membership against [`SessionHeader.cwd`](persistence.md#sessionheader--metadata-beside-the-log), so `storageDomain` and `sessionPersistence` are mandatory startup dependencies: an unavailable persistence peer leaves the plugin pending rather than being mistaken for an empty history. Design record: [domain KV storage Agent Note](../../.agents/notes/proposed/architecture/2026-07-24-domain-kv-storage-and-workspace.md); bootstrap and GUI ordering: [Workspace UI product-flow Agent Note](../../.agents/notes/implemented/feature/2026-07-25-workspace-ui-product-flow.md).
 
 Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
@@ -24,6 +22,25 @@ Consumers see only the `Workspace` interface; the implementation stays package-p
 
 ```ts type-equiv
 /**
+ * Where a workspace's directory came from. `local` is a directory the operator
+ * already had; `github` is a working copy this harness cloned, and carries the
+ * facts a later refresh needs without re-reading `.git`.
+ */
+type WorkspaceSource =
+  | { readonly kind: 'local' }
+  | {
+    readonly kind: 'github'
+    /** `owner/name` identity of the cloned repository. */
+    readonly fullName: string
+    /** Plain HTTPS remote the working copy was cloned from (never token-bearing). */
+    readonly remoteUrl: string
+    /** Branch checked out at clone time. */
+    readonly defaultBranch: string
+  }
+```
+
+```ts type-equiv
+/**
  * One workspace: a stable id over an existing directory, a display title, and
  * an ordered candidate account of sessions. Membership requires both an id in
  * that account and a session header whose canonical cwd equals the workspace
@@ -42,6 +59,22 @@ interface Workspace {
 
   /** Display title. Defaults to `basename(path)` at create; duplicates are allowed. */
   readonly title: string
+
+  /**
+   * Where this directory came from, stamped at create and never rewritten. A
+   * record written before this field existed reads as `{ kind: 'local' }`:
+   * every workspace that predates repository provisioning was an adopted
+   * local directory.
+   */
+  readonly source: WorkspaceSource
+
+  /**
+   * Where this workspace's agent commands execute, stamped at create and
+   * never rewritten. A record written before remote execution existed reads
+   * as `{ kind: 'local' }`: every workspace that predates it ran on the
+   * operator's own machine.
+   */
+  readonly executionTarget: WorkspaceExecutionTarget
 
   /** ISO-8601 creation instant, stamped at create and never rewritten. */
   readonly createdAt: string
@@ -113,11 +146,32 @@ interface Workspace {
 }
 ```
 
-Ownership truth is the record's ordered `sessionIds`, never derived from session cwd — but membership requires both: an id on the account and a header whose canonical cwd equals the workspace path, so one session structurally belongs to at most one workspace. Failed writes reject (`insertSessionBefore` account errors as `WorkspaceMoveInvalidError`, storage failures as plain errors); every accepted mutation stamps `updatedAt` and durably prunes candidates that no longer pass the membership check.
+```ts type-equiv
+/**
+ * Where a workspace's agent commands execute. `local` is the operator's own
+ * machine; `sandbox` routes every shell command to a configured remote host.
+ *
+ * `sandboxName` is the display label recorded at create, beside the id that
+ * actually addresses the configuration — the same stamped-at-create rule
+ * {@link WorkspaceSource}'s repository facts follow. Renaming a sandbox in
+ * Settings therefore does not rewrite the label an existing workspace shows.
+ */
+type WorkspaceExecutionTarget =
+  | { readonly kind: 'local' }
+  | {
+    readonly kind: 'sandbox'
+    /** The remote-host configuration every command in this workspace routes to. */
+    readonly sandboxId: RemoteHostId
+    /** Display label recorded when the workspace was created. */
+    readonly sandboxName: string
+  }
+```
+
+A workspace's `source` records how its directory came to exist: the operator adopted one they already had, or the harness cloned it from a repository, in which case the record keeps the repository identity, the plain remote, and the branch so a later refresh needs no `.git` read. Only the creator knows which, so the origin is an argument to `create` rather than something the registry infers, and nothing rewrites it afterwards. Ownership truth is the record's ordered `sessionIds`, never derived from session cwd — but membership requires both: an id on the account and a header whose canonical cwd equals the workspace path, so one session structurally belongs to at most one workspace. Failed writes reject (`insertSessionBefore` account errors as `WorkspaceMoveInvalidError`, storage failures as plain errors); every accepted mutation stamps `updatedAt` and durably prunes candidates that no longer pass the membership check.
 
 ## The registry: `ctx.workspaceRegistry`
 
-`WorkspaceRegistry` ([signatures](#ctxworkspaceregistry--workspaceregistry)) owns registration and resolution. `create(path, title?)` canonicalizes the path, rejects a nonexistent path (the original `ENOENT`) or a non-directory, returns the existing entity unchanged when the canonical path is already owned, and otherwise creates a record with `title ?? basename(path)` prepended to the durable registry order — a new record cannot duplicate an existing display title (`WorkspaceNameConflictError`). `get(id)` and the ordered `list()` are synchronous cache reads; `resolveByPath(path)` applies the same realpath canon without creating. `delete(id)` removes only the registration, order entry, and session account — the directory, user files, live sessions, and persisted logs are never touched, so those sessions become Ungrouped ([decision](../../.agents/notes/implemented/feature/2026-07-27-workspace-registration-deletion.md)); unknown ids return `false`. Create and delete persist a pending-mutation marker before their two writes (record + order) can diverge; startup resolves exactly the marked mutation — by deleting the marked table row, which completes an interrupted delete and rolls back an interrupted create (the registration is re-creatable, so rollback is the safe direction) — and an unmarked order/table mismatch fails loud as corruption.
+`WorkspaceRegistry` ([signatures](#ctxworkspaceregistry--workspaceregistry)) owns registration and resolution. `create(path, { title?, source? })` canonicalizes the path, rejects a nonexistent path (the original `ENOENT`) or a non-directory, returns the existing entity unchanged when the canonical path is already owned — origin included, so re-adopting a path never rewrites where it came from — and otherwise creates a record with `title ?? basename(path)` and `source ?? { kind: 'local' }` prepended to the durable registry order — a new record cannot duplicate an existing display title (`WorkspaceNameConflictError`). `get(id)` and the ordered `list()` are synchronous cache reads; `resolveByPath(path)` applies the same realpath canon without creating. `delete(id)` removes only the registration, order entry, and session account — the directory, user files, live sessions, and persisted logs are never touched, so those sessions become Ungrouped ([decision](../../.agents/notes/implemented/feature/2026-07-27-workspace-registration-deletion.md)); unknown ids return `false`. Create and delete persist a pending-mutation marker before their two writes (record + order) can diverge; startup resolves exactly the marked mutation — by deleting the marked table row, which completes an interrupted delete and rolls back an interrupted create (the registration is re-creatable, so rollback is the safe direction) — and an unmarked order/table mismatch fails loud as corruption.
 
 Sessions get their cwd at create time from whoever creates them, not from this registry — the API gateway resolves a new session's cwd from the chosen workspace's `path` (falling back to an explicit or default cwd), creates the session so the cwd lands in its immutable [`SessionHeader`](persistence.md#sessionheader--metadata-beside-the-log), then calls `attachSession`, which re-validates that stored header cwd against the workspace path. On the first successful start, the registry bootstraps history from persisted headers alone (`id`, `cwd`, `createdAt` — never event bodies), grouping sessions with a valid canonical cwd into per-directory workspaces, newest first; the initialized marker is written last so an interrupted bootstrap resumes safely. The bootstrap is one-time: cwd-less legacy sessions stay Ungrouped, and sessions created afterwards join a workspace only through `attachSession`.
 
@@ -149,6 +203,69 @@ abstract capability(): DirectoryPickerCapability
 
 Source: [`packages/host/directory-picker/src/index.ts:131`](../../packages/host/directory-picker/src/index.ts)
 
+<a id="ctxprojectinfo--projectinforuntime"></a>
+
+### `ctx.projectInfo` — `ProjectInfoRuntime`
+
+The project-info runtime (`ctx.projectInfo`): reads one workspace's manifests and reports the stack they prove, the tools they require, and the setup they imply.
+
+Every read is a fresh read. There is no stored result and no cache: the facts live in files a person edits between one read and the next, and the whole read costs a fixed handful of stats plus, on a local workspace, one `--version` invocation per required tool.
+
+```ts cordis-catalog
+/**
+ * Describe one workspace as of now.
+ * @param workspaceId - Workspace to describe.
+ * @param signal - Cancellation for the manifest reads and the probes.
+ * @returns the info, or an explicit refusal.
+ */
+async describe(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<ProjectInfoReadResult>
+
+/**
+ * Describe one workspace for a browser client.
+ * @param workspaceId - Workspace to describe.
+ * @returns the info, or an explicit refusal.
+ */
+@Remote('read') read(workspaceId: WorkspaceId): Promise<ProjectInfoReadResult>
+```
+
+Source: [`packages/workspace/project-info/src/index.ts:90`](../../packages/workspace/project-info/src/index.ts)
+
+<a id="ctxworkspacefileexplorer--workspacefileexplorer"></a>
+
+### `ctx.workspaceFileExplorer` — `WorkspaceFileExplorer`
+
+Workspace-scoped read-only file explorer service. Resolves workspace ids through the workspace registry, reads directory entries and file content through the filesystem seam, and enforces `.gitignore` filtering and path-containment on every call.
+
+```ts cordis-catalog
+/**
+ * List direct children of a directory within a workspace, filtered by
+ * `.gitignore` rules and the built-in ignore set. The resolved directory is
+ * validated to be inside the workspace root; path-traversal attempts are
+ * rejected.
+ * @param workspaceId - target workspace.
+ * @param relDir - relative directory path from workspace root; `''` or
+ *   `undefined` lists the root itself.
+ * @param signal - aborts the filesystem reads.
+ * @returns the filtered entry list and a `truncated` flag.
+ */
+async listEntries( workspaceId: WorkspaceId, relDir: string = '', signal?: AbortSignal, ): Promise<{ entries: ExplorerEntry[]; truncated: boolean }>
+
+/**
+ * Read a file within a workspace. Text files are returned as UTF-8; images
+ * are returned as base64 with a media-type hint; binary files that fail
+ * the text-decoding gate are returned as base64 with a "cannot preview"
+ * media type. Large files exceeding the configured cap report `truncated`
+ * and do not load the full content.
+ * @param workspaceId - target workspace.
+ * @param relPath - relative file path from workspace root.
+ * @param signal - aborts the filesystem reads.
+ * @returns the file content, encoding, media type, size, and truncation flag.
+ */
+async readFile( workspaceId: WorkspaceId, relPath: string, signal?: AbortSignal, ): Promise<ExplorerFileContent>
+```
+
+Source: [`packages/host/workspace-file-explorer/src/index.ts:189`](../../packages/host/workspace-file-explorer/src/index.ts)
+
 <a id="ctxworkspaceregistry--workspaceregistry"></a>
 
 ### `ctx.workspaceRegistry` — `WorkspaceRegistry`
@@ -160,14 +277,15 @@ Durable workspace registry. Startup waits for `sessionPersistence`, builds one c
  * Create or reuse a workspace for an existing directory. The path is
  * canonicalized through `fs.realpath`; a nonexistent path rejects with the
  * original error and a non-directory rejects. Repeated calls for the same
- * canonical path return the existing entity without changing its title.
+ * canonical path return the existing entity without changing its title or
+ * its source — the first registration owns both.
  * A newly created workspace is prepended to the durable registry order.
  * Different canonical paths may share a display title.
  * @param path - Existing directory to own, in any path spelling.
- * @param title - Display title used only when a new record is created.
+ * @param options - Record fields applied only when a new record is created.
  * @returns the existing or newly durable workspace.
  */
-async create(path: string, title?: string): Promise<Workspace>
+async create(path: string, options: WorkspaceCreateOptions = {}): Promise<Workspace>
 
 /**
  * Look up a workspace by id.
@@ -224,5 +342,5 @@ async resolveByPath(path: string): Promise<Workspace | undefined>
 
 Types: [SessionId](core.md)
 
-Source: [`packages/workspace/workspace/src/index.ts:92`](../../packages/workspace/workspace/src/index.ts)
+Source: [`packages/workspace/workspace/src/index.ts:115`](../../packages/workspace/workspace/src/index.ts)
 <!-- END GENERATED cordis-surface -->

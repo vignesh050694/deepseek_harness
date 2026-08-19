@@ -37,6 +37,12 @@ function story(overrides: Partial<UserStory> = {}): UserStory {
   }
 }
 
+/** The failure arm every remote face in this bench shares. */
+type Fail = { ok: false; error: { code: string; message: string } }
+
+/** One repository row as the github face reports it. */
+type GithubRepo = { fullName: string; name: string; owner: string; cloneUrl: string; defaultBranch: string; isPrivate: boolean }
+
 interface BenchOptions {
   /** Snapshot the workspaces list reports (drives target resolution). */
   workspace?: {
@@ -50,7 +56,22 @@ interface BenchOptions {
   /** Whether the fresh session's binding resolves (default true). */
   bindingResolves?: boolean
   /** prompt result (default accepted). */
-  promptResult?: { ok: true; value: { accepted: true } } | { ok: false; error: { code: string; message: string } }
+  promptResult?: { ok: true; value: { accepted: true } } | Fail
+  /** github.provision result (default: a provisioned clone path). */
+  provisionResult?: { ok: true; value: { fullName: string; path: string; defaultBranch: string } } | Fail
+  /** github.status result (default connected). */
+  githubStatus?: { ok: true; value: { connected: true; account: { login: string } } } | Fail
+  /** github.listRepos result (default one repo). */
+  githubRepos?: { ok: true; value: { repos: readonly GithubRepo[] } } | Fail
+  /** workspaces.create result (default resolves the provisioned path). */
+  create?: (request: { path: string }) => Promise<{
+    workspaceId: WorkspaceId
+    path: string
+    title: string
+    sessionIds: readonly SessionId[]
+    createdAt: string
+    updatedAt: string
+  }>
 }
 
 async function bench(options: BenchOptions = {}) {
@@ -75,12 +96,22 @@ async function bench(options: BenchOptions = {}) {
       recentWorkspaceId: workspaceSnapshot.recentWorkspaceId,
     }),
   }
-  ctx.provide('workspaces', { list: workspacesList, connectWorkspace } as never)
+  // ctx.workspaces.create resolves to the registered WorkspaceView itself and
+  // throws when the Host refuses, so the double answers in that shape.
+  const create = vi.fn(options.create ?? (async ({ path }: { path: string }) => ({
+    workspaceId: 'ws-provisioned' as WorkspaceId,
+    path,
+    title: path,
+    sessionIds: [],
+    createdAt: '0',
+    updatedAt: '0',
+  })))
+  ctx.provide('workspaces', { list: workspacesList, connectWorkspace, create } as never)
 
   // The generated Remote namespaces mount as dotted cordis sub-services under
   // a 'remote' Service base, so the dotted inject name resolves structurally.
-  // The develop path never touches the namespace, so an inert stub suffices
-  // until a spec scripts the list/create answers and drives a verb.
+  // The develop path only touches the github namespace for the GitHub
+  // destination, so inert stubs script the answers each spec drives.
   class RemoteService extends Service {
     constructor(serviceCtx: Context) {
       super(serviceCtx, 'remote')
@@ -89,12 +120,25 @@ async function bench(options: BenchOptions = {}) {
   new RemoteService(ctx)
   const remoteUserStories = { list: vi.fn(), create: vi.fn() }
   ctx.provide('remote.userStories', remoteUserStories)
+  const githubStatus = vi.fn(async () => options.githubStatus ?? { ok: true as const, value: { connected: true as const, account: { login: 'octocat' } } })
+  const githubRepos = vi.fn(async () => options.githubRepos ?? {
+    ok: true as const,
+    value: { repos: [{ fullName: 'octocat/hello', name: 'hello', owner: 'octocat', cloneUrl: 'https://github.com/octocat/hello.git', defaultBranch: 'main', isPrivate: false }] },
+  })
+  const githubProvision = vi.fn(async () => options.provisionResult ?? {
+    ok: true as const,
+    value: { fullName: 'octocat/hello', path: '/tmp/repos/octocat/hello', defaultBranch: 'main' },
+  })
+  ctx.provide('remote.github', { status: githubStatus, listRepos: githubRepos, provision: githubProvision })
 
   const locale = new LocaleRuntime(ctx)
   ctx.provide('locale', locale)
 
   const slots = ctx.get('slots') as SlotRegistry
-  return { ctx, slots, locale, connectWorkspace, open, binding, prompt, remoteUserStories }
+  return {
+    ctx, slots, locale, connectWorkspace, open, binding, prompt,
+    remoteUserStories, githubStatus, githubRepos, githubProvision, create,
+  }
 }
 
 /** Declare the two holes the plugin contributes into, then run apply. */
@@ -116,16 +160,18 @@ async function boot(b: Awaited<ReturnType<typeof bench>>) {
 }
 
 /** Resolve the page entry's injected face (drives the Develop verb). */
-function pageInjected(b: Awaited<ReturnType<typeof bench>>): UserStoryPageInjected & { __actions: { close: ReturnType<typeof vi.fn>; open: ReturnType<typeof vi.fn> } } {
+function pageInjected(
+  b: Awaited<ReturnType<typeof bench>>,
+): UserStoryPageInjected & { __actions: { close: ReturnType<typeof vi.fn>; open: ReturnType<typeof vi.fn> } } {
   const entry = b.slots.entries('shell.overlay')[0]
   const actions = { close: vi.fn(), open: vi.fn() }
   const face = (entry!.inject as unknown as (a: unknown) => UserStoryPageInjected)(actions)
-  return Object.assign(face, { __actions: actions }) as UserStoryPageInjected & { __actions: typeof actions }
+  return Object.assign(face, { __actions: actions })
 }
 
 describe('ui-user-story apply', () => {
   it('declares the services the Develop flow drives', () => {
-    expect(inject).toEqual(['slots', 'remote', 'remote.userStories', 'locale', 'workspaces', 'sessions'])
+    expect(inject).toEqual(['slots', 'remote', 'remote.userStories', 'remote.github', 'locale', 'workspaces', 'sessions'])
   })
 
   it('connects the current session workspace, reveals the fresh session, sends the story, and closes', async () => {
@@ -142,10 +188,9 @@ describe('ui-user-story apply', () => {
     expect(b.connectWorkspace).toHaveBeenCalledWith(WS)
     expect(b.binding).toHaveBeenCalledWith(SESSION)
     expect(b.open).toHaveBeenCalledWith(SESSION)
-    expect(b.prompt).toHaveBeenCalledWith(
-      [{ type: 'text', text: expect.stringContaining('# Add login') }],
-      'queue',
-    )
+    const [content, mode] = b.prompt.mock.calls[0]! as unknown as [readonly { type: string; text: string }[], string]
+    expect(mode).toBe('queue')
+    expect(content[0]!.text).toContain('# Add login')
     expect(face.__actions.close).toHaveBeenCalled()
   })
 
@@ -169,13 +214,80 @@ describe('ui-user-story apply', () => {
 
     await face.onDevelop(story())
 
-    const args = b.prompt.mock.calls[0] as any
-    const content = args[0] as readonly { type: string; text: string }[]
-    const mode = args[1] as string
+    const [content, mode] = b.prompt.mock.calls[0]! as unknown as [readonly { type: string; text: string }[], string]
     expect(mode).toBe('queue')
     expect(content[0]!.text).toContain('Implement the following user story.')
     expect(content[0]!.text).toContain('## Acceptance criteria')
     expect(content[0]!.text).toContain('Priority: high')
+  })
+
+  it('provisions a GitHub repo, registers it as a workspace, and develops into it', async () => {
+    const b = await bench({})
+    await boot(b)
+    const face = pageInjected(b)
+
+    const result = await face.onDevelop(story(), { kind: 'github', fullName: 'octocat/hello' })
+
+    expect(result).toEqual({ ok: true })
+    expect(b.githubProvision).toHaveBeenCalledWith({ fullName: 'octocat/hello' })
+    expect(b.create).toHaveBeenCalledWith({ path: '/tmp/repos/octocat/hello' })
+    expect(b.connectWorkspace).toHaveBeenCalledWith('ws-provisioned')
+    expect(b.prompt).toHaveBeenCalled()
+    expect(face.__actions.close).toHaveBeenCalled()
+  })
+
+  it('settles a GitHub provision failure without touching sessions', async () => {
+    const b = await bench({ provisionResult: { ok: false, error: { code: 'GITHUB_CLONE_FAILED', message: 'clone failed' } } })
+    await boot(b)
+    const face = pageInjected(b)
+
+    const result = await face.onDevelop(story(), { kind: 'github', fullName: 'octocat/hello' })
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'NO_WORKSPACE' } })
+    expect(b.create).not.toHaveBeenCalled()
+    expect(b.connectWorkspace).not.toHaveBeenCalled()
+    expect(face.__actions.close).not.toHaveBeenCalled()
+  })
+
+  it('settles a workspace-create failure on the GitHub path without touching sessions', async () => {
+    // The real service throws WorkspaceCreateError rather than returning a
+    // rejected envelope, so a refused registration rejects the create call.
+    const b = await bench({
+      create: () => Promise.reject(new Error('path outside roots')),
+    })
+    await boot(b)
+    const face = pageInjected(b)
+
+    const result = await face.onDevelop(story(), { kind: 'github', fullName: 'octocat/hello' })
+
+    expect(result).toMatchObject({ ok: false, error: { code: 'NO_WORKSPACE' } })
+    expect(b.connectWorkspace).not.toHaveBeenCalled()
+  })
+
+  it('exposes the GitHub connection and repo facts through the injected helpers', async () => {
+    const b = await bench({})
+    await boot(b)
+    const face = pageInjected(b)
+
+    const status = await face.onGithubStatus()
+    const repos = await face.onGithubRepos()
+
+    expect(status).toMatchObject({ ok: true, value: { connected: true, account: { login: 'octocat' } } })
+    expect(repos).toMatchObject({ ok: true, value: { repos: [{ fullName: 'octocat/hello' }] } })
+    expect(b.githubStatus).toHaveBeenCalledTimes(1)
+    expect(b.githubRepos).toHaveBeenCalledTimes(1)
+  })
+
+  it('propagates GitHub Remote failures through the injected helpers', async () => {
+    const b = await bench({
+      githubStatus: { ok: false, error: { code: 'GITHUB_NOT_CONFIGURED', message: 'not configured' } },
+      githubRepos: { ok: false, error: { code: 'GITHUB_MISSING_TOKEN', message: 'no token' } },
+    })
+    await boot(b)
+    const face = pageInjected(b)
+
+    expect(await face.onGithubStatus()).toEqual({ ok: false, error: { code: 'GITHUB_NOT_CONFIGURED', message: 'not configured' } })
+    expect(await face.onGithubRepos()).toEqual({ ok: false, error: { code: 'GITHUB_MISSING_TOKEN', message: 'no token' } })
   })
 
   it('fails without a workspace to develop against and touches no session', async () => {
@@ -276,7 +388,7 @@ describe('ui-user-story apply', () => {
     // A cold trigger seeds the shared list through onLoad (the mount seed).
     b.remoteUserStories.list.mockResolvedValue({ ok: true, value: { stories: [story()] } })
     face.onLoad()
-    await vi.waitFor(() => expect(b.remoteUserStories.list).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => { expect(b.remoteUserStories.list).toHaveBeenCalledTimes(1) })
 
     // onCreate records through the controller, which then re-reads the
     // authoritative list and republishes it as the hooks view the renderer

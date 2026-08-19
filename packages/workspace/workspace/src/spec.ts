@@ -8,10 +8,52 @@
 import { z } from 'zod'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
-import type { WorkspaceId } from './types.ts'
+import type { RemoteHostId, WorkspaceExecutionTarget, WorkspaceId, WorkspaceSource } from './types.ts'
 
 /** Workspace id schema at the durable boundary; branding has no runtime representation. */
 const workspaceId = z.string().transform(value => value as WorkspaceId)
+
+/** Remote-host id schema at the durable boundary; branding has no runtime representation. */
+const remoteHostId = z.string().transform(value => value as RemoteHostId)
+
+/**
+ * Durable shape of one workspace's origin. Defaulted rather than optional so
+ * a record written before repository provisioning existed parses as the local
+ * adoption it was, and every reader sees one non-optional discriminant.
+ */
+export const workspaceSource = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('local') }),
+  z.object({
+    kind: z.literal('github'),
+    fullName: z.string(),
+    remoteUrl: z.string(),
+    defaultBranch: z.string(),
+  }),
+]).default({ kind: 'local' }) satisfies z.ZodType<WorkspaceSource, WorkspaceSource | undefined>
+
+/**
+ * The stored spelling of an execution target: the same fields with the sandbox
+ * id unbranded, which is what a parsed document supplies before the schema
+ * brands it.
+ */
+type StoredExecutionTarget =
+  | { kind: 'local' }
+  | { kind: 'sandbox'; sandboxId: string; sandboxName: string }
+
+/**
+ * Durable shape of one workspace's execution target. Defaulted rather than
+ * optional for the same reason {@link workspaceSource} is: a record written
+ * before remote execution existed parses as the local execution it was, and
+ * every reader sees one non-optional discriminant.
+ */
+export const workspaceExecutionTarget = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('local') }),
+  z.object({
+    kind: z.literal('sandbox'),
+    sandboxId: remoteHostId,
+    sandboxName: z.string(),
+  }),
+]).default({ kind: 'local' }) satisfies z.ZodType<WorkspaceExecutionTarget, StoredExecutionTarget | undefined>
 
 /**
  * Durable shape of one workspace record. `path` is the `fs.realpath` canon
@@ -21,6 +63,8 @@ const workspaceId = z.string().transform(value => value as WorkspaceId)
 export const workspaceRecord = z.object({
   path: z.string(),
   title: z.string(),
+  source: workspaceSource,
+  executionTarget: workspaceExecutionTarget,
   sessionIds: z.array(z.string().transform(SessionId)),
   createdAt: z.string(),
   updatedAt: z.string(),

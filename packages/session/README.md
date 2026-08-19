@@ -1,7 +1,5 @@
 # session/ — durable session data plane
 
-English | [中文](README.zh.md)
-
 The durable family around `core/session`'s live in-memory service: the persistence seam with its storage backends and checkpoint policy, the projection seam that serves whole log-derived values, log-backed titles, and outbound session telemetry. All **product** packages. `session-query/` remains a sibling group: the read/tool surface is consumed independently of persistence internals.
 
 ## Persistence
@@ -26,6 +24,14 @@ Serves current, log-derived per-session state to client carriers.
 | [`session-projection/`](session-projection/README.md) | Defines and drives session projection units | `ctx.sessionProjections` |
 | [`session-projection-cache/`](session-projection-cache/README.md) | Persists and restores projection checkpoints | `ctx.sessionProjectionCache` |
 | [`session-stats/`](session-stats/README.md) | Serves whole-log conversation counts and wall times (`sessionStats` unit) | registers on `ctx.sessionProjections` |
+
+## Changesets
+
+Derives which file operations each human instruction caused, and caches the result beside the session log.
+
+| Package | Role | ctx key |
+|---|---|---|
+| [`session-changeset/`](session-changeset/README.md) | Folds per-message file operations from the log, sweeps the workspace with git, and serves the Host changeset queries | `ctx.sessionChangeset` |
 
 ## Titles
 

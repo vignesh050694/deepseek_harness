@@ -93,6 +93,9 @@
       "path": "../directory-picker"
     },
     {
+      "path": "../workspace-file-explorer"
+    },
+    {
       "path": "../../extensions/cordis-host-runner"
     },
     {

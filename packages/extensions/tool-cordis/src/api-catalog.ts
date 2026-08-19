@@ -648,6 +648,72 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'github',
+    summary: 'GitHub service (`ctx.github`): device-flow connection, repo listing, and provisioning, all root-scoped (shared across every session).',
+    description: 'GitHub service (`ctx.github`): device-flow connection, repo listing, and provisioning, all root-scoped (shared across every session). The device tracker is process-local and never persisted; a host restart drops an in-flight flow without touching a stored token.',
+    methods: [
+      {
+        signature: 'configured(): boolean',
+        description: 'Whether an OAuth client id is configured (the feature\'s opt-in).',
+        parameters: [],
+        returns: 'true once a non-empty client id is configured.',
+      },
+      {
+        signature: '@Remote(\'status\') async status(): Promise<GithubConnectionStatus>',
+        description: 'Read the current connection facts for a configuration UI: connected with the stored account, disconnected with an in-flight device flow, or plain disconnected.',
+        parameters: [],
+        returns: 'the connection status.',
+      },
+      {
+        signature: '@Remote(\'startDeviceFlow\') async startDeviceFlow(): Promise<GithubDeviceFlowStart>',
+        description: 'Begin one OAuth device flow. Any prior in-flight flow is replaced.',
+        parameters: [],
+        returns: 'the user-facing device-code facts.',
+        throws: ['{@link GithubError} `GITHUB_NOT_CONFIGURED` when no client id is configured.'],
+      },
+      {
+        signature: '@Remote(\'pollDeviceFlow\') async pollDeviceFlow(): Promise<GithubDevicePollResult>',
+        description: 'Advance the in-flight device flow one step. On authorization the access token is stored through the credential seam and the account is read back. A `slow_down` refusal widens this flow\'s poll interval and reports it, so the caller backs off instead of being refused forever.',
+        parameters: [],
+        returns: 'the flow phase.',
+      },
+      {
+        signature: '@Remote(\'disconnect\') async disconnect(): Promise<GithubDisconnectResult>',
+        description: 'Disconnect the current account: drop any in-flight flow and remove the stored token.',
+        parameters: [],
+        returns: 'success acknowledgement.',
+      },
+      {
+        signature: '@Remote(\'connectToken\') async connectToken(request: GithubConnectTokenRequest): Promise<GithubConnectTokenResult>',
+        description: 'Connect an account from a token the operator supplies directly, the route a deployment with no OAuth App has. The token is validated against `GET /user` before it is stored, so a typo is rejected here instead of failing every later operation.',
+        parameters: [{ name: 'request', description: 'the supplied token.' }],
+        returns: 'the account the token belongs to.',
+        throws: ['{@link GithubError} `GITHUB_TOKEN_INVALID` when the token is blank or GitHub refuses it as unauthorized.'],
+      },
+      {
+        signature: '@Remote(\'listRepos\') async listRepos(): Promise<GithubListReposResult>',
+        description: 'List the repos the connected account can see.',
+        parameters: [],
+        returns: 'the repo list.',
+        throws: ['{@link GithubError} `GITHUB_MISSING_TOKEN` when no account is connected.'],
+      },
+      {
+        signature: '@Remote(\'provision\') async provision(request: ProvisionGithubRepoRequest): Promise<ProvisionGithubRepoResult>',
+        description: 'Provision one repo as a local working copy: clone it under the configured clone root and return the absolute path for the client to register as a workspace. An existing checkout of the same repo is reused, so provisioning is idempotent; any other directory already occupying that path fails with `GITHUB_CLONE_CONFLICT` rather than being cloned into or replaced.',
+        parameters: [{ name: 'request', description: 'the repo to provision.' }],
+        returns: 'the working-copy path, its plain remote, and its branch.',
+        throws: ['{@link GithubError} on an absent or unreachable repo, an occupied target directory, or a failed clone.'],
+      },
+      {
+        signature: '@Remote(\'pull\') async pull(request: PullGithubRepoRequest): Promise<PullGithubRepoResult>',
+        description: 'Fast-forward one provisioned working copy from its GitHub remote. The repo is read first, so a revoked token or a repository that moved out of reach is reported before git runs.',
+        parameters: [{ name: 'request', description: 'the repo identity and the working copy to refresh.' }],
+        returns: 'the refreshed path and the branch that moved.',
+        throws: ['{@link GithubError} `GITHUB_REPO_NOT_FOUND` when the path holds no git checkout, or `GITHUB_PULL_FAILED` when git refuses the fast-forward.'],
+      },
+    ],
+  },
+  {
     key: 'goals',
     summary: 'Goal service (`ctx.goals`) backed exclusively by the owning session log.',
     description: 'Goal service (`ctx.goals`) backed exclusively by the owning session log.',
@@ -970,6 +1036,120 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'projectInfo',
+    summary: 'The project-info runtime (`ctx.projectInfo`): reads one workspace\'s manifests and reports the stack they prove, the tools they require, and the setup they imply.',
+    description: 'The project-info runtime (`ctx.projectInfo`): reads one workspace\'s manifests and reports the stack they prove, the tools they require, and the setup they imply.\n\nEvery read is a fresh read. There is no stored result and no cache: the facts live in files a person edits between one read and the next, and the whole read costs a fixed handful of stats plus, on a local workspace, one `--version` invocation per required tool.',
+    methods: [
+      {
+        signature: 'async describe(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<ProjectInfoReadResult>',
+        description: 'Describe one workspace as of now.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to describe.' }, { name: 'signal', description: 'Cancellation for the manifest reads and the probes.' }],
+        returns: 'the info, or an explicit refusal.',
+      },
+      {
+        signature: '@Remote(\'read\') read(workspaceId: WorkspaceId): Promise<ProjectInfoReadResult>',
+        description: 'Describe one workspace for a browser client.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to describe.' }],
+        returns: 'the info, or an explicit refusal.',
+      },
+    ],
+  },
+  {
+    key: 'projectMemory',
+    summary: 'The project-memory runtime.',
+    description: 'The project-memory runtime. It owns the durable digests and serializes refreshes per workspace; producing the text belongs to the registered summarizer provider.',
+    methods: [
+      {
+        signature: 'registerProvider(provider: ProjectMemoryProvider): () => void',
+        description: 'Register the composition\'s summarizer. One provider serves a composition: two digests for one workspace have no defined precedence, so a second registration throws rather than shadowing the first.',
+        parameters: [{ name: 'provider', description: 'The summarizer to install.' }],
+        returns: 'the disposer that unregisters it.',
+      },
+      {
+        signature: 'get(workspaceId: WorkspaceId): ProjectMemoryDigest | undefined',
+        description: 'Read one workspace\'s stored digest, synchronously from memory.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to read.' }],
+        returns: 'the digest, or `undefined` when none has been generated.',
+      },
+      {
+        signature: 'refresh( workspaceId: WorkspaceId, options: { reason: ProjectMemoryRefreshReason; signal?: AbortSignal } = { reason: \'manual\' }, ): Promise<ProjectMemoryRefreshResult>',
+        description: 'Bring one workspace\'s digest up to date. A scan identity equal to the stored one moves `checkedAt` and returns without calling the summarizer, which is what keeps a scheduled sweep over untouched workspaces cheap. A generation failure leaves any stored digest in place.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to refresh.' }, { name: 'options', description: 'Why the refresh was requested, and cancellation.' }],
+        returns: 'the digest now in force, or an explicit refusal.',
+      },
+      {
+        signature: '@Remote(\'read\') read(workspaceId: WorkspaceId): Promise<ProjectMemoryReadResult>',
+        description: 'Read one workspace\'s digest for a browser client.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to read.' }],
+        returns: 'the stored digest, `null` when none exists, or a refusal.',
+      },
+      {
+        signature: '@Remote(\'refresh\') refreshRemote(workspaceId: WorkspaceId): Promise<ProjectMemoryRefreshResult>',
+        description: 'Regenerate one workspace\'s digest at a person\'s request.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to refresh.' }],
+        returns: 'the digest now in force, or an explicit refusal.',
+      },
+      {
+        signature: '@Remote(\'save\') async save(workspaceId: WorkspaceId, digest: string): Promise<ProjectMemorySaveResult>',
+        description: 'Replace one workspace\'s digest with text a person wrote. The stored scan fingerprint and file counts are carried forward — they describe the workspace content, which an edit to the prose does not change — and the record is marked `user`, so a scheduled sweep leaves it alone.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace whose digest is being replaced.' }, { name: 'digest', description: 'The Markdown text to store.' }],
+        returns: 'the digest now in force, or an explicit refusal.',
+      },
+    ],
+  },
+  {
+    key: 'remoteHosts',
+    summary: 'Remote-host service (`ctx.remoteHosts`): the durable, root-scoped store of sandbox configurations plus the SSH connections routed commands run over.',
+    description: 'Remote-host service (`ctx.remoteHosts`): the durable, root-scoped store of sandbox configurations plus the SSH connections routed commands run over.\n\nThe Remote surface is session-less — the configurations are a deployment\'s, not a session\'s — while resolveForSession is host-side only: it answers where one session\'s commands execute, which is a question only the shell tool asks.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') list(): Promise<RemoteHostListResult>',
+        description: 'Read every stored sandbox configuration.',
+        parameters: [],
+        returns: 'the configurations in creation order, credentials excluded.',
+      },
+      {
+        signature: '@Remote(\'create\') async create(request: CreateRemoteHostRequest): Promise<RemoteHostMutationResult>',
+        description: 'Store one sandbox configuration, after proving it connects.',
+        parameters: [{ name: 'request', description: 'endpoint, display name, and credential.' }],
+        returns: 'the stored configuration.',
+        throws: ['{@link RemoteHostError} for an invalid field, a duplicate name, or a connection the endpoint refused.'],
+      },
+      {
+        signature: '@Remote(\'update\') async update(request: UpdateRemoteHostRequest): Promise<RemoteHostMutationResult>',
+        description: 'Revise one stored configuration. A change to the endpoint or the credential is re-tested before it is stored, on the same rule `create` follows; a rename alone is stored without reconnecting.',
+        parameters: [{ name: 'request', description: 'the configuration id plus the fields to revise.' }],
+        returns: 'the stored configuration as it now reads.',
+        throws: ['{@link RemoteHostError} for an unknown id, an invalid field, a duplicate name, or a connection the revised endpoint refused.'],
+      },
+      {
+        signature: '@Remote(\'delete\') async delete(ref: RemoteHostRef): Promise<DeleteRemoteHostResult>',
+        description: 'Delete one stored configuration and its credential. Workspaces still pointing at it keep the reference: a routed command then fails naming the missing configuration, which is the honest answer — silently demoting those workspaces to local execution would run untrusted work on the operator\'s own machine.\n\nNamed `delete` rather than `remove` because the browser-side namespace service that carries a Remote reserves `remove` for un-installing a method, and rejects a colliding endpoint when the client plugin mounts.',
+        parameters: [{ name: 'ref', description: 'the configuration to delete.' }],
+        returns: 'whether a configuration was deleted.',
+      },
+      {
+        signature: '@Remote(\'test\') async test(request: TestRemoteHostRequest): Promise<TestRemoteHostResult>',
+        description: 'Test whether a configuration — stored or still on the form — reaches its machine. A refusal is a value, not a rejection: every arm is a normal answer to the question the operator asked.',
+        parameters: [{ name: 'request', description: 'the stored id or the unsaved draft to test.' }],
+        returns: 'the outcome, with the remote\'s identification or one sentence of cause.',
+      },
+      {
+        signature: 'resolveForSession(session: Session | undefined): RemoteExecutionRef | undefined',
+        description: 'Where one session\'s shell commands execute. The workspace registry owns the durable answer, so a deployment that composes no registry — every non-web profile — runs everything locally by construction.',
+        parameters: [{ name: 'session', description: 'the calling session, absent for a direct non-agent call.' }],
+        returns: 'the sandbox to route to, or `undefined` for local execution.',
+      },
+      {
+        signature: 'async connect(ref: RemoteExecutionAddress): Promise<{ host: RemoteHost; connection: SshConnection }>',
+        description: 'The live connection for one configuration, opening or reusing it.',
+        parameters: [{ name: 'ref', description: 'the sandbox to reach, with the name a failure is reported under.' }],
+        returns: 'the stored configuration and its ready connection.',
+        throws: ['{@link RemoteHostError} `REMOTE_HOST_CONNECTION_FAILED`, carrying the transport cause and the one recovery a person has.'],
+      },
+    ],
+  },
+  {
     key: 'sandbox',
     summary: 'Abstract process-sandbox service.',
     description: 'Abstract process-sandbox service. confine must return enforcing argv or fail closed at wrap or runner-execution time; silent unconfined passthrough is forbidden. Functional probes arbitrate multi-runner chains and may be skipped for a sole candidate, whose own refusal remains the fail-closed end.',
@@ -1008,6 +1188,37 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read the session override without applying the deployment default.',
         parameters: [{ name: 'session', description: 'session whose log supplies the override.' }],
         returns: 'the last logged mode, or `undefined` without one.',
+      },
+    ],
+  },
+  {
+    key: 'sessionChangeset',
+    summary: 'Per-message changeset service.',
+    description: 'Per-message changeset service.\n\nEvery changeset is derived from the session log rather than recorded as the agent works, so attribution costs nothing at tool-call time and sessions written before this package existed fold correctly. The persisted sidecar is a cache of that derivation: losing it costs a recomputation, never a fact.',
+    methods: [
+      {
+        signature: '@Remote(\'read\') async read(request: SessionChangesetReadRequest): Promise<SessionChangesetReadResult>',
+        description: 'Read the complete changeset for one session, including the work its sub-agents performed under the same instructions.',
+        parameters: [{ name: 'request', description: 'the session to fold.' }],
+        returns: 'the changeset, or `session-not-found` for an unresolvable id.',
+      },
+      {
+        signature: '@Remote(\'byMessage\') async byMessage( request: SessionChangesetByMessageRequest, ): Promise<SessionChangesetByMessageResult>',
+        description: 'Read only the operations one message triggered. An unrecognized message id is answered with the empty result and its note rather than trusted: ids are minted by the fold from the log, never accepted from a caller.',
+        parameters: [{ name: 'request', description: 'the session and triggering message to select.' }],
+        returns: 'that message\'s operations, or `session-not-found`.',
+      },
+      {
+        signature: 'async persist(sessionId: SessionId): Promise<void>',
+        description: 'Write one session\'s current changeset to its durable sidecar.\n\nA session that cannot be read has nothing to persist, and a derived cache has nothing to recover, so an unresolvable id resolves without writing.',
+        parameters: [{ name: 'sessionId', description: 'the session whose changeset should be stored.' }],
+        returns: 'resolution once the row is committed or deliberately skipped.',
+      },
+      {
+        signature: 'storedFor(sessionId: SessionId, header: SessionHeader): SessionChangeset | undefined',
+        description: 'Read the changeset stored for one session, ignoring a row left by a different lifecycle that reused the same id.',
+        parameters: [{ name: 'sessionId', description: 'the session whose stored row should be read.' }, { name: 'header', description: 'the current session header the row must match.' }],
+        returns: 'the stored changeset, or `undefined` when absent or stale.',
       },
     ],
   },
@@ -2030,6 +2241,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'userStories',
+    summary: 'User-story service (`ctx.userStories`): one durable, root-scoped store shared across every session.',
+    description: 'User-story service (`ctx.userStories`): one durable, root-scoped store shared across every session. It never touches a Session or Agent — the store is global, so the Remote surface is session-less.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') list(): Promise<UserStoryListResult>',
+        description: 'Read the whole shared story list.',
+        parameters: [],
+        returns: 'every recorded story, in creation order.',
+      },
+      {
+        signature: '@Remote(\'create\') async create(request: CreateUserStoryRequest): Promise<CreateUserStoryResult>',
+        description: 'Create one user story in the shared store.',
+        parameters: [{ name: 'request', description: 'validated story fields; priority and status are optional and default to `medium` / `open`.' }],
+        returns: 'the durable story identity.',
+      },
+    ],
+  },
+  {
     key: 'web',
     summary: 'The web access service.',
     description: 'The web access service. Registered as `ctx.web` (one instance per context).\n\nSelection semantics (resolved at execution time, never order-dependent):\n\n- A configured id that is registered and `available()` → that provider.\n- A configured id not registered → `WEB_PROVIDER_CONFIGURED_MISSING`.\n- A configured id registered but unavailable → `WEB_PROVIDER_CONFIGURED_UNAVAILABLE`.\n- No id configured, exactly one registered usable provider → that provider.\n- No id configured, multiple usable providers → `WEB_PROVIDER_AMBIGUOUS`.\n- No id configured, no usable provider → `WEB_PROVIDER_UNAVAILABLE`.',
@@ -2111,14 +2341,33 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'workspaceFileExplorer',
+    summary: 'Workspace-scoped read-only file explorer service.',
+    description: 'Workspace-scoped read-only file explorer service. Resolves workspace ids through the workspace registry, reads directory entries and file content through the filesystem seam, and enforces `.gitignore` filtering and path-containment on every call.',
+    methods: [
+      {
+        signature: 'async listEntries( workspaceId: WorkspaceId, relDir: string = \'\', signal?: AbortSignal, ): Promise<{ entries: ExplorerEntry[]; truncated: boolean }>',
+        description: 'List direct children of a directory within a workspace, filtered by `.gitignore` rules and the built-in ignore set. The resolved directory is validated to be inside the workspace root; path-traversal attempts are rejected.',
+        parameters: [{ name: 'workspaceId', description: 'target workspace.' }, { name: 'relDir', description: 'relative directory path from workspace root; `\'\'` or `undefined` lists the root itself.' }, { name: 'signal', description: 'aborts the filesystem reads.' }],
+        returns: 'the filtered entry list and a `truncated` flag.',
+      },
+      {
+        signature: 'async readFile( workspaceId: WorkspaceId, relPath: string, signal?: AbortSignal, ): Promise<ExplorerFileContent>',
+        description: 'Read a file within a workspace. Text files are returned as UTF-8; images are returned as base64 with a media-type hint; binary files that fail the text-decoding gate are returned as base64 with a "cannot preview" media type. Large files exceeding the configured cap report `truncated` and do not load the full content.',
+        parameters: [{ name: 'workspaceId', description: 'target workspace.' }, { name: 'relPath', description: 'relative file path from workspace root.' }, { name: 'signal', description: 'aborts the filesystem reads.' }],
+        returns: 'the file content, encoding, media type, size, and truncation flag.',
+      },
+    ],
+  },
+  {
     key: 'workspaceRegistry',
     summary: 'Durable workspace registry.',
     description: 'Durable workspace registry. Startup waits for `sessionPersistence`, builds one canonical-cwd header index, and completes the one-time history bootstrap before the service becomes active. The persistence dependency is mandatory so an unavailable peer can never be mistaken for an empty history and commit the initialized marker.',
     methods: [
       {
-        signature: 'async create(path: string, title?: string): Promise<Workspace>',
-        description: 'Create or reuse a workspace for an existing directory. The path is canonicalized through `fs.realpath`; a nonexistent path rejects with the original error and a non-directory rejects. Repeated calls for the same canonical path return the existing entity without changing its title. A newly created workspace is prepended to the durable registry order. Different canonical paths may share a display title.',
-        parameters: [{ name: 'path', description: 'Existing directory to own, in any path spelling.' }, { name: 'title', description: 'Display title used only when a new record is created.' }],
+        signature: 'async create(path: string, options: WorkspaceCreateOptions = {}): Promise<Workspace>',
+        description: 'Create or reuse a workspace for an existing directory. The path is canonicalized through `fs.realpath`; a nonexistent path rejects with the original error and a non-directory rejects. Repeated calls for the same canonical path return the existing entity without changing its title or its source — the first registration owns both. A newly created workspace is prepended to the durable registry order. Different canonical paths may share a display title.',
+        parameters: [{ name: 'path', description: 'Existing directory to own, in any path spelling.' }, { name: 'options', description: 'Record fields applied only when a new record is created.' }],
         returns: 'the existing or newly durable workspace.',
       },
       {
@@ -2402,6 +2651,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Waterfall around every streaming model call (retry, replay, routing).',
     description: 'Waterfall around every streaming model call (retry, replay, routing). Bound to the LlmRuntime; call `next()` to reach the resolved adapter\'s stream, or yield your own chunks to short-circuit.',
     parameters: [{ name: 'options', description: 'the full request. A LOOP-built request carries the process-local {@link markAgentLoopRequest} identity and arrives deep-frozen (mutation throws): its content is a pure function of the session log (the reconstructability Agent Note), so listeners read it, never rewrite it. Hand-built calls do not carry that marker; their messages already obey the immutable creation contract.' }],
+  },
+  {
+    name: 'project-memory/changed',
+    mode: 'emit',
+    signature: '\'project-memory/changed\'(payload: { workspaceId: WorkspaceId digest: ProjectMemoryDigest regenerated: boolean reason: ProjectMemoryRefreshReason }): void',
+    summary: 'One workspace\'s project memory changed durably.',
+    description: 'One workspace\'s project memory changed durably. Fires after the write resolves, including the checked-only update a skipped regeneration makes, so a surface can move its "as of" stamp without re-reading. A listener that throws propagates to the refresh caller after the write has already committed.',
+    parameters: [{ name: 'payload', description: '.reason - why the refresh that committed this ran.' }],
   },
   {
     name: 'session-telemetry/record',
@@ -2744,6 +3001,30 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CancelOptions {\n    keepInbox?: boolean | undefined;\n}',
   },
   {
+    name: 'ChangesetGit',
+    declaration: 'export interface ChangesetGit {\n    readonly baseCommitSha: string;\n}',
+  },
+  {
+    name: 'ChangesetHunk',
+    declaration: 'export interface ChangesetHunk {\n    readonly oldText: string | null;\n    readonly newText: string;\n}',
+  },
+  {
+    name: 'ChangesetMessageGroup',
+    declaration: 'export interface ChangesetMessageGroup {\n    readonly messageId: MessageId;\n    readonly operations: readonly ChangesetOperation[];\n}',
+  },
+  {
+    name: 'ChangesetOperation',
+    declaration: 'export interface ChangesetOperation {\n    readonly filePath: string;\n    readonly operationType: ChangesetOperationType;\n    readonly timestamp: number;\n    readonly tool: string | null;\n    readonly triggerMessageId: MessageId | null;\n    readonly agentType?: string;\n    readonly sessionId: SessionId;\n    readonly hunks: readonly ChangesetHunk[];\n    readonly truncated: boolean;\n    readonly symbols: SymbolChanges | null;\n}',
+  },
+  {
+    name: 'ChangesetOperationType',
+    declaration: 'export type ChangesetOperationType = \'created\' | \'modified\' | \'deleted\';',
+  },
+  {
+    name: 'ChangesetSummary',
+    declaration: 'export interface ChangesetSummary {\n    readonly filesChanged: number;\n    readonly operations: number;\n    readonly functionsAdded: number;\n    readonly functionsModified: number;\n}',
+  },
+  {
     name: 'ClientResponse',
     declaration: 'export interface ClientResponse {\n    type: \'client-response\';\n    rpcId: RpcId;\n    result: RpcResult<unknown>;\n}',
   },
@@ -2916,8 +3197,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateGoalResult {\n    readonly ref: GoalRef;\n}',
   },
   {
+    name: 'CreateRemoteHostRequest',
+    declaration: 'export interface CreateRemoteHostRequest extends RemoteHostEndpoint {\n    readonly name: string;\n    readonly secret: RemoteHostSecret;\n}',
+  },
+  {
     name: 'CreateSessionOptions',
     declaration: 'export interface CreateSessionOptions {\n    readonly seed?: readonly SessionEvent[];\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly createdAt?: number;\n        readonly seedLength?: number;\n        readonly origin?: \'subagent\';\n        readonly delegationDepth?: number;\n        readonly agentPreset?: string;\n    };\n}',
+  },
+  {
+    name: 'CreateUserStoryRequest',
+    declaration: 'export interface CreateUserStoryRequest {\n    readonly title: string;\n    readonly description?: string;\n    readonly acceptanceCriteria?: string;\n    readonly priority?: UserStoryPriority;\n    readonly status?: UserStoryStatus;\n}',
+  },
+  {
+    name: 'CreateUserStoryResult',
+    declaration: 'export interface CreateUserStoryResult {\n    readonly id: UserStoryId;\n}',
   },
   {
     name: 'CredentialInfo',
@@ -2926,6 +3219,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CredentialRef',
     declaration: 'export type CredentialRef = Branded<\'CredentialRef\'>;',
+  },
+  {
+    name: 'DeleteRemoteHostResult',
+    declaration: 'export interface DeleteRemoteHostResult {\n    readonly deleted: boolean;\n}',
   },
   {
     name: 'DiffCallView',
@@ -3001,7 +3298,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DownloadsApi',
-    declaration: 'export interface DownloadsApi {\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n}',
+    declaration: 'export interface DownloadsApi {\n    sessionLog(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n    sessionMarkdown(request: {\n        sessionId: SessionId;\n        includeDescendants?: boolean;\n    }, signal: AbortSignal): Promise<Response>;\n}',
   },
   {
     name: 'DshEnvironment',
@@ -3034,6 +3331,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EpochHeader',
     declaration: 'export interface EpochHeader {\n    config: LlmCallConfig;\n    adapterDefaults?: LlmCallConfigAdapterDefaults;\n    system?: string;\n    tools?: ToolSchema[];\n}',
+  },
+  {
+    name: 'ExplorerEntry',
+    declaration: 'export interface ExplorerEntry {\n    readonly name: string;\n    readonly path: string;\n    readonly kind: \'file\' | \'directory\';\n    readonly hidden: boolean;\n}',
+  },
+  {
+    name: 'ExplorerFileContent',
+    declaration: 'export interface ExplorerFileContent {\n    readonly content: string;\n    readonly encoding: \'utf8\' | \'base64\';\n    readonly mediaType: string | undefined;\n    readonly size: number;\n    readonly truncated: boolean;\n}',
   },
   {
     name: 'FileDiff',
@@ -3097,7 +3402,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GenerateOptions',
-    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\';\n}',
+    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\' | \'project-memory\';\n}',
   },
   {
     name: 'GenericCallView',
@@ -3106,6 +3411,62 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GenericResultView',
     declaration: 'export interface GenericResultView {\n    card: \'generic\';\n    title?: string;\n    content?: ContentBlock[];\n}',
+  },
+  {
+    name: 'GithubAccount',
+    declaration: 'export interface GithubAccount {\n    readonly login: string;\n    readonly name?: string;\n    readonly avatarUrl?: string;\n    readonly htmlUrl: string;\n}',
+  },
+  {
+    name: 'GithubConnectedStatus',
+    declaration: 'export interface GithubConnectedStatus {\n    readonly connected: true;\n    readonly account: GithubAccount;\n    readonly scope?: GithubScope;\n}',
+  },
+  {
+    name: 'GithubConnectionStatus',
+    declaration: 'export type GithubConnectionStatus = GithubConnectedStatus | GithubDevicePendingStatus | GithubDisconnectedStatus;',
+  },
+  {
+    name: 'GithubConnectTokenRequest',
+    declaration: 'export interface GithubConnectTokenRequest {\n    readonly token: string;\n}',
+  },
+  {
+    name: 'GithubConnectTokenResult',
+    declaration: 'export interface GithubConnectTokenResult {\n    readonly account: GithubAccount;\n}',
+  },
+  {
+    name: 'GithubDeviceFlowStart',
+    declaration: 'export interface GithubDeviceFlowStart {\n    readonly userCode: string;\n    readonly verificationUri: string;\n    readonly expiresInSeconds: number;\n    readonly intervalSeconds: number;\n}',
+  },
+  {
+    name: 'GithubDevicePendingStatus',
+    declaration: 'export interface GithubDevicePendingStatus {\n    readonly connected: false;\n    readonly configured: true;\n    readonly deviceUserCode: string;\n    readonly deviceVerificationUri: string;\n    readonly deviceExpiresInSeconds: number;\n    readonly deviceIntervalSeconds: number;\n}',
+  },
+  {
+    name: 'GithubDevicePollPhase',
+    declaration: 'export type GithubDevicePollPhase = \'pending\' | \'authorized\' | \'expired\' | \'error\';',
+  },
+  {
+    name: 'GithubDevicePollResult',
+    declaration: 'export interface GithubDevicePollResult {\n    readonly phase: GithubDevicePollPhase;\n    readonly account?: GithubAccount;\n    readonly error?: string;\n    readonly retryInSeconds?: number;\n}',
+  },
+  {
+    name: 'GithubDisconnectedStatus',
+    declaration: 'export interface GithubDisconnectedStatus {\n    readonly connected: false;\n    readonly configured: boolean;\n}',
+  },
+  {
+    name: 'GithubDisconnectResult',
+    declaration: 'export interface GithubDisconnectResult {\n    readonly ok: true;\n}',
+  },
+  {
+    name: 'GithubListReposResult',
+    declaration: 'export interface GithubListReposResult {\n    readonly repos: readonly GithubRepo[];\n}',
+  },
+  {
+    name: 'GithubRepo',
+    declaration: 'export interface GithubRepo {\n    readonly fullName: string;\n    readonly name: string;\n    readonly owner: string;\n    readonly description?: string;\n    readonly cloneUrl: string;\n    readonly defaultBranch: string;\n    readonly isPrivate: boolean;\n}',
+  },
+  {
+    name: 'GithubScope',
+    declaration: 'export type GithubScope = string;',
   },
   {
     name: 'GoalActivation',
@@ -3520,6 +3881,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PreToolDecision = {\n    kind: \'allow\';\n} | {\n    kind: \'deny\';\n    reason: string;\n} | {\n    kind: \'ask\';\n    reason?: string;\n};',
   },
   {
+    name: 'ProjectInfo',
+    declaration: 'export interface ProjectInfo {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly generatedAt: string;\n    readonly executionTarget: WorkspaceExecutionTarget;\n    readonly repositoryUrl?: string;\n    readonly technologies: readonly ProjectTechnology[];\n    readonly prerequisites: readonly ProjectPrerequisite[];\n    readonly setup: ProjectSetupGuide;\n}',
+  },
+  {
+    name: 'ProjectInfoFailure',
+    declaration: 'export interface ProjectInfoFailure {\n    readonly code: \'workspace-not-found\' | \'read-failed\';\n    readonly message: string;\n}',
+  },
+  {
+    name: 'ProjectInfoReadResult',
+    declaration: 'export type ProjectInfoReadResult = {\n    readonly ok: true;\n    readonly value: ProjectInfo;\n} | {\n    readonly ok: false;\n    readonly error: ProjectInfoFailure;\n};',
+  },
+  {
     name: 'ProjectionChangeListener',
     declaration: 'export type ProjectionChangeListener = (session: Session, key: Extract<keyof SessionProjectionMap, string>, value: unknown, seq: number) => void;',
   },
@@ -3540,6 +3913,98 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ProjectionSnapshot {\n    asOfSeq: number;\n    values: Partial<SessionProjectionMap>;\n}',
   },
   {
+    name: 'ProjectMemoryDigest',
+    declaration: 'export interface ProjectMemoryDigest {\n    readonly workspaceId: WorkspaceId;\n    readonly digest: string;\n    readonly status: ProjectMemoryStatus;\n    readonly generatedAt: string;\n    readonly checkedAt: string;\n    readonly scanFingerprint: string;\n    readonly sampledFiles: number;\n    readonly totalFiles: number;\n    readonly source: ProjectMemorySource;\n}',
+  },
+  {
+    name: 'ProjectMemoryDraft',
+    declaration: 'export interface ProjectMemoryDraft {\n    readonly digest: string;\n    readonly status: ProjectMemoryStatus;\n    readonly sampledFiles: number;\n}',
+  },
+  {
+    name: 'ProjectMemoryFailure',
+    declaration: 'export interface ProjectMemoryFailure {\n    readonly code: ProjectMemoryFailureCode;\n    readonly message: string;\n}',
+  },
+  {
+    name: 'ProjectMemoryFailureCode',
+    declaration: 'export type ProjectMemoryFailureCode = \'workspace-not-found\' | \'provider-unavailable\' | \'generate-failed\';',
+  },
+  {
+    name: 'ProjectMemoryProvider',
+    declaration: 'export interface ProjectMemoryProvider {\n    readonly id: string;\n    scan(request: ProjectMemoryRequest): Promise<ProjectMemoryScan>;\n    generate(request: ProjectMemoryRequest, scan: ProjectMemoryScan): Promise<ProjectMemoryDraft>;\n}',
+  },
+  {
+    name: 'ProjectMemoryReadResult',
+    declaration: 'export type ProjectMemoryReadResult = {\n    readonly ok: true;\n    readonly value: ProjectMemoryDigest | null;\n} | {\n    readonly ok: false;\n    readonly error: ProjectMemoryFailure;\n};',
+  },
+  {
+    name: 'ProjectMemoryRefreshReason',
+    declaration: 'export type ProjectMemoryRefreshReason = \'manual\' | \'scheduled\' | \'initial\';',
+  },
+  {
+    name: 'ProjectMemoryRefreshResult',
+    declaration: 'export type ProjectMemoryRefreshResult = {\n    readonly ok: true;\n    readonly value: ProjectMemoryRefreshValue;\n} | {\n    readonly ok: false;\n    readonly error: ProjectMemoryFailure;\n};',
+  },
+  {
+    name: 'ProjectMemoryRefreshValue',
+    declaration: 'export interface ProjectMemoryRefreshValue {\n    readonly digest: ProjectMemoryDigest;\n    readonly regenerated: boolean;\n}',
+  },
+  {
+    name: 'ProjectMemoryRequest',
+    declaration: 'export interface ProjectMemoryRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n    readonly reason: ProjectMemoryRefreshReason;\n    readonly signal: AbortSignal;\n}',
+  },
+  {
+    name: 'ProjectMemorySaveResult',
+    declaration: 'export type ProjectMemorySaveResult = {\n    readonly ok: true;\n    readonly value: ProjectMemoryDigest;\n} | {\n    readonly ok: false;\n    readonly error: ProjectMemoryFailure;\n};',
+  },
+  {
+    name: 'ProjectMemoryScan',
+    declaration: 'export interface ProjectMemoryScan {\n    readonly value: string;\n    readonly totalFiles: number;\n}',
+  },
+  {
+    name: 'ProjectMemorySource',
+    declaration: 'export type ProjectMemorySource = \'generated\' | \'user\';',
+  },
+  {
+    name: 'ProjectMemoryStatus',
+    declaration: 'export type ProjectMemoryStatus = \'ok\' | \'empty\';',
+  },
+  {
+    name: 'ProjectPrerequisite',
+    declaration: 'export interface ProjectPrerequisite {\n    readonly id: string;\n    readonly name: string;\n    readonly constraint?: string;\n    readonly evidence: string;\n    readonly detectedVersion?: string;\n    readonly status: ProjectPrerequisiteStatus;\n}',
+  },
+  {
+    name: 'ProjectPrerequisiteStatus',
+    declaration: 'export type ProjectPrerequisiteStatus = \'satisfied\' | \'mismatch\' | \'missing\' | \'unchecked\';',
+  },
+  {
+    name: 'ProjectSetupGuide',
+    declaration: 'export interface ProjectSetupGuide {\n    readonly source: ProjectSetupSource;\n    readonly document?: string;\n    readonly steps: readonly ProjectSetupStep[];\n    readonly quickStart: string;\n}',
+  },
+  {
+    name: 'ProjectSetupSource',
+    declaration: 'export type ProjectSetupSource = {\n    readonly kind: \'file\';\n    readonly path: string;\n} | {\n    readonly kind: \'readme\';\n    readonly path: string;\n    readonly heading: string;\n} | {\n    readonly kind: \'derived\';\n};',
+  },
+  {
+    name: 'ProjectSetupStep',
+    declaration: 'export interface ProjectSetupStep {\n    readonly id: ProjectSetupStepId;\n    readonly title: string;\n    readonly commands: readonly string[];\n    readonly note?: string;\n}',
+  },
+  {
+    name: 'ProjectSetupStepId',
+    declaration: 'export type ProjectSetupStepId = \'prerequisites\' | \'clone\' | \'install\' | \'environment\' | \'database\' | \'run\' | \'test\';',
+  },
+  {
+    name: 'ProjectTechCategory',
+    declaration: 'export type ProjectTechCategory = \'frontend\' | \'backend\' | \'database\' | \'devtools\';',
+  },
+  {
+    name: 'ProjectTechnology',
+    declaration: 'export interface ProjectTechnology {\n    readonly id: string;\n    readonly name: string;\n    readonly category: ProjectTechCategory;\n    readonly role: ProjectTechRole;\n    readonly version?: string;\n    readonly evidence: string;\n}',
+  },
+  {
+    name: 'ProjectTechRole',
+    declaration: 'export type ProjectTechRole = \'framework\' | \'bundler\' | \'ui-library\' | \'language\' | \'runtime\' | \'server-framework\' | \'dbms\' | \'orm\' | \'package-manager\' | \'linter\' | \'formatter\' | \'testing\' | \'container\';',
+  },
+  {
     name: 'PromptAssembly',
     declaration: 'export interface PromptAssembly {\n    sections: AssembledSection[];\n    contexts: AssembledContext[];\n    tools: ToolSchema[];\n    variables: Record<string, string | undefined>;\n}',
   },
@@ -3556,12 +4021,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProviderRequestId = Branded<\'ProviderRequestId\'>;',
   },
   {
+    name: 'ProvisionGithubRepoRequest',
+    declaration: 'export interface ProvisionGithubRepoRequest {\n    readonly fullName: string;\n}',
+  },
+  {
+    name: 'ProvisionGithubRepoResult',
+    declaration: 'export interface ProvisionGithubRepoResult {\n    readonly fullName: string;\n    readonly path: string;\n    readonly remoteUrl: string;\n    readonly defaultBranch: string;\n}',
+  },
+  {
     name: 'PrunedEntry',
     declaration: 'export interface PrunedEntry {\n    readonly originalSeq: number;\n    readonly replacementSeq: number;\n    readonly callId: CallId;\n    readonly charsBefore: number;\n    readonly charsAfter: number;\n}',
   },
   {
     name: 'PruneResult',
     declaration: 'export interface PruneResult {\n    readonly pruned: readonly PrunedEntry[];\n    readonly charsRemoved: number;\n}',
+  },
+  {
+    name: 'PullGithubRepoRequest',
+    declaration: 'export interface PullGithubRepoRequest {\n    readonly fullName: string;\n    readonly path: string;\n}',
+  },
+  {
+    name: 'PullGithubRepoResult',
+    declaration: 'export interface PullGithubRepoResult {\n    readonly fullName: string;\n    readonly path: string;\n    readonly branch: string;\n}',
   },
   {
     name: 'ReadFileLine',
@@ -3582,6 +4063,46 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RedactedSecret',
     declaration: 'export interface RedactedSecret {\n    path: string[];\n    set: boolean;\n}',
+  },
+  {
+    name: 'RemoteExecutionAddress',
+    declaration: 'export interface RemoteExecutionAddress {\n    readonly id: string;\n    readonly name: string;\n}',
+  },
+  {
+    name: 'RemoteExecutionRef',
+    declaration: 'export interface RemoteExecutionRef extends RemoteExecutionAddress {\n    readonly id: RemoteHostIdType;\n}',
+  },
+  {
+    name: 'RemoteHost',
+    declaration: 'export interface RemoteHost {\n    readonly id: RemoteHostId;\n    readonly name: string;\n    readonly host: string;\n    readonly port: number;\n    readonly username: string;\n    readonly authKind: RemoteHostAuthKind;\n    readonly workdir?: string;\n    readonly hostKeyFingerprint?: string;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly verifiedAt?: number;\n}',
+  },
+  {
+    name: 'RemoteHostAuthKind',
+    declaration: 'export type RemoteHostAuthKind = \'password\' | \'privateKey\';',
+  },
+  {
+    name: 'RemoteHostDraft',
+    declaration: 'export interface RemoteHostDraft extends RemoteHostEndpoint {\n    readonly secret: RemoteHostSecret;\n}',
+  },
+  {
+    name: 'RemoteHostEndpoint',
+    declaration: 'export interface RemoteHostEndpoint {\n    readonly host: string;\n    readonly port?: number;\n    readonly username: string;\n    readonly workdir?: string;\n}',
+  },
+  {
+    name: 'RemoteHostListResult',
+    declaration: 'export interface RemoteHostListResult {\n    readonly hosts: readonly RemoteHost[];\n}',
+  },
+  {
+    name: 'RemoteHostMutationResult',
+    declaration: 'export interface RemoteHostMutationResult {\n    readonly host: RemoteHost;\n}',
+  },
+  {
+    name: 'RemoteHostRef',
+    declaration: 'export interface RemoteHostRef {\n    readonly id: RemoteHostId;\n}',
+  },
+  {
+    name: 'RemoteHostSecret',
+    declaration: 'export type RemoteHostSecret = {\n    readonly kind: \'password\';\n    readonly password: string;\n} | {\n    readonly kind: \'privateKey\';\n    readonly privateKey: string;\n    readonly passphrase?: string;\n};',
   },
   {
     name: 'ReplayEnvelope',
@@ -3734,6 +4255,46 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionAvailability',
     declaration: 'export type SessionAvailability = \'live\' | \'persisted\';',
+  },
+  {
+    name: 'SessionChangeset',
+    declaration: 'export interface SessionChangeset {\n    readonly sessionId: SessionId;\n    readonly workspaceId: string | null;\n    readonly workspacePath: string | null;\n    readonly startTime: number | null;\n    readonly endTime: number | null;\n    readonly changesByMessage: readonly ChangesetMessageGroup[];\n    readonly unattributed: readonly ChangesetOperation[];\n    readonly git: ChangesetGit | null;\n    readonly summary: ChangesetSummary;\n    readonly notes: readonly string[];\n}',
+  },
+  {
+    name: 'SessionChangesetByMessageRequest',
+    declaration: 'export interface SessionChangesetByMessageRequest {\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n}',
+  },
+  {
+    name: 'SessionChangesetByMessageResult',
+    declaration: 'export type SessionChangesetByMessageResult = SessionChangesetSuccess<SessionChangesetByMessageValue> | SessionChangesetRejected<SessionChangesetSessionNotFound>;',
+  },
+  {
+    name: 'SessionChangesetByMessageValue',
+    declaration: 'export interface SessionChangesetByMessageValue {\n    readonly operations: readonly ChangesetOperation[];\n    readonly note?: string;\n}',
+  },
+  {
+    name: 'SessionChangesetFailure',
+    declaration: 'export type SessionChangesetFailure = SessionChangesetSessionNotFound;',
+  },
+  {
+    name: 'SessionChangesetReadRequest',
+    declaration: 'export interface SessionChangesetReadRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'SessionChangesetReadResult',
+    declaration: 'export type SessionChangesetReadResult = SessionChangesetSuccess<SessionChangeset> | SessionChangesetRejected<SessionChangesetSessionNotFound>;',
+  },
+  {
+    name: 'SessionChangesetRejected',
+    declaration: 'export interface SessionChangesetRejected<E extends SessionChangesetFailure> {\n    readonly ok: false;\n    readonly error: E;\n}',
+  },
+  {
+    name: 'SessionChangesetSessionNotFound',
+    declaration: 'export interface SessionChangesetSessionNotFound {\n    readonly code: \'session-not-found\';\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'SessionChangesetSuccess',
+    declaration: 'export interface SessionChangesetSuccess<T> {\n    readonly ok: true;\n    readonly value: T;\n}',
   },
   {
     name: 'SessionEvent',
@@ -3993,11 +4554,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ShellExecRequest',
-    declaration: 'export interface ShellExecRequest {\n    command: string;\n    workdir?: string | undefined;\n    timeoutMs?: number | undefined;\n    stdoutMaxBytes?: number | undefined;\n    signal?: AbortSignal | undefined;\n    stdin?: string | undefined;\n    env?: Record<string, string> | undefined;\n    dshEnv?: DshEnvironment | undefined;\n    sandboxPolicy?: SandboxExecutionPolicy | undefined;\n}',
+    declaration: 'export interface ShellExecRequest {\n    command: string;\n    workdir?: string | undefined;\n    timeoutMs?: number | undefined;\n    stdoutMaxBytes?: number | undefined;\n    signal?: AbortSignal | undefined;\n    stdin?: string | undefined;\n    env?: Record<string, string> | undefined;\n    dshEnv?: DshEnvironment | undefined;\n    sandboxPolicy?: SandboxExecutionPolicy | undefined;\n    remote?: ShellRemoteTarget | undefined;\n}',
   },
   {
     name: 'ShellExecSpec',
-    declaration: 'export interface ShellExecSpec {\n    command: string;\n    workdir: string;\n    timeoutMs: number;\n    stdoutMaxBytes: number;\n    signal?: AbortSignal | undefined;\n    stdin?: string | undefined;\n    env?: Record<string, string> | undefined;\n    dshEnv?: DshEnvironment | undefined;\n    sandboxPolicy: SandboxExecutionPolicy | undefined;\n}',
+    declaration: 'export interface ShellExecSpec {\n    command: string;\n    workdir: string;\n    timeoutMs: number;\n    stdoutMaxBytes: number;\n    signal?: AbortSignal | undefined;\n    stdin?: string | undefined;\n    env?: Record<string, string> | undefined;\n    dshEnv?: DshEnvironment | undefined;\n    sandboxPolicy: SandboxExecutionPolicy | undefined;\n    remote: ShellRemoteTarget | undefined;\n}',
   },
   {
     name: 'ShellProcess',
@@ -4010,6 +4571,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ShellProcessStatus',
     declaration: 'export type ShellProcessStatus = \'running\' | \'completed\' | \'killed\';',
+  },
+  {
+    name: 'ShellRemoteTarget',
+    declaration: 'export interface ShellRemoteTarget {\n    id: string;\n    name: string;\n}',
   },
   {
     name: 'ShellRunResult',
@@ -4086,6 +4651,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SpillSource',
     declaration: 'export interface SpillSource {\n    toolName: string;\n    callId: CallId;\n    label: string;\n}',
+  },
+  {
+    name: 'SshConnection',
+    declaration: 'export interface SshConnection {\n    readonly client: Client;\n    readonly hostKeyFingerprint: string;\n}',
   },
   {
     name: 'StorageBackend',
@@ -4240,6 +4809,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SurfaceOp = \'append\' | {\n    op: \'replace\';\n    start: number;\n    end: number;\n};',
   },
   {
+    name: 'SymbolChanges',
+    declaration: 'export interface SymbolChanges {\n    readonly added: readonly string[];\n    readonly modified: readonly string[];\n    readonly removed: readonly string[];\n}',
+  },
+  {
     name: 'SystemPrompt',
     declaration: 'export class SystemPrompt extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, config: Config);\n    section(section: PromptSection): () => void;\n    context(context: PromptContext): () => void;\n    suppressRuntimeContext(): () => void;\n    tools(provider: (context: AssembleContext) => ToolProviderResult): () => void;\n    variable(name: string, provider: (context: AssembleContext) => string | undefined): () => void;\n    async assemble(context: AssembleContext = {}): Promise<PromptAssembly>;\n}',
   },
@@ -4330,6 +4903,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TerminalWaitReason',
     declaration: 'export type TerminalWaitReason = \'stdin_read\' | \'inferred_idle\' | \'timeout\' | \'session_exit\';',
+  },
+  {
+    name: 'TestRemoteHostRequest',
+    declaration: 'export type TestRemoteHostRequest = {\n    readonly kind: \'stored\';\n    readonly id: RemoteHostId;\n} | {\n    readonly kind: \'draft\';\n    readonly draft: RemoteHostDraft;\n};',
+  },
+  {
+    name: 'TestRemoteHostResult',
+    declaration: 'export interface TestRemoteHostResult {\n    readonly ok: boolean;\n    readonly banner?: string;\n    readonly hostKeyFingerprint?: string;\n    readonly error?: string;\n    readonly code?: string;\n}',
   },
   {
     name: 'TodoItem',
@@ -4532,12 +5113,36 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface TypertTypeModel {\n    readonly name: string;\n    readonly declaration: string;\n}',
   },
   {
+    name: 'UpdateRemoteHostRequest',
+    declaration: 'export interface UpdateRemoteHostRequest {\n    readonly id: RemoteHostId;\n    readonly name?: string;\n    readonly host?: string;\n    readonly port?: number;\n    readonly username?: string;\n    readonly workdir?: string;\n    readonly secret?: RemoteHostSecret;\n}',
+  },
+  {
     name: 'UserMessage',
     declaration: 'export interface UserMessage extends Message {\n    readonly role: \'user\';\n}',
   },
   {
     name: 'UserQuestionProvider',
     declaration: 'export interface UserQuestionProvider {\n    ask(request: AskUserQuestionRequest): Promise<AskUserQuestionAnswer>;\n}',
+  },
+  {
+    name: 'UserStory',
+    declaration: 'export interface UserStory {\n    readonly id: UserStoryId;\n    readonly title: string;\n    readonly description?: string;\n    readonly acceptanceCriteria?: string;\n    readonly priority: UserStoryPriority;\n    readonly status: UserStoryStatus;\n    readonly createdAt: number;\n}',
+  },
+  {
+    name: 'UserStoryId',
+    declaration: 'export type UserStoryId = Branded<\'UserStoryId\'>;',
+  },
+  {
+    name: 'UserStoryListResult',
+    declaration: 'export type UserStoryListResult = UserStoryListValue;',
+  },
+  {
+    name: 'UserStoryListValue',
+    declaration: 'export interface UserStoryListValue {\n    readonly stories: readonly UserStory[];\n}',
+  },
+  {
+    name: 'UserStoryPriority',
+    declaration: 'export type UserStoryPriority = \'low\' | \'medium\' | \'high\';',
   },
   {
     name: 'WebBootEntry',
@@ -4654,6 +5259,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkflowStopReason',
     declaration: 'export type WorkflowStopReason = \'completed\' | \'cancelled\' | \'error\';',
+  },
+  {
+    name: 'WorkspaceCreateOptions',
+    declaration: 'export interface WorkspaceCreateOptions {\n    title?: string;\n    source?: WorkspaceSource;\n    executionTarget?: WorkspaceExecutionTarget;\n}',
+  },
+  {
+    name: 'WorkspaceExecutionTarget',
+    declaration: 'export type WorkspaceExecutionTarget = {\n    readonly kind: \'local\';\n} | {\n    readonly kind: \'sandbox\';\n    readonly sandboxId: RemoteHostId;\n    readonly sandboxName: string;\n};',
+  },
+  {
+    name: 'WorkspaceSource',
+    declaration: 'export type WorkspaceSource = {\n    readonly kind: \'local\';\n} | {\n    readonly kind: \'github\';\n    readonly fullName: string;\n    readonly remoteUrl: string;\n    readonly defaultBranch: string;\n};',
   },
 ]
 

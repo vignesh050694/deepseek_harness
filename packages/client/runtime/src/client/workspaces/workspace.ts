@@ -1,14 +1,24 @@
 /** React-free Workspace entity with a client-local materialization lifecycle. */
 
 import type {
-  IApiClient, RpcResult, WorkspaceView,
+  IApiClient, RpcResult, WorkspaceExecutionTargetView, WorkspaceSourceView, WorkspaceView,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import { transportError } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { ObservableSnapshot } from '../contract/store.ts'
 import { Notifier } from '../sessions/notifier.ts'
 
-/** Host input retained by a local Workspace until materialization succeeds. */
-export type WorkspaceCreateInput = { path: string }
+/**
+ * Host input retained by a local Workspace until materialization succeeds.
+ * `source` records where a provisioned directory came from (a clone); omitted
+ * registers the local adoption every hand-picked directory is.
+ * `executionTarget` records where the Workspace's agent commands run; omitted
+ * registers the local execution every Workspace had before sandboxes existed.
+ */
+export type WorkspaceCreateInput = {
+  path: string
+  source?: WorkspaceSourceView
+  executionTarget?: WorkspaceExecutionTargetView
+}
 
 /** Observable state of a client-local Workspace intent. */
 export interface WorkspaceIntentSnapshot {

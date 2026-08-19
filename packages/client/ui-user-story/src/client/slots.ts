@@ -11,6 +11,10 @@
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
+  GithubConnectionStatus,
+  GithubListReposResult,
+} from '@deepseek-ai/dsh-github/client'
+import type {
   CreateUserStoryRequest,
   CreateUserStoryResult,
   UserStory,
@@ -52,6 +56,14 @@ export type DevelopStoryResult =
   | { ok: false; error: { code: string; message: string } }
 
 /**
+ * Where one story-develop runs: the current/recent local workspace, or a
+ * GitHub repository provisioned as a fresh working copy first.
+ */
+export type DevelopDestination =
+  | { readonly kind: 'local' }
+  | { readonly kind: 'github'; readonly fullName: string }
+
+/**
  * Injected business face of the user-story footer entry: the create verb plus
  * the reserved `hooks` compartment carrying the live story list. The renderer
  * binds `stories` to a `useStories` selector hook on the component.
@@ -72,8 +84,14 @@ export interface UserStoryInjected {
    * owning workspace's blank session, reveal it in the chat, and send the
    * story as the opening prompt. The page closes on success.
    * @param story - the recorded story to develop.
+   * @param destination - where to run the story; omitted develops in the
+   *   current/recent local workspace.
    */
-  onDevelop: (story: UserStory) => Promise<DevelopStoryResult>
+  onDevelop: (story: UserStory, destination?: DevelopDestination) => Promise<DevelopStoryResult>
+  /** Read the GitHub connection facts for the destination picker. */
+  onGithubStatus: () => Promise<RemoteResult<GithubConnectionStatus>>
+  /** List the connected account's repos for the destination picker. */
+  onGithubRepos: () => Promise<RemoteResult<GithubListReposResult>>
   /** Reserved hooks compartment: the registrant-private reactive facts. */
   hooks: {
     /** The live root-scoped story list (bound to `useStories`). */
@@ -99,8 +117,14 @@ export interface UserStoryPageInjected {
    * owning workspace's blank session, reveal it in the chat, and send the
    * story as the opening prompt. The page closes on success.
    * @param story - the recorded story to develop.
+   * @param destination - where to run the story; omitted develops in the
+   *   current/recent local workspace.
    */
-  onDevelop: (story: UserStory) => Promise<DevelopStoryResult>
+  onDevelop: (story: UserStory, destination?: DevelopDestination) => Promise<DevelopStoryResult>
+  /** Read the GitHub connection facts for the destination picker. */
+  onGithubStatus: () => Promise<RemoteResult<GithubConnectionStatus>>
+  /** List the connected account's repos for the destination picker. */
+  onGithubRepos: () => Promise<RemoteResult<GithubListReposResult>>
   /** Reserved hooks compartment: the live story list, bound to `useStories`. */
   hooks: {
     stories: HostObservable<UserStoryView>

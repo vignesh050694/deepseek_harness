@@ -1,7 +1,5 @@
 # @deepseek-ai/dsh-shell
 
-English | [中文](README.zh.md)
-
 The **`ShellExecutor`** (`ctx.shell`) defines WHAT a bash backend does — run foreground commands and start background processes — without saying HOW. Job ids, ownership, collection, cancellation, and notices belong to the generic `ctx.jobs` runtime.
 
 This package owns the Service Definition role of the bash capability, split so each role can evolve (and be swapped) independently:
@@ -22,6 +20,7 @@ The split is a standard capability seam ([capability-seams Agent Note](../../../
 | `run(spec)` | Foreground execution. Resolves when the command finishes. **Rejects only for infrastructure failures** (unusable workdir, missing shell, pre-aborted signal); nonzero exits, timeout kills, and abort kills resolve with a descriptive `ShellRunResult`. |
 | `start(spec)` | Background execution. Returns a task-free `ShellProcess` handle immediately; **no timeout applies**. The caller may adapt it into `ctx.jobs`. |
 | `sandboxMode` | The capability fact for the tool layer: the default mode a SANDBOXING executor confines under (`undefined` in the base class — "this executor does not sandbox"). `dsh-tool-bash` reads it at registration to advertise the escalation fields only when the composition honors them. |
+| `remoteCapable` | The second capability fact: whether this executor routes a call carrying a resolved `remote` target to that machine (`false` in the base class — "this executor runs everything locally"). `dsh-tool-bash` reads it at registration and resolves a target only when the composition honors one, so a composition that drops the routing executor stops routing loudly instead of running a sandboxed workspace's commands on the operator's machine. |
 | `ShellProcess.readOutput()` | **Incremental** output read — consecutive reads never re-deliver. Reads that lost data to buffer bounds flag `lossy` and point at full-stream spill files. |
 | `ShellProcess.kill()` | Kill the process group. Returns `false` when it already finished. |
 

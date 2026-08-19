@@ -22,6 +22,12 @@
 - id: hmr
   disabled: true
 
+# The base layer's bash executor: retired here so `bash-remote` below provides
+# `shell` instead. An override of a base row is a top-level entry; inside the
+# `insert` block it would declare a SECOND row of that id and fail the load.
+- id: bash-sandbox
+  disabled: true
+
 # Full-text session search is opt-in (the base row's `openAt: never`). This
 # restatement keeps the Web values on one ephemeral in-memory index; a
 # deployment enabling content search overrides `openAt` to `first-search` in a
@@ -61,10 +67,49 @@
       config:
         backend: json
 
+    # The shared user-story list lives in a storage domain, so it belongs to
+    # this layer rather than base: only the web profile composes storage.
+    - id: user-story
+      name: '@deepseek-ai/dsh-user-story'
+
+    # GitHub connection and repo provisioning behind the Settings surface and
+    # the story Develop flow — both web-only consumers.
+    # The client id is the feature's opt-in: unset, the Settings section
+    # renders "not configured" and every operation fails GITHUB_NOT_CONFIGURED.
+    - id: github
+      name: '@deepseek-ai/dsh-github'
+      config:
+        #clientId: !!js process.env.GITHUB_CLIENT_ID ?? ''
+        clientId: 'Iv23lillW7Plvh8ua14V'
+
+    # Remote sandbox machines behind the Settings surface and the routed bash
+    # executor. The store lives in a storage domain, so this row belongs to
+    # the web layer beside the other domain-backed features.
+    - id: remote-host
+      name: '@deepseek-ai/dsh-remote-host'
+
+    # Routing bash executor in place of the base layer's sandboxing one (the
+    # row above retires it): it keeps every local mechanic and adds the remote
+    # arm for a session whose Workspace targets a sandbox.
+    - id: bash-remote
+      name: '@deepseek-ai/dsh-bash-remote'
+      disabled: !!js process.platform === 'win32'
+      config:
+        timeoutMs: 60000
+
     - id: message-feedback
       name: '@deepseek-ai/dsh-message-feedback'
       config:
         maxNoteBytes: 8192
+
+    # Per-message file changesets, folded from the Session log on read. Serves
+    # the Host `sessionChangeset.*` queries; no model-facing surface.
+    - id: session-changeset
+      name: '@deepseek-ai/dsh-session-changeset'
+      config:
+        maxDiffLinesPerFile: 500
+        gitTimeoutMs: 5000
+        gitOutputMaxBytes: 1048576
 
     # Browser Session export: `/export` command plus the shared download dialog.
     - id: session-log-download
@@ -72,6 +117,49 @@
 
     - id: workspace
       name: '@deepseek-ai/dsh-workspace'
+
+    # Workspace file explorer: read-only directory listing and file content
+    # retrieval scoped to the workspace root, with .gitignore filtering.
+    - id: workspace-file-explorer
+      name: '@deepseek-ai/dsh-host-workspace-file-explorer'
+      config:
+        maxEntries: 1000
+        maxTextBytes: 524288
+        maxImageBytes: 2097152
+
+    # Project memory: one durable Markdown digest per workspace. The Service
+    # Definition owns the digest and its storage; the summarizer produces the
+    # text with one auxiliary model request; the scheduler keeps every
+    # registered workspace current; the context consumer delivers each
+    # workspace's digest to the sessions that work in it.
+    - id: project-memory
+      name: '@deepseek-ai/dsh-project-memory'
+
+    # The summarizer names its own route rather than inheriting the session
+    # default: this is one bulk-input auxiliary call, and a deployment may want
+    # a cheaper or longer-context model for it than the one it converses with.
+    # The shipped value is the base bundle's official provider, so retargeting
+    # the product means moving this row with `agent-default-model`; leaving it
+    # behind points the digest at a route with no credential.
+    - id: project-memory-llm
+      name: '@deepseek-ai/dsh-project-memory-llm'
+      config:
+        provider: openrouter
+        model: deepseek/deepseek-v4-flash
+
+    - id: project-memory-refresh
+      name: '@deepseek-ai/dsh-project-memory-refresh'
+      config:
+        frequency: '24h'
+
+    - id: project-memory-context
+      name: '@deepseek-ai/dsh-project-memory-context'
+
+    # Project info: the detected stack and the setup guidance the Info surface
+    # shows for one workspace. Derived per read from the workspace's own
+    # manifests, so nothing here is stored and nothing goes stale.
+    - id: project-info
+      name: '@deepseek-ai/dsh-project-info'
 
     - id: session-projection-cache
       name: '@deepseek-ai/dsh-session-projection-cache'
@@ -246,6 +334,20 @@
     - id: ui-user-story
       name: '@deepseek-ai/dsh-client-ui-user-story'
 
+    # GitHub surfaces over the github Remote: the settings card (connect,
+    # inspect repositories, disconnect) and the repository chooser that fills
+    # ui-workspace's GitHub-flow holes, which is what makes GitHub a workspace
+    # source beside the composed directory picker.
+    - id: ui-github
+      name: '@deepseek-ai/dsh-client-ui-github'
+
+    # Sandbox surfaces over the remoteHosts Remote: the Settings page that
+    # manages remote machines, and the execution-target step that fills
+    # ui-workspace's holes — which is what makes "Remote Sandbox" a choice
+    # when a Workspace is added.
+    - id: ui-remote-host
+      name: '@deepseek-ai/dsh-client-ui-remote-host'
+
     # Per-message feedback: Like/Dislike plus an optional note in the
     # assistant-message action strip, over the messageFeedback Remote.
     - id: ui-message-feedback
@@ -277,6 +379,10 @@
 
     - id: ui-trajectory
       name: '@deepseek-ai/dsh-client-ui-trajectory'
+
+    # Workspace file explorer: read-only IDE-style file tree and preview.
+    - id: ui-workspace-file-explorer
+      name: '@deepseek-ai/dsh-client-ui-workspace-file-explorer'
 
 # ── the agent plane moves behind agent presets ─────────────────────────────
 #

@@ -115,6 +115,7 @@ class RecordingSandboxExecutor extends ShellExecutor {
       timeoutMs: request.timeoutMs ?? 1000,
       ...request.signal ? { signal: request.signal } : {},
       sandboxPolicy: request.sandboxPolicy ?? { mode: 'read-only', workspaceRoot: process.cwd() },
+      remote: request.remote,
     }
   }
 
@@ -163,6 +164,7 @@ class CountingStartExecutor extends ShellExecutor {
       timeoutMs: request.timeoutMs ?? 0,
       stdoutMaxBytes: request.stdoutMaxBytes ?? 64_000,
       sandboxPolicy: request.sandboxPolicy,
+      remote: request.remote,
     }
   }
 
@@ -1080,6 +1082,7 @@ describe('the model-facing bash tool builds its request from named args only (no
         ...request.env !== undefined ? { env: request.env } : {},
         ...request.dshEnv !== undefined ? { dshEnv: request.dshEnv } : {},
         sandboxPolicy: request.sandboxPolicy,
+        remote: request.remote,
       }
     }
     run(): Promise<ShellRunResult> {
