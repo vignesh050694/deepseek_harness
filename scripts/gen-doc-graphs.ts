@@ -1466,7 +1466,7 @@ function renderIndex(docs: GraphDoc[]): string {
     '| --- | --- |',
     ...rows,
     '',
-    'Regenerate with `pnpm run gen-doc-graphs`; verify freshness with `pnpm run verify-doc-graphs`.',
+    'Regenerate with `pnpm run gen-doc-catalogs`.',
     '',
     ...maintenanceFooter(maintenance),
   ].join('\n')

@@ -19,6 +19,6 @@ The process decision behind this index is recorded in [the documentation graph A
 | [agent turn and step lifecycle](agent-lifecycle.md) | `curated` |
 | [tool execution pipeline](tool-execution-pipeline.md) | `curated` |
 
-Regenerate with `pnpm run gen-doc-graphs`; verify freshness with `pnpm run verify-doc-graphs`.
+Regenerate with `pnpm run gen-doc-catalogs`.
 
 Maintenance mode: mixed: each linked page declares generated, hybrid, or curated mode.
