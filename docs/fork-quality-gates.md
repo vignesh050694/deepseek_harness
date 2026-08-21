@@ -41,15 +41,11 @@ Gate group membership lives in [`scripts/run-gates.ts`](../scripts/run-gates.ts)
 
 ## Delete — no VitePress site
 
-`docs-site-projection`, `docs:build`, `verify-doc-site-fragments`, `verify-doc-budgets`, `verify-md-wrap`, `verify-type-equiv`, `verify-package-readme-model-experience`, `verify-package-readme-limitations`, `verify-export-jsdoc`, `verify-public-repository-links`.
+`docs-site-projection`, `docs-site-build`, the Windows production-site and MPA-build gates, the `docs-pages` workflow, and `verify-md-wrap` with the one-physical-line-per-paragraph convention it enforced for VitePress diffs.
 
-These three deserve their own lines.
+`website/` and the `docs:*` scripts stay, so the site remains buildable by hand. Deleting the package is a separate decision.
 
-`verify-export-jsdoc` requires `@param`/`@returns` prose on every export. Its only consumer is the generated API reference. Delete the gate; keep writing JSDoc where it explains a non-obvious contract.
-
-`verify-md-wrap` enforces one physical line per paragraph, which is a VitePress authoring convention rather than a correctness property.
-
-`verify-mermaid` is the exception in this block: keep it if the fork's own documentation page renders Mermaid, delete it with the rest if not.
+This block is narrower than it first looks. `verify-export-jsdoc`, `verify-type-equiv`, `verify-doc-budgets`, `verify-public-repository-links`, `verify-package-readme-model-experience`, and `verify-package-readme-limitations` read package READMEs and Agent Notes, and `website/docs.ts` projects `docs/` alone — so none of them has the site as its consumer. They survive this decision and belong to the coverage-style cost model instead: judge them on the tax they levy per new package, not on whether a site ships.
 
 ## Delete — freshness checks over documentation-only catalogs
 

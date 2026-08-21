@@ -1,0 +1,4 @@
+interface:
+  display_name: "DSH Cut Quality Gates"
+  short_description: "Decide which inherited DeepSeek Harness gates a fork keeps, relaxes, or deletes"
+  default_prompt: "Use $dsh-cut-quality-gates to triage the quality gates this fork inherited."
