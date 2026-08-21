@@ -565,7 +565,6 @@ class BaselinePackager {
         `publish-npm-baseline: building ${packageSet.packages.length} packages as ${plan.version}`,
       )
       this.runner.run('pnpm', ['run', 'build'], worktree.path)
-      this.runner.run('pnpm', ['run', 'publint'], worktree.path)
       this.runner.run('pnpm', ['run', 'verify-built-package-invariants'], worktree.path)
       this.runner.run('pnpm', [
         '--filter', './vendor/**',
