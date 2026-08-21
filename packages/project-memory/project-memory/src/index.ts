@@ -48,7 +48,6 @@ declare module '@deepseek-ai/cordis' {
      * @param payload.regenerated - whether the summarizer ran.
      * @param payload.reason - why the refresh that committed this ran.
      * @mode emit
-     * @dshScopeScan unsupported
      */
     'project-memory/changed'(payload: {
       workspaceId: WorkspaceId

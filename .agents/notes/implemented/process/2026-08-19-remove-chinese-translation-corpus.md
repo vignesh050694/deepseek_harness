@@ -28,6 +28,16 @@ The pass that rewrote Chinese product strings into English ran across sources an
 
 Twelve of these were repaired where they blocked the packages under active edit (`dsh-client-connection` fixture search and mux projection assertions, `ui-user-story` destination-picker labels, and a `getByRole` query matching button text where the accessible name comes from `aria-label`). The rest stand. Finishing this is a translation pass over the residual Chinese in ~112 files, not a mechanical find-and-replace: the correct English for a mangled literal is not recoverable from the literal.
 
+## Alternatives considered
+
+**Delete the locale seam outright.** Rejected: it would have meant unpicking the `t()` call sites in every UI package and discarding the fallback chain to save one array entry. Collapsing `LOCALE_IDS` to `['en']` keeps the seam and its durable selection intact for a future locale.
+
+**Keep `zh` as the key-set source of truth and ship English only.** Rejected because it preserves the defect that motivated the change: English cannot gain a key without Chinese gaining it first. Inverting the direction keeps a real completeness check while making the shipped locale authoritative.
+
+**Keep the pairing gates running over the emptied corpus.** Rejected: a pairing verifier with nothing to pair is a gate over an empty set, not a weakened gate, and the `lefthook` jobs and merge-driver registration behind it would outlive every file that selected them.
+
+**Block the removal until the string translation pass finished.** Not taken. The pass is knowingly incomplete and its residues are recorded above, because the correct English for a mangled literal is not recoverable from the literal and finishing it is a translation pass over ~112 files rather than a mechanical rename.
+
 ## Consequences
 
 `SESSION_FORMAT_VERSION` is untouched — no session event changed. The website projection drops its Chinese routes; `website/docs.ts` keeps one annotated `DocsPage[]` builder, since a second untyped array literal spread into the same array widened `sidebar` to `string` and broke the build.

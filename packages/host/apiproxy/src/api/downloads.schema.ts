@@ -25,6 +25,11 @@ export const sessionLogQuerySchema = z
     ...(query.includeDescendants === 'true' ? { includeDescendants: true } : {}),
   })) satisfies z.ZodType<Parameters<DownloadsApi['sessionLog']>[0]>
 
+/**
+ * session.export query params → the sessionMarkdown request. `includeDescendants`
+ * accepts exactly `true`/`false`/absent; any other value is rejected (400) so
+ * a misspelled flag cannot silently under-export.
+ */
 export const sessionMarkdownQuerySchema = z
   .object({
     sessionId: sessionIdSchema,

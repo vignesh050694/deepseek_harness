@@ -6,11 +6,17 @@
  * @module @deepseek-ai/dsh-client-ui-user-story/client/page-store
  */
 
-import { defineStore } from '@deepseek-ai/dsh-client-runtime/client'
+import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-runtime/client'
 
 /** Open/closed state of the user-story page surface. */
 export interface UserStoryPageState {
   open: boolean
+}
+
+/** Declared action shape giving the exported factory a stable return type. */
+type UserStoryPageActions = {
+  open: (draft: UserStoryPageState) => void
+  close: (draft: UserStoryPageState) => void
 }
 
 /**
@@ -18,7 +24,7 @@ export interface UserStoryPageState {
  * handle is passed to both slot registrations so they share one instance.
  * @returns the page-store handle.
  */
-export function createUserStoryPageStore() {
+export function createUserStoryPageStore(): EngineStoreHandle<UserStoryPageState, UserStoryPageActions> {
   return defineStore({
     init: (): UserStoryPageState => ({ open: false }),
     actions: {
