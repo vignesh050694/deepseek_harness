@@ -295,7 +295,7 @@ describe('TerminalBlock height cap', () => {
     const view = render(<TerminalBlock command="ls" output={body(10)} maxLines={4} />)
     // maxLines 4: head = ceil(4/2) = 2, tail = 4 - 2 = 2, 6 hidden.
     expect(outputLines(view.container)).toEqual(['line 1', 'line 2', 'line 9', 'line 10'])
-    const toggle = view.getByRole('button', { name: '展开其余 6 行Output' })
+    const toggle = view.getByRole('button', { name: 'Show the remaining 6 linesOutput' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.textContent).toBe('… 其余 6 行')
 
@@ -312,13 +312,13 @@ describe('TerminalBlock height cap', () => {
   it('renders the head slice alone when the cap leaves no tail', () => {
     const view = render(<TerminalBlock command="ls" output={body(5)} maxLines={1} />)
     expect(outputLines(view.container)).toEqual(['line 1'])
-    expect(view.getByRole('button', { name: '展开其余 4 行Output' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show the remaining 4 linesOutput' })).toBeTruthy()
   })
 
   it('caps at the documented default when maxLines is absent', () => {
     const view = render(<TerminalBlock command="ls" output={body(DEFAULT_TERMINAL_MAX_LINES + 1)} />)
     expect(outputLines(view.container)).toHaveLength(DEFAULT_TERMINAL_MAX_LINES)
-    expect(view.getByRole('button', { name: '展开其余 1 行Output' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show the remaining 1 linesOutput' })).toBeTruthy()
   })
 })
 
@@ -335,9 +335,9 @@ describe('TerminalBlock copy', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    expect(screen.getByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
     // While the ok label is showing, further clicks are no-ops.
-    fireEvent.click(screen.getByRole('button', { name: 'Copy成功' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copied' }))
     expect(writeText).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1000)
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
@@ -350,7 +350,7 @@ describe('TerminalBlock copy', () => {
     render(<TerminalBlock command="ls" output={output} maxLines={4} exitCode={0} />)
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(writeText).toHaveBeenCalledWith(output)
-    expect(await screen.findByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
   })
 
   it('does not claim success when the host refuses the write', async () => {
@@ -364,7 +364,7 @@ describe('TerminalBlock copy', () => {
       await Promise.resolve()
     })
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Copy成功' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull()
   })
 })
 

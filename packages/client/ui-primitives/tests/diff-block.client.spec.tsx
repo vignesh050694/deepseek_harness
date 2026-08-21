@@ -153,7 +153,7 @@ describe('DiffBlock copy', () => {
     await act(async () => { fireEvent.click(copy) })
     // Path header, del/add prefixes, and the same-file gap all reach the clipboard.
     expect(writeText).toHaveBeenCalledWith('a.ts\n- old\n+ new\n⋯\n- p\n+ q')
-    expect(screen.getByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
   })
@@ -176,7 +176,7 @@ describe('DiffBlock copy', () => {
     render(<DiffBlock diffs={[{ path: 'a.ts', oldText: null, newText: 'x' }]} />)
     const copy = screen.getByRole('button', { name: 'Copy' })
     await act(async () => { fireEvent.click(copy) })
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy成功' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copied' })) })
     expect(writeText).toHaveBeenCalledTimes(1)
   })
 })

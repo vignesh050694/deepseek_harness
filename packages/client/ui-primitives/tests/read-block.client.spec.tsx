@@ -156,7 +156,7 @@ describe('ReadBlock height cap', () => {
     const view = render(<ReadBlock label="a" lines={lines(10)} totalLines={10} maxLines={4} />)
     // maxLines 4: head = ceil(4/2) = 2, tail = 4 - 2 = 2, 6 hidden.
     expect(gutters(view.container)).toEqual(['1', '2', '9', '10'])
-    const toggle = view.getByRole('button', { name: '展开其余 6 行' })
+    const toggle = view.getByRole('button', { name: 'Show the remaining 6 lines' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.textContent).toBe('… 其余 6 行')
 
@@ -173,7 +173,7 @@ describe('ReadBlock height cap', () => {
   it('renders the head slice alone when the cap leaves no tail', () => {
     const view = render(<ReadBlock label="a" lines={lines(5)} totalLines={5} maxLines={1} />)
     expect(gutters(view.container)).toEqual(['1'])
-    expect(view.getByRole('button', { name: '展开其余 4 行' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show the remaining 4 lines' })).toBeTruthy()
   })
 
   it('caps at the documented default when maxLines is absent', () => {
@@ -181,7 +181,7 @@ describe('ReadBlock height cap', () => {
       <ReadBlock label="a" lines={lines(DEFAULT_READ_MAX_LINES + 1)} totalLines={DEFAULT_READ_MAX_LINES + 1} />,
     )
     expect(rowTexts(view.container)).toHaveLength(DEFAULT_READ_MAX_LINES)
-    expect(view.getByRole('button', { name: '展开其余 1 行' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show the remaining 1 lines' })).toBeTruthy()
   })
 })
 
@@ -196,9 +196,9 @@ describe('ReadBlock copy', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    expect(screen.getByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
     // While the ok label is showing, further clicks are no-ops.
-    fireEvent.click(screen.getByRole('button', { name: 'Copy成功' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copied' }))
     expect(writeText).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1000)
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
@@ -210,7 +210,7 @@ describe('ReadBlock copy', () => {
     render(<ReadBlock label="a" lines={lines(10)} totalLines={10} maxLines={4} />)
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(writeText).toHaveBeenCalledWith(lines(10).map(line => line.text).join('\n'))
-    expect(await screen.findByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
   })
 
   it('does not claim success when the host refuses the write', async () => {
@@ -224,7 +224,7 @@ describe('ReadBlock copy', () => {
       await Promise.resolve()
     })
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Copy成功' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull()
   })
 
   it('merges className onto the wrapper', () => {

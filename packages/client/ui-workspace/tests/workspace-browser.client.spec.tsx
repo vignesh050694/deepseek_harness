@@ -247,7 +247,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.queryByText('session-6')).toBeNull()
     expect(screen.queryByText('session-7')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: '展开其余 2 个Sessions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 more sessions' }))
     expect(screen.getByText('session-6')).toBeTruthy()
     expect(screen.getByText('session-7')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Show less' })).toBeTruthy()
@@ -257,7 +257,7 @@ describe('WorkspaceBrowser', () => {
     fireEvent.click(screen.getByText('alpha'))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
     expect(screen.queryByText('session-6')).toBeNull()
-    expect(screen.getByRole('button', { name: '展开其余 2 个Sessions' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Show 2 more sessions' })).toBeTruthy()
   })
 
   it('shares one editable order across modes and promotes only while Last updated is active', async () => {
@@ -331,7 +331,7 @@ describe('WorkspaceBrowser', () => {
       archiveSession,
     })
     fireEvent.click(screen.getByText('alpha'))
-    fireEvent.click(screen.getByRole('button', { name: 'Sessions“gone-s”的操作' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Session actions for gone-s' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Archive session' }))
     expect(archiveSession).toHaveBeenCalledWith(sid('gone-s'))
 
@@ -355,7 +355,7 @@ describe('WorkspaceBrowser', () => {
         archiveSession,
       })
       fireEvent.click(screen.getByText('alpha'))
-      fireEvent.click(screen.getByRole('button', { name: 'Sessions“alpha-s”的操作' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Session actions for alpha-s' }))
       fireEvent.click(screen.getByRole('menuitem', { name: 'Archive session' }))
       await Promise.resolve()
       await Promise.resolve()
@@ -390,7 +390,7 @@ describe('WorkspaceBrowser', () => {
       expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
     })
     expect(screen.queryByText('alpha-s')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '在“alpha”MediumNew session' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New session in alpha' }))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
     expect(screen.getByText('alpha-s')).toBeTruthy()
     expect(startSession).toHaveBeenCalledWith(wid('alpha'))
@@ -405,8 +405,8 @@ describe('WorkspaceBrowser', () => {
     })
     // The loose session's group is UNGROUPED_KEY: expanded by the effect.
     expect(screen.getByText('loose')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Workspaces“Ungrouped”的操作' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '在“Ungrouped”MediumNew session' }))
+    expect(screen.queryByRole('button', { name: 'Workspace actions for Ungrouped' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'New session in Ungrouped' }))
     expect(startSession).not.toHaveBeenCalled()
   })
 
@@ -759,7 +759,7 @@ describe('WorkspaceBrowser', () => {
     const hole = () => screen.getByTestId('github-flow')
     expect(hole().getAttribute('data-pull')).toBe('null')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Workspaces“hello”的操作' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for hello' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '拉取最新更改' }))
     expect(JSON.parse(hole().getAttribute('data-pull') ?? 'null')).toEqual({
       fullName: 'octocat/hello',
@@ -779,7 +779,7 @@ describe('WorkspaceBrowser', () => {
       },
     }
     mount({ useWorkspaces: hook(workspaceState([cloned])) })
-    fireEvent.click(screen.getByRole('button', { name: 'Workspaces“hello”的操作' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for hello' }))
     expect(screen.queryByRole('menuitem', { name: '拉取最新更改' })).toBeNull()
   })
 
@@ -1047,7 +1047,7 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha'), workspace('beta', [], 'Beta')])),
       renameWorkspace,
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Workspaces“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for Alpha' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
     const input = screen.getByLabelText<HTMLInputElement>('Workspace name')
     expect(input.value).toBe('Alpha')
@@ -1076,7 +1076,7 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])),
       renameWorkspace,
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Workspaces“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for Alpha' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
     const input = screen.getByLabelText<HTMLInputElement>('Workspace name')
     // Enter with a blocked draft (unchanged) does nothing.
@@ -1100,7 +1100,7 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])),
       renameWorkspace,
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Workspaces“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for Alpha' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
     fireEvent.change(screen.getByLabelText('Workspace name'), { target: { value: 'Other' } })
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
@@ -1114,7 +1114,7 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', ['session'], 'Alpha')])),
       deleteWorkspace,
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Workspaces“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for Alpha' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete workspace' }))
     const dialog = screen.getByRole('dialog', { name: 'Delete workspace' })
     expect(dialog.textContent).toContain('将把“Alpha”从Workspaces列表MediumRemove')
@@ -1149,7 +1149,7 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])),
       deleteWorkspace,
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Workspaces“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for Alpha' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete workspace' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete workspace' }))
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('storage unavailable') })
@@ -1167,7 +1167,7 @@ describe('WorkspaceBrowser', () => {
       deleteWorkspace,
     })
     const open = () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Workspaces“Alpha”的操作' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Workspace actions for Alpha' }))
       fireEvent.click(screen.getByRole('menuitem', { name: 'Delete workspace' }))
     }
     open()

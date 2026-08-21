@@ -111,7 +111,7 @@ describe('SearchBlock height cap', () => {
     const view = render(<SearchBlock kind="paths" truncated={false} total={10} paths={paths} maxLines={4} />)
     // maxLines 4: head = ceil(4/2) = 2, tail = 2, 6 hidden.
     expect(lines(view.container)).toEqual(['p1', 'p2', 'p9', 'p10'])
-    const toggle = view.getByRole('button', { name: '展开其余 6 行Result' })
+    const toggle = view.getByRole('button', { name: 'Show the remaining 6 linesResult' })
     expect(toggle.textContent).toBe('… 其余 6 行')
     fireEvent.click(toggle)
     expect(lines(view.container)).toHaveLength(10)
@@ -128,14 +128,14 @@ describe('SearchBlock height cap', () => {
     // Head takes the header then the first match; tail takes the last two matches.
     expect(lines(view.container)).toEqual(['1: hit 1', '9: hit 9', '10: hit 10'])
     expect(fileHeaders(view.container)).toEqual(['a.ts10'])
-    expect(view.getByRole('button', { name: '展开其余 7 行Result' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show the remaining 7 result lines' })).toBeTruthy()
   })
 
   it('renders the head slice alone when the cap leaves no tail', () => {
     const view = render(<SearchBlock kind="paths" truncated={false} total={5}
       paths={['a', 'b', 'c', 'd', 'e']} maxLines={1} />)
     expect(lines(view.container)).toEqual(['a'])
-    expect(view.getByRole('button', { name: '展开其余 4 行Result' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show the remaining 4 linesResult' })).toBeTruthy()
   })
 
   it('restores the owning file header above a tail slice that begins mid-file', () => {
@@ -153,14 +153,14 @@ describe('SearchBlock height cap', () => {
     ])
     // Visible rows hold at maxLines (2 headers + 6 matches = 8), so the hidden
     // count stays exact: 22 − 8 = 14.
-    expect(view.getByRole('button', { name: '展开其余 14 行Result' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show the remaining 14 result lines' })).toBeTruthy()
   })
 
   it('caps at the documented default when maxLines is absent', () => {
     const paths = Array.from({ length: DEFAULT_SEARCH_MAX_LINES + 1 }, (_v, i) => `p${i}`)
     const view = render(<SearchBlock kind="paths" truncated={false} total={paths.length} paths={paths} />)
     expect(lines(view.container)).toHaveLength(DEFAULT_SEARCH_MAX_LINES)
-    expect(view.getByRole('button', { name: '展开其余 1 行Result' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Show the remaining 1 linesResult' })).toBeTruthy()
   })
 })
 
@@ -178,9 +178,9 @@ describe('SearchBlock copy', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(writeText).toHaveBeenCalledWith('a.ts\n1: x\n2: y\n\nb.ts\n3: z')
     await act(async () => { await Promise.resolve() })
-    expect(screen.getByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
     // A second click while the ok label shows is a no-op.
-    fireEvent.click(screen.getByRole('button', { name: 'Copy成功' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copied' }))
     expect(writeText).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1000)
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
@@ -192,7 +192,7 @@ describe('SearchBlock copy', () => {
     render(<SearchBlock kind="paths" truncated={false} total={2} paths={['src/a.ts', 'src/b.ts']} />)
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(writeText).toHaveBeenCalledWith('src/a.ts\nsrc/b.ts')
-    expect(await screen.findByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
   })
 
   it('does not claim success when the host refuses the write', async () => {
@@ -203,7 +203,7 @@ describe('SearchBlock copy', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     await act(async () => { await Promise.resolve() })
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Copy成功' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull()
   })
 
   it('merges className onto the wrapper and tags the wrapper with the kind', () => {

@@ -87,9 +87,9 @@ describe('CodeBlock', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    expect(screen.getByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
     // While the ok label is showing, further clicks are no-ops.
-    fireEvent.click(screen.getByRole('button', { name: 'Copy成功' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copied' }))
     expect(writeText).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1000)
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
@@ -107,7 +107,7 @@ describe('CodeBlock', () => {
       await Promise.resolve()
     })
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Copy成功' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull()
   })
 
   it('falls back to execCommand when clipboard.writeText is unavailable', async () => {
@@ -123,7 +123,7 @@ describe('CodeBlock', () => {
     render(<CodeBlock code="plain body" />)
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
     expect(exec).toHaveBeenCalledWith('copy')
-    expect(await screen.findByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
   })
 
   it('does not claim success when execCommand throws or is absent', async () => {
@@ -151,6 +151,6 @@ describe('CodeBlock', () => {
     fireEvent.click(absent.getByRole('button', { name: 'Copy' }))
     await Promise.resolve()
     expect(absent.getByRole('button', { name: 'Copy' })).toBeTruthy()
-    expect(absent.queryByRole('button', { name: 'Copy成功' })).toBeNull()
+    expect(absent.queryByRole('button', { name: 'Copied' })).toBeNull()
   })
 })

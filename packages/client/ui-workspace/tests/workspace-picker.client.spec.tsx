@@ -169,7 +169,7 @@ describe('WorkspacePicker source choice', () => {
     chooseAdd()
 
     // Two composed sources are a choice to make, so neither flow opens yet.
-    const dialog = screen.getByRole('dialog', { name: 'SettingsWorkspaces来源' })
+    const dialog = screen.getByRole('dialog', { name: 'Setup Workspace Source' })
     expect(dialog).toBeTruthy()
     expect(screen.queryByTestId('directory-flow')).toBeNull()
     expect(screen.queryByTestId('github-flow')).toBeNull()
@@ -189,7 +189,7 @@ describe('WorkspacePicker source choice', () => {
     // directory flow when that is the only occupant.
     mount([workspace('alpha', 'Alpha')], vi.fn(), occupancySource(false, true))
     chooseAdd()
-    expect(screen.queryByRole('dialog', { name: 'SettingsWorkspaces来源' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Setup Workspace Source' })).toBeNull()
     expect(screen.getByTestId('github-flow')).toBeTruthy()
   })
 
@@ -265,21 +265,21 @@ describe('WorkspacePicker source choice', () => {
 
     act(() => { occupancy.flipGithub(true) })
     chooseAdd()
-    expect(screen.getByRole('dialog', { name: 'SettingsWorkspaces来源' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Setup Workspace Source' })).toBeTruthy()
     // One source lost: the choice narrows to what remains.
     act(() => { occupancy.flip(false) })
     expect(screen.queryByRole('button', { name: /本地/ })).toBeNull()
     expect(screen.getByRole('button', { name: /GitHub/ })).toBeTruthy()
     // Both lost: there is no longer a choice to render at all.
     act(() => { occupancy.flipGithub(false) })
-    expect(screen.queryByRole('dialog', { name: 'SettingsWorkspaces来源' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Setup Workspace Source' })).toBeNull()
   })
 
   it('closes the source choice on cancel without touching either flow', () => {
     const b = mount([workspace('alpha', 'Alpha')], vi.fn(), occupancySource(true, true))
     chooseAdd()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('dialog', { name: 'SettingsWorkspaces来源' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Setup Workspace Source' })).toBeNull()
     expect(b.probe.owner!.open).toBe(false)
     expect(b.probe.repo!.open).toBe(false)
     expect(b.createWorkspace).not.toHaveBeenCalled()

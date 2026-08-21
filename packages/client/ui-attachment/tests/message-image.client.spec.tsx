@@ -30,7 +30,7 @@ describe('MessageImage', () => {
   it('loads a session-authorized URL, bounds the thumbnail, and clicks into the original', async () => {
     const load = vi.fn().mockResolvedValue('blob:history')
     const view = render(<MessageImage attachment={attachment} load={load} variant="single" labels={labels} />)
-    const frame = view.getByRole('button', { name: 'history.png，点击View original' })
+    const frame = view.getByRole('button', { name: 'history.png, click to view original' })
     expect(frame.getAttribute('style')).toContain('width: 240px')
     expect(frame.getAttribute('style')).toContain('height: 120px')
     expect(frame.getAttribute('title')).toBe('View original')
@@ -45,7 +45,7 @@ describe('MessageImage', () => {
   it('ignores a click while the thumbnail is still loading', () => {
     const load = vi.fn(() => new Promise<string>(() => {}))
     const view = render(<MessageImage attachment={attachment} load={load} variant="single" labels={labels} />)
-    const frame = view.getByRole('button', { name: 'history.png，点击View original' })
+    const frame = view.getByRole('button', { name: 'history.png, click to view original' })
     expect(view.getByText('Loading image…')).toBeTruthy()
     fireEvent.click(frame)
     expect(view.queryByRole('dialog')).toBeNull()
@@ -56,7 +56,7 @@ describe('MessageImage', () => {
     const load = vi.fn().mockResolvedValue('blob:unnamed')
     const view = render(<MessageImage attachment={unnamed} load={load} variant="single" labels={labels} />)
     await waitFor(() => { expect(view.getByAltText('Image')).toBeTruthy() })
-    expect(view.getByRole('button', { name: 'Image，点击View original' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Image, click to view original' })).toBeTruthy()
   })
 
   it('surfaces a retry control when durable bytes cannot be read, including a failed retry', async () => {
@@ -78,7 +78,7 @@ describe('MessageImage', () => {
     const tall = render(
       <MessageImage attachment={{ ...attachment, width: 100, height: 2000 }} load={load} variant="single" labels={labels} />,
     )
-    const tallFrame = tall.getByRole('button', { name: 'history.png，点击View original' })
+    const tallFrame = tall.getByRole('button', { name: 'history.png, click to view original' })
     expect(tallFrame.getAttribute('style')).toContain('width: 60px')
     expect(tallFrame.getAttribute('style')).toContain('height: 240px')
     await waitFor(() => { expect(tall.getByAltText('history.png')).toBeTruthy() })
@@ -87,7 +87,7 @@ describe('MessageImage', () => {
     const wide = render(
       <MessageImage attachment={{ ...attachment, width: 4000, height: 100 }} load={load} variant="single" labels={labels} />,
     )
-    const wideFrame = wide.getByRole('button', { name: 'history.png，点击View original' })
+    const wideFrame = wide.getByRole('button', { name: 'history.png, click to view original' })
     expect(wideFrame.getAttribute('style')).toContain('width: 240px')
     expect(wideFrame.getAttribute('style')).toContain('height: 60px')
     await waitFor(() => { expect(wide.getByAltText('history.png')).toBeTruthy() })
@@ -96,7 +96,7 @@ describe('MessageImage', () => {
     const small = render(
       <MessageImage attachment={{ ...attachment, width: 100, height: 100 }} load={load} variant="single" labels={labels} />,
     )
-    const smallFrame = small.getByRole('button', { name: 'history.png，点击View original' })
+    const smallFrame = small.getByRole('button', { name: 'history.png, click to view original' })
     expect(smallFrame.getAttribute('style')).toContain('width: 100px')
     expect(smallFrame.getAttribute('style')).toContain('height: 100px')
   })
@@ -104,7 +104,7 @@ describe('MessageImage', () => {
   it('renders a tile at the fixed square without inline sizing', () => {
     const load = vi.fn(() => new Promise<string>(() => {}))
     const view = render(<MessageImage attachment={attachment} load={load} variant="tile" labels={labels} />)
-    const frame = view.getByRole('button', { name: 'history.png，点击View original' })
+    const frame = view.getByRole('button', { name: 'history.png, click to view original' })
     expect(frame.getAttribute('data-variant')).toBe('tile')
     expect(frame.getAttribute('style')).toBeNull()
   })

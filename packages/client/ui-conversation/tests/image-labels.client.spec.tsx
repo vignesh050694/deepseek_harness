@@ -70,7 +70,7 @@ describe('assistant images through the label bridge', () => {
         loadImage={() => Promise.resolve('blob:history')}
       />,
     )
-    const frame = await view.findByRole('button', { name: 'history.png，点击View original' })
+    const frame = await view.findByRole('button', { name: 'history.png, click to view original' })
     expect(frame.getAttribute('title')).toBe('View original')
     await view.findByAltText('history.png')
     fireEvent.click(frame)

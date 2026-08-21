@@ -81,7 +81,7 @@ describe('session rename through the assembled browser', () => {
 
     // The current session's group auto-expands; open the row's action menu.
     const row = (await view.findByText('旧Title')).closest('[role="treeitem"]')!
-    fireEvent.click(within(row as HTMLElement).getByLabelText('Sessions“旧Title”的操作'))
+    fireEvent.click(within(row as HTMLElement).getByLabelText('Session actions for 旧Title'))
     fireEvent.click(view.getByRole('menuitem', { name: 'Rename', hidden: true }))
 
     // The dialog seeds from the current title; submit a padded value.
@@ -128,7 +128,7 @@ describe('session rename through the assembled browser', () => {
     await runtime.flush()
 
     const row = (await view.findByText('旧Title')).closest('[role="treeitem"]')!
-    fireEvent.click(within(row as HTMLElement).getByLabelText('Sessions“旧Title”的操作'))
+    fireEvent.click(within(row as HTMLElement).getByLabelText('Session actions for 旧Title'))
     fireEvent.click(view.getByRole('menuitem', { name: 'Rename', hidden: true }))
     const input = await view.findByLabelText('Session name')
     fireEvent.change(input, { target: { value: '新名' } })

@@ -70,7 +70,7 @@ describe('JobListAction visibility', () => {
 
   it('counts only live jobs, and falls back to the total when none are live', () => {
     const { rerender } = render(<JobListAction {...props([job(), job({ id: 'bash-2' as JobView['id'] })])} />)
-    expect(screen.getByRole('button', { name: '2 个Background jobsRunning' })).toBeDefined()
+    expect(screen.getByRole('button', { name: '2 background jobs running' })).toBeDefined()
 
     rerender(<JobListAction {...props([job({ status: 'completed', finishedAt: START + 3_000 })])} />)
     expect(screen.getByRole('button', { name: '1 个Background jobs' })).toBeDefined()

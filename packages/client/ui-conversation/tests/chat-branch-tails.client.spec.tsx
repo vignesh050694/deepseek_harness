@@ -147,7 +147,7 @@ describe('MessageItem arms', () => {
       await Promise.resolve()
     })
     expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Copy成功' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull()
   })
 
   it('copy swaps to the check success chrome, gates re-clicks, and reverts after a second', async () => {
@@ -175,7 +175,7 @@ describe('MessageItem arms', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    const done = screen.getByRole('button', { name: 'Copy成功' })
+    const done = screen.getByRole('button', { name: 'Copied' })
     fireEvent.click(done)
     expect(writeText).toHaveBeenCalledTimes(1)
     act(() => { vi.advanceTimersByTime(1000) })
@@ -224,7 +224,7 @@ describe('MessageItem arms', () => {
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(screen.getByRole('button', { name: 'Copy成功' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
     mounted.unmount()
     expect(vi.getTimerCount()).toBe(0)
   })
