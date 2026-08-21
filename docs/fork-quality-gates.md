@@ -20,6 +20,9 @@ Gate group membership lives in [`scripts/run-gates.ts`](../scripts/run-gates.ts)
 | `constraints` | Cheap, and dependency drift compounds across 247 package leaves. |
 | `verify-client-domain-graph` | Intra-package domain layering in `packages/client/*`. The UI roadmap makes this more valuable, not less. |
 | `verify-md-links`, `verify-doc-refs`, `verify-package-paths` | The fork still ships a documentation page, and these protect the Markdown sources feeding it. They are also how agents avoid citing files that no longer exist. |
+| `verify-cordis-catalog`, `verify-client-catalog`, `verify-persistence-catalog`, `verify-scoped-events` | **Not documentation catalogs.** These four generate runtime source — `tool-cordis/src/api-catalog.ts`, `cordis-client-runner/src/client/slot-catalog.ts`, `core/session/src/known-event-types.ts`, and `core/scope/src/scoped-events.generated.ts`. A stale generated module is a runtime defect, and `verify-scoped-events` also enforces the `@dshScopeScan` contract independently of freshness. |
+| `verify-mermaid` | The fork's own documentation page renders the diagrams that `docs/` already carries. |
+| `verify-agent-note-format`, `verify-agent-note-classification`, `verify-archived-agent-notes`, `verify-skill-invocation-metadata` | The fork keeps the Agent Note practice. These cost under a second each and `verify-agent-note-format` caught two real defects while this decision was being written. |
 | `rescope-vendor:check`, `verify-vendored-links` | `vendor/` stays. `verify-vendored-links` specifically prevents a registry copy of `cordis` from shadowing the workspace link. Drop both in the same change that dissolves the vendoring, never before. |
 
 ## Relax
@@ -29,7 +32,6 @@ Gate group membership lives in [`scripts/run-gates.ts`](../scripts/run-gates.ts)
 | `test:coverage` | Replace `thresholds: { perFile: true, statements/branches/functions/lines: 100 }` with a global threshold, or keep `perFile` against an allowlist of core packages. | Per-file 100% across 247 existing leaves plus the planned feature packages is the single largest tax on velocity. Relax it; do not delete it — on an agent product behavior is emergent, and coverage is one of the few structural signals available. |
 | `duplication` (jscpd) | Raise the threshold in `.jscpd.json`, or scope it to core paths. | Cross-file clone detection fights hard against many parallel feature packages. |
 | `knip` | Remove from the `hygiene` chain; keep the script and run it each release. | Dropping it entirely lets dead code accumulate invisibly, and with `knip` gone nothing reports orphaned `package.json` scripts. |
-| `verify-module-graph`, `verify-doc-graphs` | Keep the generators; drop the `--check` freshness assertion and regenerate on a schedule. | Freshness failures interrupt unrelated work. `verify-doc-graphs` is also the slowest doc-sync leaf at ~10s. |
 
 ## Delete — no npm publishing
 
@@ -49,17 +51,19 @@ These three deserve their own lines.
 
 `verify-mermaid` is the exception in this block: keep it if the fork's own documentation page renders Mermaid, delete it with the rest if not.
 
-## Delete — catalog freshness checks, keeping the generators
+## Delete — freshness checks over documentation-only catalogs
 
-`verify-cordis-catalog`, `verify-client-catalog`, `verify-tool-catalog`, `verify-config-catalog`, `verify-persistence-catalog`, `verify-scoped-events`.
+`verify-tool-catalog`, `verify-config-catalog`, `verify-module-graph`, `verify-doc-graphs` — and only these four. Each writes Markdown alone: `docs/tool-catalog.md`, `docs/config-catalog.md`, `docs/module-graph.md`, and the `docs/*.md` relationship graphs plus `apps/cli/composition.md`. The generators stay; only the `--check` assertion goes.
+
+Sort by what the generator writes, not by the word "catalog". The four gates listed in the Keep table emit TypeScript that ships, so their freshness is a runtime property.
 
 Dropping a `--check` requires deciding what happens to the generated file: either delete the artifact or regenerate it on a schedule. Do not leave stale catalogs in the tree — coding agents read them as ground truth and will act confidently on an outdated tool or config inventory.
 
-## Undecided — the Agent Note and skill process
+## Delete — upstream's GitHub issue-triage policy
 
-`verify-agent-note-classification`, `verify-agent-note-format`, `verify-archived-agent-notes`, `verify-skill-invocation-metadata`, `test:issue-management`, and the `issue-policy` / `issue-lifecycle` workflows.
+`test:issue-management` and the `issue-policy` / `issue-lifecycle` workflows encode the label taxonomy and lifecycle rules of the upstream project's issue tracker. The fork runs its own tracker, so they gate a process it has not adopted.
 
-The English-only decision does not settle these. They are cheap and only meaningful with the practice behind them, so keep whichever process the fork actually adopts and delete the rest.
+The Agent Note and skill gates go the other way and are listed under Keep: the fork keeps that practice, and the gates are the only thing making the notes uniform enough to be worth reading.
 
 ## Beyond the gate list: CI lane composition
 
