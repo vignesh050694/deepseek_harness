@@ -62,6 +62,33 @@ flowchart LR
   svc_storageDomain["ctx.storageDomain<br/>Domain data facility"]
   pkg_workspace["workspace"]
   svc_messageFeedback["ctx.messageFeedback<br/>Lifecycle-bound message feedback"]
+  pkg_adversarial_review["adversarial-review"]
+  svc_adversarialReview["ctx.adversarialReview<br/>Adversarial review"]
+  pkg_adversarial_review_subagent["adversarial-review-subagent"]
+  pkg_session_changeset["session-changeset"]
+  pkg_project_info["project-info"]
+  svc_projectInfo["ctx.projectInfo<br/>Workspace description and setup steps"]
+  pkg_project_info_llm["project-info-llm"]
+  pkg_client_ui_workspace["client-ui-workspace"]
+  pkg_project_memory["project-memory"]
+  svc_projectMemory["ctx.projectMemory<br/>Durable project digest"]
+  pkg_project_memory_llm["project-memory-llm"]
+  pkg_project_memory_context["project-memory-context"]
+  pkg_project_memory_refresh["project-memory-refresh"]
+  pkg_host_workspace_file_explorer["host-workspace-file-explorer"]
+  svc_workspaceFileExplorer["ctx.workspaceFileExplorer<br/>Workspace file explorer"]
+  pkg_client_ui_workspace_file_explorer["client-ui-workspace-file-explorer"]
+  pkg_test_run["test-run"]
+  svc_testRuns["ctx.testRuns<br/>Automated test suites and runs"]
+  pkg_test_generator_subagent["test-generator-subagent"]
+  pkg_test_runner_playwright["test-runner-playwright"]
+  pkg_test_target["test-target"]
+  svc_testTarget["ctx.testTarget<br/>Application lifecycle around one test run"]
+  pkg_test_target_deployment["test-target-deployment"]
+  svc_sessionChangeset["ctx.sessionChangeset<br/>Per-message session changesets"]
+  pkg_project_deployment["project-deployment"]
+  svc_projectDeployment["ctx.projectDeployment<br/>Workspace deployment steps and variables"]
+  pkg_api_remotes["api-remotes"]
   svc_workspaceRegistry["ctx.workspaceRegistry<br/>Workspace entity registry"]
   svc_sessionQuery["ctx.sessionQuery<br/>Session reads, traces, filters, and search"]
   pkg_session_reference["session-reference"]
@@ -204,6 +231,8 @@ flowchart LR
   svc_dynamicCordisRunner["ctx.dynamicCordisRunner<br/>Dynamic Cordis package host runner"]
   svc_cordisInspect["ctx.cordisInspect<br/>Dynamic Cordis inspect registry"]
   pkg_acp --> svc_approval
+  pkg_adversarial_review --> svc_adversarialReview
+  pkg_adversarial_review_subagent --> svc_adversarialReview
   pkg_agent --> svc_agents
   pkg_agent_default_model --> svc_agentDefaultModel
   pkg_agent_loop --> svc_agentLoop
@@ -235,6 +264,7 @@ flowchart LR
   pkg_fs_sandbox --> svc_fs
   pkg_github --> svc_github
   pkg_goal --> svc_goals
+  pkg_host_workspace_file_explorer --> svc_workspaceFileExplorer
   pkg_invariants --> svc_invariants
   pkg_jobs --> svc_jobs
   pkg_jobs_local --> svc_jobs
@@ -248,12 +278,18 @@ flowchart LR
   pkg_modules --> svc_clientModules
   pkg_permission_presets --> svc_permissionPresets
   pkg_plan_mode --> svc_planMode
+  pkg_project_deployment --> svc_projectDeployment
+  pkg_project_info --> svc_projectInfo
+  pkg_project_info_llm --> svc_projectInfo
+  pkg_project_memory --> svc_projectMemory
+  pkg_project_memory_llm --> svc_projectMemory
   pkg_pwsh_local --> svc_shell
   pkg_remote_host --> svc_remoteHosts
   pkg_sandbox --> svc_sandbox
   pkg_sandbox_local --> svc_sandbox
   pkg_sandbox_policy --> svc_sandboxPolicy
   pkg_session --> svc_sessions
+  pkg_session_changeset --> svc_sessionChangeset
   pkg_session_persistence --> svc_sessionPersistence
   pkg_session_persistence_jsonl --> svc_sessionPersistence
   pkg_session_persistence_sqlite --> svc_sessionPersistence
@@ -293,6 +329,11 @@ flowchart LR
   pkg_system_prompt --> svc_systemPrompt
   pkg_terminal --> svc_terminals
   pkg_terminal_bash --> svc_terminals
+  pkg_test_generator_subagent --> svc_testRuns
+  pkg_test_run --> svc_testRuns
+  pkg_test_runner_playwright --> svc_testRuns
+  pkg_test_target --> svc_testTarget
+  pkg_test_target_deployment --> svc_testTarget
   pkg_token_meter --> svc_tokenMeter
   pkg_tools --> svc_tools
   pkg_typert_registry --> svc_typert
@@ -307,6 +348,7 @@ flowchart LR
   pkg_workflow --> svc_workflowEngine
   pkg_workflow_worker_thread --> svc_workflowEngine
   pkg_workspace --> svc_workspaceRegistry
+  svc_adversarialReview --> pkg_session_changeset
   svc_agentDefaultModel --> pkg_headless
   svc_agentDefaultModel --> pkg_host_apiproxy
   svc_agentLoop --> pkg_agent_spine_demo
@@ -343,6 +385,10 @@ flowchart LR
   svc_llm --> pkg_agent_loop
   svc_llm --> pkg_compaction_basic
   svc_lsp --> pkg_tool_lsp
+  svc_projectDeployment --> pkg_api_remotes
+  svc_projectInfo --> pkg_client_ui_workspace
+  svc_projectMemory --> pkg_project_memory_context
+  svc_projectMemory --> pkg_project_memory_refresh
   svc_remoteHosts --> pkg_bash_remote
   svc_remoteHosts --> pkg_client_ui_remote_host
   svc_sandbox --> pkg_bash_sandbox
@@ -401,6 +447,8 @@ flowchart LR
   svc_systemPrompt --> pkg_tool_web
   svc_systemPrompt --> pkg_tools
   svc_terminals --> pkg_tool_terminal
+  svc_testRuns --> pkg_session_changeset
+  svc_testTarget --> pkg_test_run
   svc_tokenMeter --> pkg_compaction_basic
   svc_toolResultPruner --> pkg_compaction_basic
   svc_tools --> pkg_agent_loop
@@ -423,6 +471,7 @@ flowchart LR
   svc_webServer --> pkg_modules
   svc_workflowEngine --> pkg_tool_ralph
   svc_workflowEngine --> pkg_tool_workflow
+  svc_workspaceFileExplorer --> pkg_client_ui_workspace_file_explorer
   svc_workspaceRegistry --> pkg_apiproxy
   svc_fs -. event gate .-> pkg_fs_observation_policy
 ```
@@ -444,6 +493,14 @@ flowchart LR
 | `ctx.storage` | `seam` | [`storage`](../packages/storage/storage) | [`storage-json`](../packages/storage/storage-json), [`storage-sqlite`](../packages/storage/storage-sqlite) | [`storage-domain`](../packages/storage/storage-domain) | - | Backends register side by side under names; data forms (domain first) mount on the hub and translate typed operations into opaque KV-unit primitives. |
 | `ctx.storageDomain` | `core` | [`storage-domain`](../packages/storage/storage-domain) | - | [`workspace`](../packages/workspace/workspace), [`message-feedback`](../packages/feedback/message-feedback) | - | Waits for every configured backend, then publishes the domain form as one lifecycle-bound service for typed durable state. |
 | `ctx.messageFeedback` | `core` | [`message-feedback`](../packages/feedback/message-feedback) | - | - | - | Owns local per-assistant-message feedback, lifecycle and target validation, per-item compare-and-set, and the Host unary Remote contract without entering Session history or telemetry. |
+| `ctx.adversarialReview` | `seam` | [`adversarial-review`](../packages/review/adversarial-review) | [`adversarial-review-subagent`](../packages/review/adversarial-review-subagent) | [`session-changeset`](../packages/session/session-changeset) | - | Registers reviewers, stores each run and its findings in a lifecycle-bound sidecar, and derives the verdict from the severities reported so a reviewer cannot declare work acceptable while reporting blockers against it. |
+| `ctx.projectInfo` | `seam` | [`project-info`](../packages/workspace/project-info) | [`project-info-llm`](../packages/workspace/project-info-llm) | [`client-ui-workspace`](../packages/client/ui-workspace) | - | Reads a workspace's manifests on every call and assembles what it is built from and what a newcomer must run; an analyzer provider supplies the model-derived stack when the manifests prove none. |
+| `ctx.projectMemory` | `seam` | [`project-memory`](../packages/project-memory/project-memory) | [`project-memory-llm`](../packages/project-memory/project-memory-llm) | [`project-memory-context`](../packages/context/project-memory-context), [`project-memory-refresh`](../packages/project-memory/project-memory-refresh) | - | Owns one durable Markdown digest per workspace and its refresh lifecycle; a summarizer provider writes the text, a context consumer delivers it to the sessions working in that workspace, and a scheduler decides when to refresh. |
+| `ctx.workspaceFileExplorer` | `core` | [`host-workspace-file-explorer`](../packages/host/workspace-file-explorer) | - | [`client-ui-workspace-file-explorer`](../packages/client/ui-workspace-file-explorer) | - | Read-only directory listing and file retrieval confined to one workspace root, filtered by .gitignore and a built-in ignore set, with path containment enforced on every call. |
+| `ctx.testRuns` | `seam` | [`test-run`](../packages/testing/test-run) | [`test-generator-subagent`](../packages/testing/test-generator-subagent), [`test-runner-playwright`](../packages/testing/test-runner-playwright) | [`session-changeset`](../packages/session/session-changeset) | - | Registers case generators and per-kind runners, stores each Session's suite and its runs in a lifecycle-bound sidecar, and derives a run's outcome from its case statuses so a run holding a failed case cannot report the work as passing. |
+| `ctx.testTarget` | `seam` | [`test-target`](../packages/testing/test-target) | [`test-target-deployment`](../packages/testing/test-target-deployment) | [`test-run`](../packages/testing/test-run) | - | Probes the addresses a run needs, delegates the ones nothing serves to the registered start provider, waits for them to answer, and hands the run a lease that stops only what it started. |
+| `ctx.sessionChangeset` | `core` | [`session-changeset`](../packages/session/session-changeset) | - | - | - | Derives which file operations each human instruction caused by folding the Session log, merges sub-agent work, sweeps the workspace with git, and caches the result in a storage-domain sidecar. |
+| `ctx.projectDeployment` | `core` | [`project-deployment`](../packages/workspace/project-deployment) | - | [`api-remotes`](../packages/api/remotes) | - | Derives build/migrate/start commands from the same manifests project info reads, stores the list a person corrected, and keeps variable names beside values held in the credential seam. |
 | `ctx.workspaceRegistry` | `core` | [`workspace`](../packages/workspace/workspace) | - | `apiproxy` | - | Owns WorkspaceId-branded records over the domain facility; stable sessionIds accounts drive Host RPC and GUI projections. |
 | `ctx.sessionQuery` | `seam` | [`session-query`](../packages/session-query/session-query) | [`session-query-sqlite`](../packages/session-query/session-query-sqlite) | [`session-reference`](../packages/context/session-reference), [`tool-session-query`](../packages/session-query/tool-session-query) | - | The interface supplies exact reads, filters, and traces; its concrete backend adds full-text reconciliation, ranking, snippets, and cursor generations, while the model consumer owns workspace authority and cursor-free rendering. |
 | `ctx.sessionReferenceResolver` | `core` | [`session-reference`](../packages/context/session-reference) | - | - | - | Projects bounded current-surface conversation snapshots into durable untrusted message context; host adapters own mention syntax. |

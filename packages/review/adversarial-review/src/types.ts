@@ -1,7 +1,8 @@
 /**
  * The adversarial-review seam's consumer-facing contracts: the durable review
- * run and finding vocabularies, the reviewer-provider interface every Service
- * Provider implements, and the request/result unions the Remote face returns.
+ * run and finding vocabularies and the request/result unions the Remote face
+ * returns. The reviewer Service Provider role lives in `./reviewer.ts`, which
+ * the client face never reaches.
  *
  * A review is deliberately NOT a session event. The chat log records what the
  * development agent did; a review is an independent judgement ABOUT that log,
@@ -12,9 +13,7 @@
  * @module @deepseek-ai/dsh-adversarial-review/types
  */
 
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
-import type { SessionChangeset } from '@deepseek-ai/dsh-session-changeset'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReviewCommentId, ReviewId } from './brand.ts'
 
@@ -45,6 +44,40 @@ export type ReviewCategory = 'bug' | 'security' | 'design' | 'test' | 'quality'
  * `open`; the other three are recorded by the person reading the review.
  */
 export type ReviewCommentState = 'open' | 'acknowledged' | 'fixed' | 'ignored'
+
+/**
+ * Which phase of one examination a run is in, as the reviewer reports it. The
+ * three are observable rather than declared: `preparing` holds until the
+ * reviewer's child exists, `thinking` covers a model step generating its next
+ * move, and `examining` covers a tool call running against the workspace.
+ */
+export type ReviewProgressStage = 'preparing' | 'thinking' | 'examining'
+
+/**
+ * What a reviewer says it is doing right now.
+ *
+ * Progress is IN-MEMORY and belongs to the process running the examination: it
+ * is not part of the durable record, is absent from every settled run, and is
+ * lost with the host that was producing it. A reviewer that reports none is not
+ * degraded — the run's own `in-progress` status is the durable fact.
+ */
+export interface ReviewerProgress {
+  readonly stage: ReviewProgressStage
+  /**
+   * The last activity the reviewer named, or null before it named one. It
+   * outlives the stage that produced it: a model spends most of an examination
+   * generating rather than running tools, so dropping the last file opened
+   * would leave the reader watching a stage with nothing in it.
+   */
+  readonly detail: string | null
+  /** Distinct workspace files the reviewer has opened so far. */
+  readonly filesExamined: number
+}
+
+/** A {@link ReviewerProgress} report plus the time the seam received it. */
+export interface ReviewProgress extends ReviewerProgress {
+  readonly updatedAt: number
+}
 
 /**
  * One finding as the reviewer produced it, before this package assigns identity
@@ -117,66 +150,18 @@ export interface AdversarialReview {
   readonly reviewerModel: string | null
   /** Why a `failed` or `timeout` run settled that way; null otherwise. */
   readonly failure: string | null
+  /**
+   * What the reviewer is doing right now. Non-null only while an examination is
+   * under way in THIS process: a settled run carries none, and neither does an
+   * `in-progress` run left behind by a host that has since exited.
+   */
+  readonly progress: ReviewProgress | null
   readonly comments: readonly AdversarialReviewComment[]
   readonly summary: ReviewSummary
 }
 
 /** How thoroughly a reviewer should work; providers map this to their own effort. */
 export type ReviewDepth = 'quick' | 'standard' | 'deep'
-
-/**
- * What a reviewer is asked to examine. The changeset and criteria are the
- * reviewer's ONLY view of the work: the seam never hands over the development
- * agent's own reasoning, tool calls, or intermediate messages, which is what
- * makes the judgement independent.
- */
-export interface AdversarialReviewerRequest {
-  /**
-   * The reviewed Session's agent. A provider uses it as the delegation parent
-   * and to locate the workspace; it must not deliver anything into this agent's
-   * conversation.
-   */
-  readonly parent: Agent
-  readonly sessionId: SessionId
-  /** The message under review, or null for the Session's whole changeset. */
-  readonly messageId: MessageId | null
-  /** The file operations to review, folded from the reviewed Session's log. */
-  readonly changeset: SessionChangeset
-  /**
-   * The acceptance criteria the work claims to satisfy, when the caller knows
-   * them. Absent, the reviewer judges the changes on their own terms.
-   */
-  readonly acceptanceCriteria: string | null
-  readonly depth: ReviewDepth
-  /** Categories the reviewer should report; a finding outside them is dropped. */
-  readonly categories: readonly ReviewCategory[]
-  /** Cancellation from the caller, which fires on request or on the run deadline. */
-  readonly signal: AbortSignal
-}
-
-/** What a reviewer returns for one completed examination. */
-export interface AdversarialReviewerResult {
-  readonly findings: readonly ReviewFinding[]
-  /** The model that produced the findings, or null when the provider has no single one. */
-  readonly reviewerModel: string | null
-}
-
-/**
- * A Service Provider that produces findings for one examination. Providers
- * register under a unique name; a deployment composes exactly the reviewers it
- * wants and the Service Definition picks by configured name.
- */
-export interface AdversarialReviewer {
-  /** Registry name a deployment selects this reviewer by. */
-  readonly name: string
-  /**
-   * Examine one changeset and report what is wrong with it.
-   * @param request - the work to review and the bounds to review it under.
-   * @returns the findings and the model that produced them.
-   * @throws when the examination cannot be completed; the seam records the run as `failed`.
-   */
-  review(request: AdversarialReviewerRequest): Promise<AdversarialReviewerResult>
-}
 
 /** Successful branch of a Remote call. */
 export interface AdversarialReviewSuccess<T> {

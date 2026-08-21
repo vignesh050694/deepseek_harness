@@ -37,6 +37,8 @@ Three separate mechanisms carry it, and none of them is the prompt.
 
 **One brief, nothing else.** The child receives the rendered changeset, the acceptance criteria the caller supplied, and the review bounds. Nothing carries the development agent's reasoning, tool calls, or intermediate messages into it.
 
+**Progress is read from the child, never fed to it.** While an examination runs, the plugin watches the child's own session log and reports through the seam's `report` callback: `preparing` before the child exists, `thinking` when a model step opens, and `examining` naming the tool call and its target when one runs. It counts the distinct files the child opened with `read`; a search names what it searched for and counts as no file. The named activity carries across the next step rather than being cleared, because a model spends most of an examination generating and the tool calls between steps flash past. The observation is one-way, so it changes nothing about the independence the three mechanisms above establish. A remote run publishes no local session under its id and therefore reports nothing past `preparing`.
+
 Every examination is a fresh child that ends with the run, so a second review of the same code is an independent judgement rather than a continuation of the first.
 
 ## The findings contract
@@ -84,4 +86,6 @@ Independent per review. Each examination is a fresh child session with no shared
 - **No structured link to the reviewed message** — the brief renders whichever operations the caller scoped, but a finding cannot be attributed back to the tool call that produced the code it names.
 - **`reviewerModel` reports configuration, not observation** — it echoes the configured `model`, and is `null` when the child inherits the parent's route rather than naming the route actually used.
 - **A writing tool in `allowTools` silently defeats read-only enforcement** — the list is trusted as deployment policy and is not checked against a registry of which tools mutate.
+- **Progress starts after the child is published** — the listener is installed once `start` resolves, which is the first point the child's id exists. A child that produced a tool call before then would have it missed.
+- **A tool call's target is read positionally** — the progress line takes the first of `file_path`, `pattern`, or `path` a call carries, so a tool whose argument names differ reports its name alone.
 - **One child per review, no retry** — a child that ends non-`completed` fails the run; the seam records the failure rather than re-examining with a second child.

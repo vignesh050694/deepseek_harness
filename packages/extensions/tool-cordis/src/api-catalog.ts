@@ -1067,6 +1067,91 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'projectDeployment',
+    summary: 'The deployment runtime (`ctx.projectDeployment`): what one workspace runs to build and start itself, and the environment its commands need.',
+    description: 'The deployment runtime (`ctx.projectDeployment`): what one workspace runs to build and start itself, and the environment its commands need.\n\nTwo rules govern it. **A read is a fresh read**: the steps are derived from the workspace\'s manifests every time, so a project that grew a build script since the last read reports one. **A saved list is not the derivation\'s to replace**: once a person stores steps, a read returns exactly those and reports separately whether the manifests now imply something else.',
+    methods: [
+      {
+        signature: 'async describe(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<DeploymentResult>',
+        description: 'Describe one workspace\'s deployment as of now.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to describe.' }, { name: 'signal', description: 'Cancellation for the manifest reads.' }],
+        returns: 'the configuration in force, or an explicit refusal.',
+      },
+      {
+        signature: 'async saveSteps( workspaceId: WorkspaceId, steps: readonly DeploymentStepInput[], signal?: AbortSignal, ): Promise<DeploymentResult>',
+        description: 'Replace the workspace\'s steps with the list a person authored. The whole list is submitted every time, so editing, adding, deleting, and reordering are one operation and no step identity has to survive between them.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to store the steps for.' }, { name: 'steps', description: 'The complete ordered list, which may be empty.' }, { name: 'signal', description: 'Cancellation for the manifest reads the stored fingerprint is taken from.' }],
+        returns: 'the configuration now in force, or an explicit refusal.',
+      },
+      {
+        signature: 'async resetSteps(workspaceId: WorkspaceId): Promise<DeploymentResult>',
+        description: 'Discard the saved steps, so the next read derives them again. The workspace\'s variables are untouched: they are what a person configured, not what the derivation guessed.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to reset.' }],
+        returns: 'the configuration now in force, or an explicit refusal.',
+      },
+      {
+        signature: 'async setVariable(workspaceId: WorkspaceId, key: string, value: string): Promise<DeploymentResult>',
+        description: 'Store one environment variable\'s value. The value goes to the credential store under this workspace\'s namespaced reference; this package records only that the workspace has the name.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace the variable belongs to.' }, { name: 'key', description: 'POSIX environment-variable name.' }, { name: 'value', description: 'The value, which is never stored or returned here.' }],
+        returns: 'the configuration now in force, or an explicit refusal.',
+      },
+      {
+        signature: 'async deleteVariable(workspaceId: WorkspaceId, key: string): Promise<DeploymentResult>',
+        description: 'Remove one environment variable, value included.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace the variable belongs to.' }, { name: 'key', description: 'The name to remove; removing an absent one is a no-op.' }],
+        returns: 'the configuration now in force, or an explicit refusal.',
+      },
+      {
+        signature: 'async importDotenv(workspaceId: WorkspaceId, document: string, overwrite: boolean): Promise<DeploymentImportResult>',
+        description: 'Store every assignment of a `.env` document.\n\nThe document is read before anything is stored, so a file the reader cannot fully understand changes nothing: a partial import leaves a person believing the whole file landed. Values are never expanded — no `$NAME`, no command substitution — because the file arrives from outside the harness.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace the variables belong to.' }, { name: 'document', description: 'The file\'s text.' }, { name: 'overwrite', description: 'Whether an assignment for a key the workspace already has replaces it.' }],
+        returns: 'what was stored and what was skipped, or an explicit refusal.',
+      },
+      {
+        signature: 'async resolveEnvironment(workspaceId: WorkspaceId): Promise<Record<string, string>>',
+        description: 'The environment one workspace\'s commands run with.\n\nHost-only, and deliberately not a Remote verb: this is the one operation that returns values, and it exists for the shell seam that puts them in a child process\'s environment. A key whose credential no longer resolves is omitted rather than passed as an empty string, which would shadow an ambient value with a blank.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace whose commands are about to run.' }],
+        returns: 'every configured variable, keyed by the name the command sees.',
+      },
+      {
+        signature: '@Remote(\'read\') read(workspaceId: WorkspaceId): Promise<DeploymentResult>',
+        description: 'Describe one workspace\'s deployment for a browser client.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to describe.' }],
+        returns: 'the configuration in force, or an explicit refusal.',
+      },
+      {
+        signature: '@Remote(\'saveSteps\') saveStepsRemote(workspaceId: WorkspaceId, steps: readonly DeploymentStepInput[]): Promise<DeploymentResult>',
+        description: 'Replace the workspace\'s steps for a browser client.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to store the steps for.' }, { name: 'steps', description: 'The complete ordered list.' }],
+        returns: 'the configuration now in force, or an explicit refusal.',
+      },
+      {
+        signature: '@Remote(\'resetSteps\') resetStepsRemote(workspaceId: WorkspaceId): Promise<DeploymentResult>',
+        description: 'Discard the saved steps for a browser client.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace to reset.' }],
+        returns: 'the configuration now in force, or an explicit refusal.',
+      },
+      {
+        signature: '@Remote(\'setVariable\') setVariableRemote(workspaceId: WorkspaceId, key: string, value: string): Promise<DeploymentResult>',
+        description: 'Store one environment variable for a browser client.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace the variable belongs to.' }, { name: 'key', description: 'POSIX environment-variable name.' }, { name: 'value', description: 'The value, which no reply ever carries back.' }],
+        returns: 'the configuration now in force, or an explicit refusal.',
+      },
+      {
+        signature: '@Remote(\'deleteVariable\') deleteVariableRemote(workspaceId: WorkspaceId, key: string): Promise<DeploymentResult>',
+        description: 'Remove one environment variable for a browser client.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace the variable belongs to.' }, { name: 'key', description: 'The name to remove.' }],
+        returns: 'the configuration now in force, or an explicit refusal.',
+      },
+      {
+        signature: '@Remote(\'importDotenv\') importDotenvRemote(workspaceId: WorkspaceId, document: string, overwrite: boolean): Promise<DeploymentImportResult>',
+        description: 'Import a `.env` document for a browser client.',
+        parameters: [{ name: 'workspaceId', description: 'Workspace the variables belong to.' }, { name: 'document', description: 'The file\'s text.' }, { name: 'overwrite', description: 'Whether an assignment for an existing key replaces it.' }],
+        returns: 'what was stored and what was skipped, or an explicit refusal.',
+      },
+    ],
+  },
+  {
     key: 'projectInfo',
     summary: 'The project-info runtime (`ctx.projectInfo`): reads one workspace\'s manifests and reports the stack they prove, the tools they require, and the setup they imply.',
     description: 'The project-info runtime (`ctx.projectInfo`): reads one workspace\'s manifests and reports the stack they prove, the tools they require, and the setup they imply.\n\nEvery read is a fresh read. There is no stored result and no cache: the facts live in files a person edits between one read and the next, and the whole read costs a fixed handful of stats plus, on a local workspace, one `--version` invocation per required tool.',
@@ -1743,6 +1828,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'an immutable environment overlay containing built-ins and current contributions.',
       },
       {
+        signature: 'registerOrdinary(contributor: ShellOrdinaryEnvContributor): () => void',
+        description: 'Register one ordinary-environment contributor. Names are unique, and the registration is disposed with the calling plugin fiber.',
+        parameters: [{ name: 'contributor', description: 'the per-execution resolver.' }],
+        returns: 'the disposer that unregisters the contribution.',
+      },
+      {
+        signature: 'async collectOrdinary(execution: ToolExecution): Promise<ShellOrdinaryEnvironment>',
+        description: 'Build the ordinary environment for one shell tool execution.\n\nTwo entries with the same name fail loudly rather than picking a winner: these values come from configuration a person edits, and a silently dropped one is a command running against the wrong database. The `DSH_` namespace is refused here for the same reason the managed channel owns it — a fact the harness guarantees cannot be shadowed by a contributor.',
+        parameters: [{ name: 'execution', description: 'the current tool execution.' }],
+        returns: 'the merged entries and every value to keep out of captured output.',
+      },
+      {
         signature: 'list(): BashEnvVariableInfo[]',
         description: 'Enumerate plugin-contributed variables without executing their resolvers.',
         parameters: [],
@@ -2060,6 +2157,70 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'List fresh snapshots for exactly one owner.',
         parameters: [{ name: 'owner', description: 'exact owner whose sessions are visible.' }],
         returns: 'owner-visible snapshots in publication order.',
+      },
+    ],
+  },
+  {
+    key: 'testRuns',
+    summary: 'Storage-domain sidecar service over the generator and runner seams.',
+    description: 'Storage-domain sidecar service over the generator and runner seams. It reads Session history and never appends to a Session log; the generator it dispatches to owns any child agent it needs, and the runners own every command they execute.',
+    methods: [
+      {
+        signature: 'registerGenerator(generator: TestGenerator): () => void',
+        description: 'Contribute one generator under its own name. Registering a second generator under a name already taken is a composition mistake, not a fallback.',
+        parameters: [{ name: 'generator', description: 'the Service Provider to register.' }],
+        returns: 'the registration\'s disposer.',
+      },
+      {
+        signature: 'registerRunner(runner: TestRunner): () => void',
+        description: 'Contribute the runner for one kind of case. Exactly one runner executes a kind, so a second registration for a kind already taken is a composition mistake rather than a fallback chain.',
+        parameters: [{ name: 'runner', description: 'the Service Provider to register.' }],
+        returns: 'the registration\'s disposer.',
+      },
+      {
+        signature: '@Remote(\'list\') async list(request: TestRunListRequest): Promise<TestRunListResult>',
+        description: 'Read the suite and run history belonging to the current persisted Session lifecycle, newest run first. Rows left by a reused Session id are invisible.',
+        parameters: [{ name: 'request', description: 'the Session to inspect.' }],
+        returns: 'the Session\'s suite and runs, or `session-not-found`.',
+      },
+      {
+        signature: '@Remote(\'screenshot\') async screenshot(agent: Agent, request: TestRunScreenshotRequest): Promise<TestRunScreenshotResult>',
+        description: 'Read the bytes of one screenshot a run of this Session recorded.\n\nThe seam answers for its own evidence because nothing else can. A Session\'s attachment route authorizes by whether the id appears in that Session\'s log, and a run is deliberately not logged, so every screenshot a run captured is unreadable through it. Authorization here is the same question asked of the record that does own the evidence: does a stored run of THIS Session carry this id.',
+        parameters: [{ name: 'agent', description: 'the tested Session\'s agent, which names the Session the evidence must belong to.' }, { name: 'request', description: 'the attachment id carried on a stored case result.' }],
+        returns: 'the screenshot\'s media type and base64 bytes, or why this Session cannot read it.',
+      },
+      {
+        signature: '@Remote(\'generate\') async generate(agent: Agent, request: TestRunGenerateRequest): Promise<TestRunGenerateResult>',
+        description: 'Write a fresh suite for one Session\'s changes with the configured generator and store it. The generated suite REPLACES the stored one, because the caller asked for cases covering the work as it is now.',
+        parameters: [{ name: 'agent', description: 'the tested Session\'s agent, used as the generator\'s delegation parent.' }, { name: 'request', description: 'the criteria the cases should cover.' }],
+        returns: 'the stored suite, or an explicit reason none was generated.',
+      },
+      {
+        signature: '@Remote(\'run\') async run(agent: Agent): Promise<TestRunExecuteResult>',
+        description: 'Execute the Session\'s stored suite and record what each case did. The run is durable before any executor starts, so a reader sees it as under way and a host restart leaves it visible rather than lost.',
+        parameters: [{ name: 'agent', description: 'the tested Session\'s agent, which names the Session and its workspace.' }],
+        returns: 'the settled run, or an explicit reason no run was started.',
+      },
+    ],
+  },
+  {
+    key: 'testTarget',
+    summary: 'Owner of the tested application\'s lifecycle for the length of one run.',
+    description: 'Owner of the tested application\'s lifecycle for the length of one run.\n\nThe service holds no state between calls: a lease belongs to the caller that took it, and the processes behind it belong to the shell executor that spawned them. That is deliberate — a run whose host dies leaves the application running rather than leaving this service holding handles nobody can reach.',
+    methods: [
+      {
+        signature: 'registerProvider(provider: TestTargetProvider): () => void',
+        description: 'Register the one provider that knows how to start this deployment\'s applications.',
+        parameters: [{ name: 'provider', description: 'the Service Provider to register.' }],
+        returns: 'the disposer that unregisters it.',
+        throws: ['when a provider is already registered, which would start one application twice.'],
+      },
+      {
+        signature: 'async ensure(request: TestTargetRequest): Promise<TestTargetLease>',
+        description: 'Guarantee every requested address is being served, starting what is not.\n\nThe returned lease is what the caller must release; releasing it stops the services this call started and nothing else. A caller that asks for an address nobody serves and no provider can start is refused here rather than left to discover it one failing case at a time.',
+        parameters: [{ name: 'request', description: 'the addresses one run needs and the bounds to secure them under.' }],
+        returns: 'the lease naming what this call started.',
+        throws: ['when no provider is registered for an address that is down, when the provider could not start, or when a started service never answered.'],
       },
     ],
   },
@@ -2830,6 +2991,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'test-run/settled',
+    mode: 'emit',
+    signature: '\'test-run/settled\'(run: TestRun): void',
+    summary: 'One test run reached a terminal status and its record is durable.',
+    description: 'One test run reached a terminal status and its record is durable. Emitted after the settled record is committed, so an observer that reads the history sees exactly what this payload carries.',
+    parameters: [{ name: 'run', description: 'the settled run, as `list` would project it.' }],
+  },
+  {
     name: 'tools/change',
     mode: 'emit',
     signature: '\'tools/change\'(): void',
@@ -2935,7 +3104,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AdversarialReview',
-    declaration: 'export interface AdversarialReview {\n    readonly reviewId: ReviewId;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId | null;\n    readonly status: ReviewStatus;\n    readonly verdict: ReviewVerdict | null;\n    readonly startedAt: number;\n    readonly endedAt: number | null;\n    readonly reviewer: string;\n    readonly reviewerModel: string | null;\n    readonly failure: string | null;\n    readonly comments: readonly AdversarialReviewComment[];\n    readonly summary: ReviewSummary;\n}',
+    declaration: 'export interface AdversarialReview {\n    readonly reviewId: ReviewId;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId | null;\n    readonly status: ReviewStatus;\n    readonly verdict: ReviewVerdict | null;\n    readonly startedAt: number;\n    readonly endedAt: number | null;\n    readonly reviewer: string;\n    readonly reviewerModel: string | null;\n    readonly failure: string | null;\n    readonly progress: ReviewProgress | null;\n    readonly comments: readonly AdversarialReviewComment[];\n    readonly summary: ReviewSummary;\n}',
   },
   {
     name: 'AdversarialReviewAlreadyRunning',
@@ -2963,7 +3132,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AdversarialReviewerRequest',
-    declaration: 'export interface AdversarialReviewerRequest {\n    readonly parent: Agent;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId | null;\n    readonly changeset: SessionChangeset;\n    readonly acceptanceCriteria: string | null;\n    readonly depth: ReviewDepth;\n    readonly categories: readonly ReviewCategory[];\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface AdversarialReviewerRequest {\n    readonly parent: Agent;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId | null;\n    readonly changeset: SessionChangeset;\n    readonly acceptanceCriteria: string | null;\n    readonly depth: ReviewDepth;\n    readonly categories: readonly ReviewCategory[];\n    readonly signal: AbortSignal;\n    readonly report: (progress: ReviewerProgress) => void;\n}',
   },
   {
     name: 'AdversarialReviewerResult',
@@ -3368,6 +3537,46 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DeleteRemoteHostResult',
     declaration: 'export interface DeleteRemoteHostResult {\n    readonly deleted: boolean;\n}',
+  },
+  {
+    name: 'DeploymentConfig',
+    declaration: 'export interface DeploymentConfig {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly generatedAt: string;\n    readonly steps: readonly DeploymentStep[];\n    readonly stepsSource: DeploymentStepsSource;\n    readonly stale: boolean;\n    readonly variables: readonly DeploymentVariable[];\n    readonly preview: string;\n}',
+  },
+  {
+    name: 'DeploymentFailure',
+    declaration: 'export interface DeploymentFailure {\n    readonly code: \'workspace-not-found\' | \'read-failed\' | \'invalid-key\' | \'invalid-step\' | \'invalid-document\' | \'credential-rejected\';\n    readonly message: string;\n}',
+  },
+  {
+    name: 'DeploymentImport',
+    declaration: 'export interface DeploymentImport {\n    readonly imported: readonly string[];\n    readonly skipped: readonly string[];\n    readonly config: DeploymentConfig;\n}',
+  },
+  {
+    name: 'DeploymentImportResult',
+    declaration: 'export type DeploymentImportResult = {\n    readonly ok: true;\n    readonly value: DeploymentImport;\n} | {\n    readonly ok: false;\n    readonly error: DeploymentFailure;\n};',
+  },
+  {
+    name: 'DeploymentResult',
+    declaration: 'export type DeploymentResult = {\n    readonly ok: true;\n    readonly value: DeploymentConfig;\n} | {\n    readonly ok: false;\n    readonly error: DeploymentFailure;\n};',
+  },
+  {
+    name: 'DeploymentStep',
+    declaration: 'export interface DeploymentStep {\n    readonly kind: DeploymentStepKind;\n    readonly description: string;\n    readonly command: string;\n    readonly workingDirectory: string;\n    readonly evidence?: string;\n}',
+  },
+  {
+    name: 'DeploymentStepInput',
+    declaration: 'export type DeploymentStepInput = Omit<DeploymentStep, \'evidence\'>;',
+  },
+  {
+    name: 'DeploymentStepKind',
+    declaration: 'export type DeploymentStepKind = \'install\' | \'build\' | \'migrate\' | \'start\' | \'custom\';',
+  },
+  {
+    name: 'DeploymentStepsSource',
+    declaration: 'export type DeploymentStepsSource = \'derived\' | \'user\';',
+  },
+  {
+    name: 'DeploymentVariable',
+    declaration: 'export interface DeploymentVariable {\n    readonly key: string;\n    readonly configured: boolean;\n    readonly source?: string;\n    readonly writable: boolean;\n}',
   },
   {
     name: 'DiffCallView',
@@ -4346,12 +4555,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewDepth = \'quick\' | \'standard\' | \'deep\';',
   },
   {
+    name: 'ReviewerProgress',
+    declaration: 'export interface ReviewerProgress {\n    readonly stage: ReviewProgressStage;\n    readonly detail: string | null;\n    readonly filesExamined: number;\n}',
+  },
+  {
     name: 'ReviewFinding',
     declaration: 'export interface ReviewFinding {\n    readonly filePath: string;\n    readonly startLine: number | null;\n    readonly endLine: number | null;\n    readonly severity: ReviewSeverity;\n    readonly category: ReviewCategory;\n    readonly description: string;\n    readonly recommendation: string;\n}',
   },
   {
     name: 'ReviewId',
     declaration: 'export type ReviewId = Branded<\'AdversarialReviewId\'>;',
+  },
+  {
+    name: 'ReviewProgress',
+    declaration: 'export interface ReviewProgress extends ReviewerProgress {\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'ReviewProgressStage',
+    declaration: 'export type ReviewProgressStage = \'preparing\' | \'thinking\' | \'examining\';',
   },
   {
     name: 'ReviewSeverity',
@@ -4778,6 +4999,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ShellExecSpec {\n    command: string;\n    workdir: string;\n    timeoutMs: number;\n    stdoutMaxBytes: number;\n    signal?: AbortSignal | undefined;\n    stdin?: string | undefined;\n    env?: Record<string, string> | undefined;\n    dshEnv?: DshEnvironment | undefined;\n    sandboxPolicy: SandboxExecutionPolicy | undefined;\n    remote: ShellRemoteTarget | undefined;\n}',
   },
   {
+    name: 'ShellOrdinaryEnvContributor',
+    declaration: 'export interface ShellOrdinaryEnvContributor {\n    name: string;\n    resolve(execution: ToolExecution): Promise<ShellOrdinaryEnvironment>;\n}',
+  },
+  {
+    name: 'ShellOrdinaryEnvironment',
+    declaration: 'export interface ShellOrdinaryEnvironment {\n    readonly env: Readonly<Record<string, string>>;\n    readonly secrets: readonly string[];\n}',
+  },
+  {
     name: 'ShellProcess',
     declaration: 'export interface ShellProcess {\n    status: ShellProcessStatus;\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    readonly done: Promise<void>;\n    sandbox?: ShellSandboxInfo;\n    readOutput(): ShellProcessRead;\n    kill(): boolean;\n}',
   },
@@ -4872,6 +5101,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SshConnection',
     declaration: 'export interface SshConnection {\n    readonly client: Client;\n    readonly hostKeyFingerprint: string;\n}',
+  },
+  {
+    name: 'StartedTestService',
+    declaration: 'export interface StartedTestService {\n    readonly description: string;\n    readonly command: string;\n    readonly failed: boolean;\n    output(): string;\n    stop(): Promise<void>;\n}',
   },
   {
     name: 'StorageBackend',
@@ -5122,12 +5355,220 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TerminalWaitReason = \'stdin_read\' | \'inferred_idle\' | \'timeout\' | \'session_exit\';',
   },
   {
+    name: 'TestApiExchange',
+    declaration: 'export interface TestApiExchange {\n    readonly method: string;\n    readonly url: string;\n    readonly status: number;\n    readonly requestBody: string | null;\n    readonly responseBody: string;\n}',
+  },
+  {
+    name: 'TestBrowserContext',
+    declaration: 'export interface TestBrowserContext {\n    readonly name: string;\n    readonly version: string;\n    readonly viewportWidth: number;\n    readonly viewportHeight: number;\n}',
+  },
+  {
+    name: 'TestCase',
+    declaration: 'export interface TestCase {\n    readonly caseId: TestCaseId;\n    readonly name: string;\n    readonly kind: TestKind;\n    readonly criterion: string | null;\n    readonly code: string;\n    readonly expectation: string;\n    readonly origin: TestCaseOrigin;\n}',
+  },
+  {
+    name: 'TestCaseId',
+    declaration: 'export type TestCaseId = Branded<\'TestCaseId\'>;',
+  },
+  {
+    name: 'TestCaseOrigin',
+    declaration: 'export type TestCaseOrigin = \'generated\' | \'authored\';',
+  },
+  {
+    name: 'TestCaseResult',
+    declaration: 'export interface TestCaseResult {\n    readonly caseId: TestCaseId;\n    readonly name: string;\n    readonly kind: TestKind;\n    readonly status: TestCaseStatus;\n    readonly durationMs: number;\n    readonly failure: string | null;\n    readonly evidence: TestEvidence;\n}',
+  },
+  {
+    name: 'TestCaseStatus',
+    declaration: 'export type TestCaseStatus = \'passed\' | \'failed\' | \'skipped\' | \'error\';',
+  },
+  {
+    name: 'TestEnvironment',
+    declaration: 'export interface TestEnvironment {\n    readonly appUrl: string;\n    readonly apiBaseUrl: string;\n    readonly browser: \'chromium\' | \'firefox\' | \'webkit\';\n    readonly headless: boolean;\n    readonly viewportWidth: number;\n    readonly viewportHeight: number;\n    readonly timeoutMs: number;\n    readonly workers: number;\n    readonly retries: number;\n}',
+  },
+  {
+    name: 'TestEvidence',
+    declaration: 'export interface TestEvidence {\n    readonly screenshots: readonly ImageAttachmentRef[];\n    readonly exchanges: readonly TestApiExchange[];\n    readonly logs: string;\n    readonly stack: string | null;\n    readonly browser: TestBrowserContext | null;\n}',
+  },
+  {
+    name: 'TestGenerator',
+    declaration: 'export interface TestGenerator {\n    readonly name: string;\n    generate(request: TestGeneratorRequest): Promise<TestGeneratorResult>;\n}',
+  },
+  {
+    name: 'TestGeneratorRequest',
+    declaration: 'export interface TestGeneratorRequest {\n    readonly parent: Agent;\n    readonly sessionId: SessionId;\n    readonly changeset: SessionChangeset;\n    readonly acceptanceCriteria: string | null;\n    readonly kinds: readonly TestKind[];\n    readonly environment: TestEnvironment;\n    readonly maxCases: number;\n    readonly signal: AbortSignal;\n}',
+  },
+  {
+    name: 'TestGeneratorResult',
+    declaration: 'export interface TestGeneratorResult {\n    readonly cases: readonly Omit<TestCase, \'caseId\' | \'origin\'>[];\n}',
+  },
+  {
+    name: 'TestKind',
+    declaration: 'export type TestKind = \'frontend\' | \'backend\';',
+  },
+  {
+    name: 'TestOutcome',
+    declaration: 'export type TestOutcome = \'passed\' | \'failed\';',
+  },
+  {
+    name: 'TestProgress',
+    declaration: 'export interface TestProgress extends TestProviderProgress {\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'TestProgressStage',
+    declaration: 'export type TestProgressStage = \'preparing\' | \'running\' | \'collecting\';',
+  },
+  {
+    name: 'TestProviderProgress',
+    declaration: 'export interface TestProviderProgress {\n    readonly stage: TestProgressStage;\n    readonly detail: string | null;\n    readonly completed: number;\n    readonly total: number | null;\n}',
+  },
+  {
     name: 'TestRemoteHostRequest',
     declaration: 'export type TestRemoteHostRequest = {\n    readonly kind: \'stored\';\n    readonly id: RemoteHostId;\n} | {\n    readonly kind: \'draft\';\n    readonly draft: RemoteHostDraft;\n};',
   },
   {
     name: 'TestRemoteHostResult',
     declaration: 'export interface TestRemoteHostResult {\n    readonly ok: boolean;\n    readonly banner?: string;\n    readonly hostKeyFingerprint?: string;\n    readonly error?: string;\n    readonly code?: string;\n}',
+  },
+  {
+    name: 'TestRun',
+    declaration: 'export interface TestRun {\n    readonly runId: TestRunId;\n    readonly sessionId: SessionId;\n    readonly status: TestRunStatus;\n    readonly outcome: TestOutcome | null;\n    readonly startedAt: number;\n    readonly endedAt: number | null;\n    readonly failure: string | null;\n    readonly progress: TestProgress | null;\n    readonly results: readonly TestCaseResult[];\n    readonly summary: TestSummary;\n}',
+  },
+  {
+    name: 'TestRunAlreadyRunning',
+    declaration: 'export interface TestRunAlreadyRunning {\n    readonly code: \'already-running\';\n    readonly sessionId: SessionId;\n    readonly runId: TestRunId | null;\n}',
+  },
+  {
+    name: 'TestRunEvidenceNotFound',
+    declaration: 'export interface TestRunEvidenceNotFound {\n    readonly code: \'evidence-not-found\';\n    readonly sessionId: SessionId;\n    readonly attachmentId: string;\n}',
+  },
+  {
+    name: 'TestRunExecuteResult',
+    declaration: 'export type TestRunExecuteResult = TestRunSuccess<TestRun> | TestRunRejected<TestRunSessionNotFound | TestRunNoRunner | TestRunAlreadyRunning | TestRunNoCases | TestRunNoWorkspace>;',
+  },
+  {
+    name: 'TestRunFailure',
+    declaration: 'export type TestRunFailure = TestRunSessionNotFound | TestRunNoGenerator | TestRunNoRunner | TestRunAlreadyRunning | TestRunNothingToTest | TestRunNoCases | TestRunNoWorkspace | TestRunEvidenceNotFound;',
+  },
+  {
+    name: 'TestRunGenerateRequest',
+    declaration: 'export interface TestRunGenerateRequest {\n    readonly acceptanceCriteria: string | null;\n}',
+  },
+  {
+    name: 'TestRunGenerateResult',
+    declaration: 'export type TestRunGenerateResult = TestRunSuccess<TestSuite> | TestRunRejected<TestRunSessionNotFound | TestRunNoGenerator | TestRunNoRunner | TestRunAlreadyRunning | TestRunNothingToTest>;',
+  },
+  {
+    name: 'TestRunId',
+    declaration: 'export type TestRunId = Branded<\'TestRunId\'>;',
+  },
+  {
+    name: 'TestRunListRequest',
+    declaration: 'export interface TestRunListRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'TestRunListResult',
+    declaration: 'export type TestRunListResult = TestRunSuccess<TestSuite> | TestRunRejected<TestRunSessionNotFound>;',
+  },
+  {
+    name: 'TestRunner',
+    declaration: 'export interface TestRunner {\n    readonly name: string;\n    readonly kind: TestKind;\n    run(request: TestRunnerRequest): Promise<TestRunnerResult>;\n}',
+  },
+  {
+    name: 'TestRunnerRequest',
+    declaration: 'export interface TestRunnerRequest {\n    readonly sessionId: SessionId;\n    readonly cwd: string;\n    readonly cases: readonly TestCase[];\n    readonly environment: TestEnvironment;\n    readonly maxEvidenceBytes: number;\n    readonly timeoutMs: number;\n    readonly signal: AbortSignal;\n    readonly sandboxPolicy: SandboxExecutionPolicy | undefined;\n    readonly report: (progress: TestProviderProgress) => void;\n}',
+  },
+  {
+    name: 'TestRunnerResult',
+    declaration: 'export interface TestRunnerResult {\n    readonly results: readonly TestCaseResult[];\n}',
+  },
+  {
+    name: 'TestRunNoCases',
+    declaration: 'export interface TestRunNoCases {\n    readonly code: \'no-cases\';\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'TestRunNoGenerator',
+    declaration: 'export interface TestRunNoGenerator {\n    readonly code: \'no-generator\';\n    readonly generator: string;\n}',
+  },
+  {
+    name: 'TestRunNoRunner',
+    declaration: 'export interface TestRunNoRunner {\n    readonly code: \'no-runner\';\n}',
+  },
+  {
+    name: 'TestRunNothingToTest',
+    declaration: 'export interface TestRunNothingToTest {\n    readonly code: \'nothing-to-test\';\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'TestRunNoWorkspace',
+    declaration: 'export interface TestRunNoWorkspace {\n    readonly code: \'no-workspace\';\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'TestRunRejected',
+    declaration: 'export interface TestRunRejected<E extends TestRunFailure> {\n    readonly ok: false;\n    readonly error: E;\n}',
+  },
+  {
+    name: 'TestRunScreenshot',
+    declaration: 'export interface TestRunScreenshot {\n    readonly mediaType: string;\n    readonly data: string;\n}',
+  },
+  {
+    name: 'TestRunScreenshotRequest',
+    declaration: 'export interface TestRunScreenshotRequest {\n    readonly attachmentId: string;\n}',
+  },
+  {
+    name: 'TestRunScreenshotResult',
+    declaration: 'export type TestRunScreenshotResult = TestRunSuccess<TestRunScreenshot> | TestRunRejected<TestRunSessionNotFound | TestRunEvidenceNotFound>;',
+  },
+  {
+    name: 'TestRunSessionNotFound',
+    declaration: 'export interface TestRunSessionNotFound {\n    readonly code: \'session-not-found\';\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'TestRunStatus',
+    declaration: 'export type TestRunStatus = \'in-progress\' | \'completed\' | \'failed\' | \'timeout\';',
+  },
+  {
+    name: 'TestRunSuccess',
+    declaration: 'export interface TestRunSuccess<T> {\n    readonly ok: true;\n    readonly value: T;\n}',
+  },
+  {
+    name: 'TestStatusCounts',
+    declaration: 'export type TestStatusCounts = Readonly<Record<TestCaseStatus, number>>;',
+  },
+  {
+    name: 'TestSuite',
+    declaration: 'export interface TestSuite {\n    readonly sessionId: SessionId;\n    readonly cases: readonly TestCase[];\n    readonly generatedAt: number | null;\n    readonly generator: string | null;\n    readonly runs: readonly TestRun[];\n}',
+  },
+  {
+    name: 'TestSummary',
+    declaration: 'export interface TestSummary {\n    readonly total: number;\n    readonly byStatus: TestStatusCounts;\n    readonly durationMs: number;\n}',
+  },
+  {
+    name: 'TestTargetAddress',
+    declaration: 'export interface TestTargetAddress {\n    readonly role: TestTargetRole;\n    readonly url: string;\n}',
+  },
+  {
+    name: 'TestTargetLease',
+    declaration: 'export interface TestTargetLease {\n    readonly alreadyServing: readonly TestTargetAddress[];\n    readonly started: readonly StartedTestService[];\n    release(): Promise<void>;\n}',
+  },
+  {
+    name: 'TestTargetProvider',
+    declaration: 'export interface TestTargetProvider {\n    readonly name: string;\n    start(request: TestTargetStartRequest): Promise<TestTargetStartResult>;\n}',
+  },
+  {
+    name: 'TestTargetRequest',
+    declaration: 'export interface TestTargetRequest extends Omit<TestTargetStartRequest, \'addresses\'> {\n    readonly addresses: readonly TestTargetAddress[];\n}',
+  },
+  {
+    name: 'TestTargetRole',
+    declaration: 'export type TestTargetRole = \'app\' | \'api\';',
+  },
+  {
+    name: 'TestTargetStartRequest',
+    declaration: 'export interface TestTargetStartRequest {\n    readonly sessionId: SessionId;\n    readonly cwd: string;\n    readonly addresses: readonly TestTargetAddress[];\n    readonly sandboxPolicy: SandboxExecutionPolicy | undefined;\n    readonly signal: AbortSignal;\n    readonly report: (detail: string) => void;\n}',
+  },
+  {
+    name: 'TestTargetStartResult',
+    declaration: 'export interface TestTargetStartResult {\n    readonly services: readonly StartedTestService[];\n}',
   },
   {
     name: 'TodoItem',

@@ -28,6 +28,8 @@ import { ProjectMemoryDialog } from './ProjectMemoryDialog.tsx'
 import type { ProjectMemoryTarget } from './ProjectMemoryDialog.tsx'
 import { ProjectInfoDialog } from './ProjectInfoDialog.tsx'
 import type { ProjectInfoTarget } from './ProjectInfoDialog.tsx'
+import { DeploymentDialog } from './DeploymentDialog.tsx'
+import type { DeploymentTarget } from './DeploymentDialog.tsx'
 import css from './WorkspaceBrowser.module.css'
 
 /**
@@ -269,6 +271,8 @@ type SessionTreeProps = Pick<
    * capability is composed, which leaves the row without the action.
    */
   onProjectInfoRequest?: ((workspaceId: WorkspaceId, currentTitle: string) => void) | undefined
+  /** Absent when no project-deployment capability is composed, which is what leaves the row without the action. */
+  onDeploymentRequest?: ((workspaceId: WorkspaceId, currentTitle: string) => void) | undefined
   /** Open the browser-owned session rename dialog. */
   onSessionRename: (sessionId: SessionNode['id'], currentTitle: string) => void
   /** Archive a session (row menu action; the row disappears on the state echo). */
@@ -286,7 +290,7 @@ type SessionTreeProps = Pick<
 /** The scrolling session tree; unmounting drops the sessions subscription and expand-all state. */
 function SessionTree({
   useSessions, startSession, open, forkSession, workspaces, archivedSessionIds,
-  onRenameRequest, onDeleteRequest, onManageMemoryRequest, onProjectInfoRequest,
+  onRenameRequest, onDeleteRequest, onManageMemoryRequest, onProjectInfoRequest, onDeploymentRequest,
   onSessionRename, onSessionArchive, onPullRequest,
   insertWorkspaceBefore, insertSessionBefore, orderBy,
   groupExpansion, setGroupExpanded,
@@ -528,6 +532,14 @@ function SessionTree({
                         projectInfo: () => {
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                           if (group.workspaceId !== undefined) onProjectInfoRequest(group.workspaceId, group.label)
+                        },
+                      },
+                    ...onDeploymentRequest === undefined
+                      ? {}
+                      : {
+                        deployment: () => {
+                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                          if (group.workspaceId !== undefined) onDeploymentRequest(group.workspaceId, group.label)
                         },
                       },
                     // Only a provisioned working copy has a remote to pull
@@ -815,6 +827,7 @@ export function WorkspaceBrowser({
   deleteWorkspace,
   projectMemory,
   projectInfo,
+  deployment,
   insertWorkspaceBefore,
   archiveSession,
   insertSessionBefore,
@@ -942,6 +955,7 @@ export function WorkspaceBrowser({
 
   // Project-info dialog, browser-owned for the same reason.
   const [infoTarget, setInfoTarget] = useState<ProjectInfoTarget | null>(null)
+  const [deploymentTarget, setDeploymentTarget] = useState<DeploymentTarget | null>(null)
 
   // Rename dialog (browser-owned so it outlives row unmounts during collapse).
   const [renameTarget, setRenameTarget] = useState<{ workspaceId: WorkspaceId; currentTitle: string } | null>(null)
@@ -1250,6 +1264,9 @@ export function WorkspaceBrowser({
                 {...projectInfo === undefined
                   ? {}
                   : { onProjectInfoRequest: (workspaceId, title) => { setInfoTarget({ workspaceId, title }) } }}
+                {...deployment === undefined
+                  ? {}
+                  : { onDeploymentRequest: (workspaceId, title) => { setDeploymentTarget({ workspaceId, title }) } }}
                 {...githubFlowAvailable ? { onPullRequest: setPullTarget } : {}}
               />
             ))}
@@ -1269,6 +1286,15 @@ export function WorkspaceBrowser({
           target={infoTarget}
           actions={projectInfo}
           onClose={() => { setInfoTarget(null) }}
+          t={t}
+        />
+      )}
+
+      {deployment !== undefined && (
+        <DeploymentDialog
+          target={deploymentTarget}
+          actions={deployment}
+          onClose={() => { setDeploymentTarget(null) }}
           t={t}
         />
       )}

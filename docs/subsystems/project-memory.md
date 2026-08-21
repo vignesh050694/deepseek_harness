@@ -104,7 +104,7 @@ refresh( workspaceId: WorkspaceId, options: { reason: ProjectMemoryRefreshReason
 
 Types: [WorkspaceId](workspace.md)
 
-Source: [`packages/project-memory/project-memory/src/index.ts:87`](../../packages/project-memory/project-memory/src/index.ts)
+Source: [`packages/project-memory/project-memory/src/index.ts:86`](../../packages/project-memory/project-memory/src/index.ts)
 
 <a id="project-memory-events"></a>
 
@@ -128,12 +128,11 @@ One workspace's project memory changed durably. Fires after the write resolves, 
  * @param payload.regenerated - whether the summarizer ran.
  * @param payload.reason - why the refresh that committed this ran.
  * @mode emit
- * @dshScopeScan unsupported
  */
 'project-memory/changed'(payload: { workspaceId: WorkspaceId digest: ProjectMemoryDigest regenerated: boolean reason: ProjectMemoryRefreshReason }): void
 ```
 
 Types: [WorkspaceId](workspace.md)
 
-Source: [`packages/project-memory/project-memory/src/index.ts:53`](../../packages/project-memory/project-memory/src/index.ts)
+Source: [`packages/project-memory/project-memory/src/index.ts:52`](../../packages/project-memory/project-memory/src/index.ts)
 <!-- END GENERATED cordis-surface -->

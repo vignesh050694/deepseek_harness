@@ -321,6 +321,27 @@ register(contributor: BashEnvContributor): () => void
 collect(execution: ToolExecution): DshEnvironment
 
 /**
+ * Register one ordinary-environment contributor. Names are unique, and the
+ * registration is disposed with the calling plugin fiber.
+ * @param contributor - the per-execution resolver.
+ * @returns the disposer that unregisters the contribution.
+ */
+registerOrdinary(contributor: ShellOrdinaryEnvContributor): () => void
+
+/**
+ * Build the ordinary environment for one shell tool execution.
+ *
+ * Two entries with the same name fail loudly rather than picking a winner:
+ * these values come from configuration a person edits, and a silently
+ * dropped one is a command running against the wrong database. The `DSH_`
+ * namespace is refused here for the same reason the managed channel owns
+ * it — a fact the harness guarantees cannot be shadowed by a contributor.
+ * @param execution - the current tool execution.
+ * @returns the merged entries and every value to keep out of captured output.
+ */
+async collectOrdinary(execution: ToolExecution): Promise<ShellOrdinaryEnvironment>
+
+/**
  * Enumerate plugin-contributed variables without executing their resolvers.
  * @returns declarations sorted by environment variable name.
  */
@@ -329,5 +350,5 @@ list(): BashEnvVariableInfo[]
 
 Types: [DshEnvironment](subprocess.md) · [ToolExecution](tools.md)
 
-Source: [`packages/shell/shell-env/src/index.ts:89`](../../packages/shell/shell-env/src/index.ts)
+Source: [`packages/shell/shell-env/src/index.ts:124`](../../packages/shell/shell-env/src/index.ts)
 <!-- END GENERATED cordis-surface -->

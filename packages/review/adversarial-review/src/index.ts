@@ -52,15 +52,17 @@ import type {
   AdversarialReviewRunResult,
   AdversarialReviewSessionNotFound,
   AdversarialReviewSuccess,
-  AdversarialReviewer,
-  AdversarialReviewerResult,
   ReviewCategory,
   ReviewDepth,
   ReviewFinding,
+  ReviewProgress,
   ReviewSeverity,
+  ReviewerProgress,
 } from './types.ts'
+import type { AdversarialReviewer, AdversarialReviewerResult } from './reviewer.ts'
 
 export type * from './types.ts'
+export type * from './reviewer.ts'
 export { ReviewCommentId, ReviewId } from './brand.ts'
 export {
   REVIEW_BLOCKING_SEVERITIES,
@@ -196,6 +198,7 @@ export class AdversarialReviewService extends TypertRemoteService {
   private readonly reviewers = new Map<string, AdversarialReviewer>()
   private table?: KvTable<SessionId, AdversarialReviewRow>
   private readonly operationTails = new Map<SessionId, Promise<void>>()
+  private readonly progressByRun = new Map<ReviewIdType, ReviewProgress>()
   private mutationAdmissionOpen = true
 
   /**
@@ -250,7 +253,8 @@ export class AdversarialReviewService extends TypertRemoteService {
     if (!known.ok) return known
     const reviews = this.currentReviews(request.sessionId, known.value)
     return success(Object.freeze({
-      reviews: Object.freeze(reviews.map(review => projectReview(request.sessionId, review))),
+      reviews: Object.freeze(reviews.map(review =>
+        projectReview(request.sessionId, review, this.progressByRun.get(review.reviewId) ?? null))),
     }))
   }
 
@@ -286,6 +290,12 @@ export class AdversarialReviewService extends TypertRemoteService {
 
     const reviewId = ReviewId(randomUUID())
     const startedAt = Date.now()
+    this.progressByRun.set(reviewId, Object.freeze({
+      stage: 'preparing',
+      detail: null,
+      filesExamined: 0,
+      updatedAt: startedAt,
+    }))
     await this.commit(sessionId, known.value, reviews => [
       {
         reviewId,
@@ -309,6 +319,9 @@ export class AdversarialReviewService extends TypertRemoteService {
       changeset,
       { reviewId, startedAt },
     )
+    // Dropped before the settled record is committed, so no read can observe a
+    // finished run still carrying a stage it is no longer in.
+    this.progressByRun.delete(reviewId)
     await this.commit(sessionId, known.value, reviews =>
       reviews.map(review => (review.reviewId === reviewId ? settled : review)))
     const projected = projectReview(sessionId, settled)
@@ -406,6 +419,7 @@ export class AdversarialReviewService extends TypertRemoteService {
         depth: this.config.depth,
         categories: this.config.categories,
         signal: deadline,
+        report: (progress) => { this.publishProgress(run.reviewId, progress) },
       })
       const comments = this.adopt(result, run.startedAt)
       return settled({
@@ -422,6 +436,16 @@ export class AdversarialReviewService extends TypertRemoteService {
         })
         : settled({ status: 'failed', failure: message.length === 0 ? 'the reviewer failed' : message })
     }
+  }
+
+  /**
+   * Keep the latest report for a run still under way. A report that arrives
+   * after the run settled is dropped rather than reviving a finished run: the
+   * seam removes the entry at settlement and never recreates it.
+   */
+  private publishProgress(reviewId: ReviewIdType, progress: ReviewerProgress): void {
+    if (!this.progressByRun.has(reviewId)) return
+    this.progressByRun.set(reviewId, Object.freeze({ ...progress, updatedAt: Date.now() }))
   }
 
   /** Apply the configured category, severity, and count bounds, then assign identity. */

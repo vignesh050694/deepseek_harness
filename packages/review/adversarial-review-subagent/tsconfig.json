@@ -15,6 +15,7 @@
     { "path": "../../core/agent" },
     { "path": "../../core/tools" },
     { "path": "../../llm/llm" },
+    { "path": "../../core/session" },
     { "path": "../../session/session-changeset" },
     { "path": "../../subagent/subagent" },
     { "path": "../../runtime-diagnostics/invariants" }

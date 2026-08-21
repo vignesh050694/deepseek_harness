@@ -68,6 +68,41 @@ export interface BashEnvVariableInfo extends BashEnvVariable {
   key: DshEnvironmentKey
 }
 
+/**
+ * One shell call's ordinary environment: the entries the command sees, and the
+ * values that must not survive into anything a person or a model reads back.
+ */
+export interface ShellOrdinaryEnvironment {
+  /** Entries merged into the command's environment, keyed by the name it sees. */
+  readonly env: Readonly<Record<string, string>>
+  /**
+   * Values a consumer redacts from captured output before rendering or logging
+   * it. A value is here because the command needs it set, not because anything
+   * downstream may read it — the two are different questions, and this is the
+   * one channel that answers both at once.
+   */
+  readonly secrets: readonly string[]
+}
+
+/**
+ * A plugin contribution to the ordinary (non-`DSH_*`) environment of one shell
+ * call. Unlike {@link BashEnvContributor}, keys are not declared up front: a
+ * contributor's names come from configuration a person edits, so ownership is
+ * checked when the values are collected rather than when the plugin loads.
+ */
+export interface ShellOrdinaryEnvContributor {
+  /** Stable contributor name used in diagnostics and duplicate detection. */
+  name: string
+  /**
+   * Resolve this contributor's entries for one tool execution.
+   * @param execution - the shell tool execution and its optional calling agent.
+   * @returns the entries to merge and the values to keep out of captured output.
+   */
+  resolve(execution: ToolExecution): Promise<ShellOrdinaryEnvironment>
+}
+
+const ORDINARY_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
+
 const DSH_SHELL_KEY = `${DSH_ENV_PREFIX}SHELL` as const
 const DSH_SESSION_ID_KEY = `${DSH_ENV_PREFIX}SESSION_ID` as const
 const DSH_SESSION_JSONL_KEY = `${DSH_ENV_PREFIX}SESSION_JSONL` as const
@@ -88,6 +123,7 @@ const BASH_ENV_KEY_SUFFIX = /^[A-Z][A-Z0-9_]*$/
  */
 export class ShellEnvRegistry extends Service {
   private readonly contributors = new Map<string, BashEnvContributor>()
+  private readonly ordinaryContributors = new Map<string, ShellOrdinaryEnvContributor>()
   private readonly keyOwners = new Map<DshEnvironmentKey, string>()
   private readonly dshHome: string
 
@@ -175,6 +211,61 @@ export class ShellEnvRegistry extends Service {
     return Object.freeze(Object.fromEntries(Object.entries(values).sort(([left], [right]) => left.localeCompare(right))))
   }
 
+  /**
+   * Register one ordinary-environment contributor. Names are unique, and the
+   * registration is disposed with the calling plugin fiber.
+   * @param contributor - the per-execution resolver.
+   * @returns the disposer that unregisters the contribution.
+   */
+  registerOrdinary(contributor: ShellOrdinaryEnvContributor): () => void {
+    const dispose = this.ctx.effect(function* (this: ShellEnvRegistry) {
+      if (contributor.name.trim().length === 0) {
+        throw new Error('shell ordinary env contributor name must be non-empty')
+      }
+      if (this.ordinaryContributors.has(contributor.name)) {
+        throw new Error(`shell ordinary env contributor "${contributor.name}" is already registered`)
+      }
+      this.ordinaryContributors.set(contributor.name, contributor)
+      yield () => { this.ordinaryContributors.delete(contributor.name) }
+    }.bind(this), 'shellEnv.registerOrdinary()')
+    return () => void dispose()
+  }
+
+  /**
+   * Build the ordinary environment for one shell tool execution.
+   *
+   * Two entries with the same name fail loudly rather than picking a winner:
+   * these values come from configuration a person edits, and a silently
+   * dropped one is a command running against the wrong database. The `DSH_`
+   * namespace is refused here for the same reason the managed channel owns
+   * it — a fact the harness guarantees cannot be shadowed by a contributor.
+   * @param execution - the current tool execution.
+   * @returns the merged entries and every value to keep out of captured output.
+   */
+  async collectOrdinary(execution: ToolExecution): Promise<ShellOrdinaryEnvironment> {
+    const env: Record<string, string> = {}
+    const owners = new Map<string, string>()
+    const secrets: string[] = []
+    const ordered = [...this.ordinaryContributors.values()]
+      .sort((left, right) => left.name.localeCompare(right.name))
+    for (const contributor of ordered) {
+      const resolved = await contributor.resolve(execution)
+      for (const [key, value] of Object.entries(resolved.env)) {
+        if (!ORDINARY_KEY.test(key) || key.startsWith(DSH_ENV_PREFIX)) {
+          throw new Error(`shell ordinary env contributor "${contributor.name}" returned invalid key "${key}"`)
+        }
+        const owner = owners.get(key)
+        if (owner !== undefined) {
+          throw new Error(`shell ordinary env key "${key}" is already supplied by contributor "${owner}"; contributor "${contributor.name}" cannot also supply it`)
+        }
+        owners.set(key, contributor.name)
+        env[key] = value
+      }
+      secrets.push(...resolved.secrets)
+    }
+    return Object.freeze({ env: Object.freeze(env), secrets: Object.freeze(secrets) })
+  }
+
   // TODO(bash-env-list-builtins): Include registry-owned built-ins before diagnostics,
   // prompt, or UI code treats list() as an exhaustive environment catalog.
   /**
@@ -190,6 +281,28 @@ export class ShellEnvRegistry extends Service {
       })))
       .sort((left, right) => left.key.localeCompare(right.key))
   }
+}
+
+/** What a redacted value is replaced with, whatever its length. */
+const REDACTION = '••••••'
+
+/**
+ * Remove every known secret value from one piece of captured output.
+ *
+ * The command's own environment holds real values, because a command given a
+ * masked one fails; what a person or a model reads back must not. Replacement
+ * is by exact substring, longest value first, so a value that contains another
+ * is not left half-visible. An empty value is skipped — it matches everywhere.
+ * @param text - captured output, as the tool would render it.
+ * @param secrets - the values to remove, from {@link ShellEnvRegistry.collectOrdinary}.
+ * @returns the text with every occurrence replaced.
+ */
+export function redactSecrets(text: string, secrets: readonly string[]): string {
+  let redacted = text
+  for (const secret of [...secrets].filter(value => value.length > 0).sort((left, right) => right.length - left.length)) {
+    redacted = redacted.split(secret).join(REDACTION)
+  }
+  return redacted
 }
 
 /**

@@ -1070,6 +1070,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-conversation ChatView id \'chat\'',
       'client-ui-review ReviewView id \'review\'',
+      'client-ui-tests TestsView id \'tests\'',
       'client-ui-trajectory TrajectoryView id \'trajectory\'',
       'client-ui-workspace-file-explorer ExplorerView id \'explore\'',
     ],

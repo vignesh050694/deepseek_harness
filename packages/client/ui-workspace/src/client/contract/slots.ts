@@ -246,6 +246,119 @@ export type WorkspaceBrowserInjected = DirectoryPickingInjected & {
    * the action.
    */
   projectInfo?: ProjectInfoActions | undefined
+  /**
+   * The deployment verbs behind the row's Deployment action. Absent when no
+   * project-deployment capability is composed, which is what leaves the row
+   * without the action.
+   */
+  deployment?: DeploymentActions | undefined
+}
+
+/** One deployment step as the Deployment dialog renders and edits it. */
+export interface DeploymentStepView {
+  /** What the step accomplishes. */
+  kind: 'install' | 'build' | 'migrate' | 'start' | 'custom'
+  /** One line describing the step, shown above the command. */
+  description: string
+  /** The shell command, without a leading `cd`. */
+  command: string
+  /** Workspace-relative directory the command runs in; `.` is the workspace root. */
+  workingDirectory: string
+  /** Manifest that proved a derived step; absent on one a person wrote. */
+  evidence?: string | undefined
+}
+
+/** One environment variable as the Deployment dialog renders it — never its value. */
+export interface DeploymentVariableView {
+  /** POSIX environment-variable name, as the command sees it. */
+  key: string
+  /** Whether the credential store currently resolves a value for it. */
+  configured: boolean
+  /** Which layer supplies the value, absent while unconfigured. */
+  source?: string | undefined
+  /** Whether storing a new value for it would succeed. */
+  writable: boolean
+}
+
+/** One workspace's deployment configuration as the dialog renders it. */
+export interface DeploymentConfigView {
+  /** Workspace this describes. */
+  workspaceId: WorkspaceId
+  /** ISO-8601 instant the configuration was read. */
+  generatedAt: string
+  /** The steps in force, in run order. */
+  steps: readonly DeploymentStepView[]
+  /** Whether the steps were deduced on this read or restored from a saved list. */
+  stepsSource: 'derived' | 'user'
+  /** Whether the workspace's manifests now derive different steps than the saved list. */
+  stale: boolean
+  /** The workspace's environment variables, in the order they were added. */
+  variables: readonly DeploymentVariableView[]
+  /** The steps as one copyable shell block, with every `$NAME` left as written. */
+  preview: string
+}
+
+/** What one `.env` import stored, beside the configuration it produced. */
+export interface DeploymentImportView {
+  /** Names stored by the import, in document order. */
+  imported: readonly string[]
+  /** Names left untouched because they already existed. */
+  skipped: readonly string[]
+  /** The configuration now in force. */
+  config: DeploymentConfigView
+}
+
+/**
+ * The verbs behind the Deployment dialog. Every one answers with the
+ * configuration now in force, so the dialog never has to reconstruct state
+ * from what it submitted.
+ */
+export interface DeploymentActions {
+  /**
+   * Read one workspace's deployment configuration as of now.
+   * @param workspaceId - Workspace to read.
+   * @returns the configuration in force.
+   */
+  read: (workspaceId: WorkspaceId) => Promise<DeploymentConfigView>
+  /**
+   * Replace the workspace's steps with the complete edited list. Editing,
+   * adding, deleting, and reordering all submit the whole list.
+   * @param workspaceId - Workspace to store the steps for.
+   * @param steps - The complete ordered list, which may be empty.
+   * @returns the configuration now in force.
+   */
+  saveSteps: (workspaceId: WorkspaceId, steps: readonly DeploymentStepView[]) => Promise<DeploymentConfigView>
+  /**
+   * Discard the saved steps so the next read derives them again; the
+   * variables are untouched.
+   * @param workspaceId - Workspace to reset.
+   * @returns the configuration now in force.
+   */
+  resetSteps: (workspaceId: WorkspaceId) => Promise<DeploymentConfigView>
+  /**
+   * Store one environment variable's value. The value goes to the credential
+   * store and never comes back in a reply.
+   * @param workspaceId - Workspace the variable belongs to.
+   * @param key - POSIX environment-variable name.
+   * @param value - The value to store.
+   * @returns the configuration now in force.
+   */
+  setVariable: (workspaceId: WorkspaceId, key: string, value: string) => Promise<DeploymentConfigView>
+  /**
+   * Remove one environment variable, value included.
+   * @param workspaceId - Workspace the variable belongs to.
+   * @param key - The name to remove.
+   * @returns the configuration now in force.
+   */
+  deleteVariable: (workspaceId: WorkspaceId, key: string) => Promise<DeploymentConfigView>
+  /**
+   * Store every assignment of a `.env` document.
+   * @param workspaceId - Workspace the variables belong to.
+   * @param document - The file's text.
+   * @param overwrite - Whether an assignment for an existing name replaces it.
+   * @returns what was stored and what was skipped.
+   */
+  importDotenv: (workspaceId: WorkspaceId, document: string, overwrite: boolean) => Promise<DeploymentImportView>
 }
 
 /** One detected technology as the Info dialog renders it. */

@@ -203,6 +203,141 @@ abstract capability(): DirectoryPickerCapability
 
 Source: [`packages/host/directory-picker/src/index.ts:131`](../../packages/host/directory-picker/src/index.ts)
 
+<a id="ctxprojectdeployment--projectdeploymentruntime"></a>
+
+### `ctx.projectDeployment` — `ProjectDeploymentRuntime`
+
+The deployment runtime (`ctx.projectDeployment`): what one workspace runs to build and start itself, and the environment its commands need.
+
+Two rules govern it. **A read is a fresh read**: the steps are derived from the workspace's manifests every time, so a project that grew a build script since the last read reports one. **A saved list is not the derivation's to replace**: once a person stores steps, a read returns exactly those and reports separately whether the manifests now imply something else.
+
+```ts cordis-catalog
+/**
+ * Describe one workspace's deployment as of now.
+ * @param workspaceId - Workspace to describe.
+ * @param signal - Cancellation for the manifest reads.
+ * @returns the configuration in force, or an explicit refusal.
+ */
+async describe(workspaceId: WorkspaceId, signal?: AbortSignal): Promise<DeploymentResult>
+
+/**
+ * Replace the workspace's steps with the list a person authored. The whole
+ * list is submitted every time, so editing, adding, deleting, and reordering
+ * are one operation and no step identity has to survive between them.
+ * @param workspaceId - Workspace to store the steps for.
+ * @param steps - The complete ordered list, which may be empty.
+ * @param signal - Cancellation for the manifest reads the stored fingerprint is taken from.
+ * @returns the configuration now in force, or an explicit refusal.
+ */
+async saveSteps( workspaceId: WorkspaceId, steps: readonly DeploymentStepInput[], signal?: AbortSignal, ): Promise<DeploymentResult>
+
+/**
+ * Discard the saved steps, so the next read derives them again. The
+ * workspace's variables are untouched: they are what a person configured,
+ * not what the derivation guessed.
+ * @param workspaceId - Workspace to reset.
+ * @returns the configuration now in force, or an explicit refusal.
+ */
+async resetSteps(workspaceId: WorkspaceId): Promise<DeploymentResult>
+
+/**
+ * Store one environment variable's value. The value goes to the credential
+ * store under this workspace's namespaced reference; this package records
+ * only that the workspace has the name.
+ * @param workspaceId - Workspace the variable belongs to.
+ * @param key - POSIX environment-variable name.
+ * @param value - The value, which is never stored or returned here.
+ * @returns the configuration now in force, or an explicit refusal.
+ */
+async setVariable(workspaceId: WorkspaceId, key: string, value: string): Promise<DeploymentResult>
+
+/**
+ * Remove one environment variable, value included.
+ * @param workspaceId - Workspace the variable belongs to.
+ * @param key - The name to remove; removing an absent one is a no-op.
+ * @returns the configuration now in force, or an explicit refusal.
+ */
+async deleteVariable(workspaceId: WorkspaceId, key: string): Promise<DeploymentResult>
+
+/**
+ * Store every assignment of a `.env` document.
+ *
+ * The document is read before anything is stored, so a file the reader
+ * cannot fully understand changes nothing: a partial import leaves a person
+ * believing the whole file landed. Values are never expanded — no `$NAME`,
+ * no command substitution — because the file arrives from outside the
+ * harness.
+ * @param workspaceId - Workspace the variables belong to.
+ * @param document - The file's text.
+ * @param overwrite - Whether an assignment for a key the workspace already has replaces it.
+ * @returns what was stored and what was skipped, or an explicit refusal.
+ */
+async importDotenv(workspaceId: WorkspaceId, document: string, overwrite: boolean): Promise<DeploymentImportResult>
+
+/**
+ * The environment one workspace's commands run with.
+ *
+ * Host-only, and deliberately not a Remote verb: this is the one operation
+ * that returns values, and it exists for the shell seam that puts them in a
+ * child process's environment. A key whose credential no longer resolves is
+ * omitted rather than passed as an empty string, which would shadow an
+ * ambient value with a blank.
+ * @param workspaceId - Workspace whose commands are about to run.
+ * @returns every configured variable, keyed by the name the command sees.
+ */
+async resolveEnvironment(workspaceId: WorkspaceId): Promise<Record<string, string>>
+
+/**
+ * Describe one workspace's deployment for a browser client.
+ * @param workspaceId - Workspace to describe.
+ * @returns the configuration in force, or an explicit refusal.
+ */
+@Remote('read') read(workspaceId: WorkspaceId): Promise<DeploymentResult>
+
+/**
+ * Replace the workspace's steps for a browser client.
+ * @param workspaceId - Workspace to store the steps for.
+ * @param steps - The complete ordered list.
+ * @returns the configuration now in force, or an explicit refusal.
+ */
+@Remote('saveSteps') saveStepsRemote(workspaceId: WorkspaceId, steps: readonly DeploymentStepInput[]): Promise<DeploymentResult>
+
+/**
+ * Discard the saved steps for a browser client.
+ * @param workspaceId - Workspace to reset.
+ * @returns the configuration now in force, or an explicit refusal.
+ */
+@Remote('resetSteps') resetStepsRemote(workspaceId: WorkspaceId): Promise<DeploymentResult>
+
+/**
+ * Store one environment variable for a browser client.
+ * @param workspaceId - Workspace the variable belongs to.
+ * @param key - POSIX environment-variable name.
+ * @param value - The value, which no reply ever carries back.
+ * @returns the configuration now in force, or an explicit refusal.
+ */
+@Remote('setVariable') setVariableRemote(workspaceId: WorkspaceId, key: string, value: string): Promise<DeploymentResult>
+
+/**
+ * Remove one environment variable for a browser client.
+ * @param workspaceId - Workspace the variable belongs to.
+ * @param key - The name to remove.
+ * @returns the configuration now in force, or an explicit refusal.
+ */
+@Remote('deleteVariable') deleteVariableRemote(workspaceId: WorkspaceId, key: string): Promise<DeploymentResult>
+
+/**
+ * Import a `.env` document for a browser client.
+ * @param workspaceId - Workspace the variables belong to.
+ * @param document - The file's text.
+ * @param overwrite - Whether an assignment for an existing key replaces it.
+ * @returns what was stored and what was skipped, or an explicit refusal.
+ */
+@Remote('importDotenv') importDotenvRemote(workspaceId: WorkspaceId, document: string, overwrite: boolean): Promise<DeploymentImportResult>
+```
+
+Source: [`packages/workspace/project-deployment/src/index.ts:110`](../../packages/workspace/project-deployment/src/index.ts)
+
 <a id="ctxprojectinfo--projectinforuntime"></a>
 
 ### `ctx.projectInfo` — `ProjectInfoRuntime`

@@ -219,3 +219,45 @@
   font-size: 12px;
   opacity: 0.75;
 }
+
+.progress {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.progressStage {
+  opacity: 0.85;
+}
+
+.progressDetail {
+  font-family: var(--dsh-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--dsh-surface-muted, rgba(127, 127, 127, 0.12));
+  overflow-wrap: anywhere;
+}
+
+.progressCount {
+  opacity: 0.6;
+}
+
+.note {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.75;
+}
+
+.noteLabel {
+  font-weight: 600;
+}
+
+.actionPrimary {
+  border-color: var(--dsh-accent, rgba(64, 128, 255, 0.6));
+  color: var(--dsh-accent, inherit);
+}

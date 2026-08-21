@@ -18,11 +18,18 @@
  * - `agentOptions` pins the reviewer's own model route, so a deployment can
  *   have a different model review than wrote.
  *
+ * While a child works, the plugin watches ITS session log and reports what the
+ * reviewer is doing back through the seam. That observation runs one way: it
+ * reads the child's tool calls to describe them and never feeds anything into
+ * the child, so the independence the three mechanisms above establish is
+ * unaffected.
+ *
  * @module @deepseek-ai/dsh-adversarial-review-subagent
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {
   AdversarialReviewer,
   AdversarialReviewerRequest,
@@ -33,9 +40,12 @@ import type {} from '@deepseek-ai/dsh-adversarial-review'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { readFindings, REVIEW_OUTPUT_SCHEMA } from './findings.ts'
 import { ADVERSARIAL_PERSONA, buildReviewBrief } from './prompt.ts'
+import { readToolActivity } from './progress.ts'
 
 export { REVIEW_OUTPUT_SCHEMA, readFindings } from './findings.ts'
 export { ADVERSARIAL_PERSONA, buildReviewBrief } from './prompt.ts'
+export { readToolActivity } from './progress.ts'
+export type { ToolActivity } from './progress.ts'
 
 /** Cordis plugin name. */
 export const name = 'adversarial-review-subagent'
@@ -106,6 +116,7 @@ class SubagentReviewer implements AdversarialReviewer {
       ...(this.config.provider === '' ? {} : { provider: this.config.provider }),
       ...(this.config.model === '' ? {} : { model: this.config.model }),
     }
+    request.report({ stage: 'preparing', detail: null, filesExamined: 0 })
     const run = await this.ctx.subagents.start(this.config.subagentProvider, {
       label: 'adversarial review',
       prompt: [{ type: 'text', text: buildReviewBrief(request, this.config.maxBriefBytes) }],
@@ -116,6 +127,7 @@ class SubagentReviewer implements AdversarialReviewer {
       outputSchema: REVIEW_OUTPUT_SCHEMA,
       ...(Object.keys(agentOptions).length === 0 ? {} : { agentOptions }),
     })
+    const unwatch = this.watch(run.id, request.report)
     try {
       const result = await run.result
       if (result.stopReason !== 'completed') {
@@ -126,8 +138,44 @@ class SubagentReviewer implements AdversarialReviewer {
         reviewerModel: this.config.model === '' ? null : this.config.model,
       }
     } finally {
+      unwatch()
       await run.dispose()
     }
+  }
+
+  /**
+   * Report what the child is doing by reading its own session log.
+   *
+   * Registered after `start` resolves, which is the first point the child's id
+   * exists; the child has not yet completed a model round-trip by then, so no
+   * tool call precedes the listener. A remote run publishes no local session
+   * under this id, and simply reports nothing beyond `preparing`.
+   *
+   * @param childId - the reviewing child's session id.
+   * @param report - the seam's progress channel.
+   * @returns the listener's disposer.
+   */
+  private watch(
+    childId: SessionId,
+    report: AdversarialReviewerRequest['report'],
+  ): () => void {
+    const filesRead = new Set<string>()
+    let lastActivity: string | null = null
+    return this.ctx.on('session/event', (session: Session, event: SessionEvent) => {
+      if (session.id !== childId) return
+      if (event.type === 'step/start') {
+        // The step's own generation is the long part of an examination, and the
+        // tool calls before it flash past. Carrying the last one forward keeps
+        // the line saying what the reviewer last looked at.
+        report({ stage: 'thinking', detail: lastActivity, filesExamined: filesRead.size })
+        return
+      }
+      if (event.type !== 'tool/call') return
+      const activity = readToolActivity(event.data.name, event.data.arguments)
+      if (activity.filePath !== null) filesRead.add(activity.filePath)
+      lastActivity = activity.detail
+      report({ stage: 'examining', detail: activity.detail, filesExamined: filesRead.size })
+    })
   }
 
   /**

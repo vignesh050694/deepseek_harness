@@ -5,7 +5,7 @@
 
 Every `config:` block a `cordis.yml` entry can set: for each loadable harness package, the verbatim config declaration (JSDoc included) its `apply` function or service constructor receives, with every referenced type pasted alongside (package-local types) or linked (everything else). The paste is the plugin's full declared config type — a field the runtime schema deliberately excludes is a runtime-only seam (its own JSDoc says so) and is not settable from `cordis.yml`. This is the **deployment**-axis reference — the wiring a plugin author works against is the generated Cordis API region on each [subsystem page](subsystems/core.md), the model-facing tool schemas are the [tool catalog](tool-catalog.md), and [subsystems/](subsystems/core.md) documents the types these declarations reference.
 
-This file is GENERATED from source (`scripts/gen-config-catalog.ts`) and verified fresh by `pnpm run verify-config-catalog` (part of `doc-sync`) — do not edit it by hand. Declaration blocks use a `ts config-catalog` fence (skipped by doc-typecheck, since a lone declaration referencing imports is not standalone-compilable). The generator also cross-checks the runtime schemastery schema against the pasted declaration — every schema-validated key, nested keys included, must be locatable on the declared config type — so the paste cannot hide a loader-accepted field.
+This file is GENERATED from source (`scripts/gen-config-catalog.ts`) — do not edit it by hand; regenerate it with `pnpm run gen-doc-catalogs`. Declaration blocks use a `ts config-catalog` fence (skipped by doc-typecheck, since a lone declaration referencing imports is not standalone-compilable). The generator also cross-checks the runtime schemastery schema against the pasted declaration — every schema-validated key, nested keys included, must be locatable on the declared config type — so the paste cannot hide a loader-accepted field.
 
 A `Requires:` line lists the service keys the plugin `inject`s: its `cordis.yml` tree must also load providers for those services. Scope is the harness tier (`packages/`); the vendored cordis plugins a config tree may also load (`hmr`, the console logger, …) are pinned upstream source ([vendoring policy](../vendor/README.md)) and not catalogued here.
 
@@ -123,7 +123,7 @@ export type ReviewCategory = 'bug' | 'security' | 'design' | 'test' | 'quality'
 export type ReviewSeverity = 'blocker' | 'critical' | 'major' | 'minor'
 ```
 
-Source: [`packages/review/adversarial-review/src/index.ts:95`](../packages/review/adversarial-review/src/index.ts)
+Source: [`packages/review/adversarial-review/src/index.ts:97`](../packages/review/adversarial-review/src/index.ts)
 
 <a id="deepseek-aidsh-adversarial-review-subagent"></a>
 
@@ -158,7 +158,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/review/adversarial-review-subagent/src/index.ts:45`](../packages/review/adversarial-review-subagent/src/index.ts)
+Source: [`packages/review/adversarial-review-subagent/src/index.ts:55`](../packages/review/adversarial-review-subagent/src/index.ts)
 
 <a id="deepseek-aidsh-agent-default-model"></a>
 
@@ -1528,6 +1528,34 @@ export interface PlanModeConfig {
 
 Source: [`packages/plan/plan-mode/src/index.ts:70`](../packages/plan/plan-mode/src/index.ts)
 
+<a id="deepseek-aidsh-project-deployment"></a>
+
+## `@deepseek-ai/dsh-project-deployment`
+
+Requires: `storageDomain` · `workspaceRegistry` · `fs` · `credentials`
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /** Ceiling on bytes read from one manifest; a larger file is read truncated. */
+  maxFileBytes?: number
+  /**
+   * How many levels below the workspace root the service scan descends. `0`
+   * reads the root only, which is what a deployment of a single project needs;
+   * the default reaches a monorepo's `apps/web` without walking a whole tree.
+   */
+  maxDepth?: number
+  /**
+   * Ceiling on the number of services one workspace reports. A workspace with
+   * more reports the shallowest ones: a surface listing every package of a
+   * large monorepo is not a deployment description.
+   */
+  maxServices?: number
+}
+```
+
+Source: [`packages/workspace/project-deployment/src/index.ts:66`](../packages/workspace/project-deployment/src/index.ts)
+
 <a id="deepseek-aidsh-project-info"></a>
 
 ## `@deepseek-ai/dsh-project-info`
@@ -2670,6 +2698,195 @@ export interface Config {
 
 Source: [`packages/terminal/terminal-bash/src/config.ts:6`](../packages/terminal/terminal-bash/src/config.ts)
 
+<a id="deepseek-aidsh-test-generator-subagent"></a>
+
+## `@deepseek-ai/dsh-test-generator-subagent`
+
+Requires: `testRuns` · `subagents`
+
+```ts config-catalog
+/** Required deployment policy for the generating child. */
+export interface Config {
+  /** Registry name this generator registers under on `ctx.testRuns`. */
+  generatorName: string
+  /**
+   * Subagent provider that establishes the child. It must be one whose children
+   * start fresh; a seeding provider would hand the generator the conversation
+   * that produced the code, and the plugin refuses to use one.
+   */
+  subagentProvider: string
+  /**
+   * Tools the child may use, by global tool name. Everything else is removed
+   * from the child's prompt and refuses to execute, which is how read-only
+   * access is enforced rather than merely requested. An unknown name fails loud
+   * at the child's creation.
+   */
+  allowTools: string[]
+  /** Provider route for the generator's model requests; empty inherits the parent's route. */
+  provider: string
+  /** Model id for the generator's requests; empty inherits the parent's model. */
+  model: string
+  /** Cap on the rendered diff section of the brief, in characters. */
+  maxBriefBytes: number
+}
+```
+
+Source: [`packages/testing/test-generator-subagent/src/index.ts:46`](../packages/testing/test-generator-subagent/src/index.ts)
+
+<a id="deepseek-aidsh-test-run"></a>
+
+## `@deepseek-ai/dsh-test-run`
+
+Requires: `storageDomain` · `sessionPersistence` · `sessions` · `sessionChangeset` · `attachments`
+
+```ts config-catalog
+/** Required deployment policy for test generation and execution. */
+export interface Config {
+  /** Registry name of the generator that writes cases; generation fails loud when it is absent. */
+  readonly generator: string
+  /** Whole-millisecond deadline for one generation, after which it is abandoned. */
+  readonly generateTimeoutMs: number
+  /** Whole-millisecond deadline for one run, after which the run is recorded as `timeout`. */
+  readonly runTimeoutMs: number
+  /** Maximum runs retained per Session; older runs are dropped once exceeded. */
+  readonly retainRuns: number
+  /** Maximum cases retained from one generation. */
+  readonly maxCases: number
+  /** Maximum UTF-8 bytes retained for one case's logs or one captured response body. */
+  readonly maxEvidenceBytes: number
+  /** Composition layer of the test environment, below any user settings section. */
+  readonly environment: TestEnvironment
+}
+
+/**
+ * Where the tests point and how the browser runs them: the user-editable half
+ * of test policy, resolved from the `tests` settings namespace over the values
+ * the deployment composed.
+ */
+export interface TestEnvironment {
+  /** Base URL of the deployed frontend, e.g. `http://localhost:3000`. */
+  readonly appUrl: string
+  /** Base URL of the deployed backend API; empty when the project has none. */
+  readonly apiBaseUrl: string
+  /** Browser engine Playwright drives. */
+  readonly browser: 'chromium' | 'firefox' | 'webkit'
+  /** Whether the browser runs without a visible window. */
+  readonly headless: boolean
+  /** Browser viewport width in CSS pixels. */
+  readonly viewportWidth: number
+  /** Browser viewport height in CSS pixels. */
+  readonly viewportHeight: number
+  /** Whole-millisecond deadline for one case. */
+  readonly timeoutMs: number
+  /** Cases executed concurrently. */
+  readonly workers: number
+  /** Attempts a failing case is given before its result is recorded. */
+  readonly retries: number
+}
+```
+
+Source: [`packages/testing/test-run/src/index.ts:138`](../packages/testing/test-run/src/index.ts)
+
+<a id="deepseek-aidsh-test-runner-playwright"></a>
+
+## `@deepseek-ai/dsh-test-runner-playwright`
+
+Requires: `testRuns` · `shell` · `fs` · `attachments`
+
+```ts config-catalog
+/** Required deployment policy for executing a frontend suite. */
+export interface Config {
+  /** Registry name recorded on results so a reader can tell which executor ran. */
+  runnerName: string
+  /**
+   * Base command that runs Playwright, without a config argument. The runner
+   * appends `--config <path>`. It is configuration because how a deployment
+   * reaches Playwright — a workspace binary, `npx`, a container wrapper —
+   * varies with the machine and not with the suite.
+   */
+  command: string
+  /**
+   * Command that removes one materialized suite, without its path. The runner
+   * appends the quoted directory. It is configuration because the POSIX form
+   * does not run on every shell executor this harness composes.
+   */
+  cleanupCommand: string
+  /** Workspace-relative directory suites are materialized under. */
+  workDirectory: string
+  /**
+   * Environment the command needs beyond the tested application's addresses.
+   *
+   * It is configuration because what a Playwright command must be told varies
+   * with the machine, not with the suite: a confining executor allows writes
+   * only under the workspace and the platform temporary areas, so a command
+   * that reaches Playwright through a package manager has to be pointed at a
+   * cache inside one of them or it fails on its own log directory. The
+   * runner's own {@link APP_URL_VARIABLE} and {@link API_URL_VARIABLE} are
+   * applied after these and cannot be overridden here.
+   */
+  env: Record<string, string>
+  /** Screenshots retained for one case; the rest are left on disk and swept with the suite. */
+  maxScreenshotsPerCase: number
+}
+```
+
+Source: [`packages/testing/test-runner-playwright/src/index.ts:77`](../packages/testing/test-runner-playwright/src/index.ts)
+
+<a id="deepseek-aidsh-test-target"></a>
+
+## `@deepseek-ai/dsh-test-target`
+
+```ts config-catalog
+/** Required deployment policy for holding a test target up. */
+export interface Config {
+  /** Whole-millisecond deadline for one probe of one address. */
+  probeTimeoutMs: number
+  /** Whole milliseconds between readiness polls of an address that has not answered yet. */
+  probeIntervalMs: number
+  /**
+   * Whole milliseconds a started service is given to begin answering. It is
+   * configuration because a cold Vite start and a container image pull differ
+   * by an order of magnitude, and getting it wrong costs either a run that
+   * fails a healthy slow start or one that holds a dead start open.
+   */
+  readinessTimeoutMs: number
+}
+```
+
+Source: [`packages/testing/test-target/src/index.ts:41`](../packages/testing/test-target/src/index.ts)
+
+<a id="deepseek-aidsh-test-target-deployment"></a>
+
+## `@deepseek-ai/dsh-test-target-deployment`
+
+Requires: `testTarget` · `projectDeployment` · `workspaceRegistry` · `shell`
+
+```ts config-catalog
+/** Required deployment policy for starting an application under test. */
+export interface Config {
+  /** Registry name reported when this provider refuses a start. */
+  providerName: string
+  /**
+   * Deployment step kinds a test run executes, in the order the configuration
+   * lists them. It is configuration because what a machine must do before the
+   * application answers varies with the machine: a checkout that already has
+   * its dependencies needs only `start`, and one provisioned per run needs
+   * `install` and `build` first. Every kind other than `start` is run to
+   * completion before the next step; `start` is left running and becomes what
+   * the lease stops.
+   */
+  stepKinds: DeploymentStepKind[]
+  /** Whole-millisecond deadline for one step that must finish before the next begins. */
+  prepareTimeoutMs: number
+  /** Maximum UTF-8 bytes of one service's output retained for a startup-failure message. */
+  outputMaxBytes: number
+}
+```
+
+Depends on: `DeploymentStepKind` (`@deepseek-ai/dsh-project-deployment/types`)
+
+Source: [`packages/testing/test-target-deployment/src/index.ts:50`](../packages/testing/test-target-deployment/src/index.ts)
+
 <a id="deepseek-aidsh-time-context"></a>
 
 ## `@deepseek-ai/dsh-time-context`
@@ -2729,7 +2946,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/tool-bash/src/index.ts:35`](../packages/shell/tool-bash/src/index.ts)
+Source: [`packages/shell/tool-bash/src/index.ts:36`](../packages/shell/tool-bash/src/index.ts)
 
 <a id="deepseek-aidsh-tool-bash-persistent"></a>
 
@@ -3458,6 +3675,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-sidebar` ([`packages/client/ui-sidebar/src/index.ts`](../packages/client/ui-sidebar/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-skill` ([`packages/client/ui-skill/src/index.ts`](../packages/client/ui-skill/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-subagent` ([`packages/client/ui-subagent/src/index.ts`](../packages/client/ui-subagent/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-tests` ([`packages/client/ui-tests/src/index.ts`](../packages/client/ui-tests/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-theme` ([`packages/client/ui-theme/src/index.ts`](../packages/client/ui-theme/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-tool` ([`packages/client/ui-tool/src/index.ts`](../packages/client/ui-tool/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-trajectory` ([`packages/client/ui-trajectory/src/index.ts`](../packages/client/ui-trajectory/src/index.ts))
@@ -3479,6 +3697,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-host-plugin-inventory` — requires `loader` ([`packages/host/plugin-inventory/src/index.ts`](../packages/host/plugin-inventory/src/index.ts))
 - `@deepseek-ai/dsh-llm` ([`packages/llm/llm/src/index.ts`](../packages/llm/llm/src/index.ts))
 - `@deepseek-ai/dsh-lsp` ([`packages/lsp/lsp/src/index.ts`](../packages/lsp/lsp/src/index.ts))
+- `@deepseek-ai/dsh-project-deployment-env` — requires `shellEnv` · `projectDeployment` · `workspaceRegistry` ([`packages/workspace/project-deployment-env/src/index.ts`](../packages/workspace/project-deployment-env/src/index.ts))
 - `@deepseek-ai/dsh-project-memory` — requires `storageDomain` · `workspaceRegistry` ([`packages/project-memory/project-memory/src/index.ts`](../packages/project-memory/project-memory/src/index.ts))
 - `@deepseek-ai/dsh-project-memory-context` — requires `projectMemory` · `workspaceRegistry` ([`packages/context/project-memory-context/src/index.ts`](../packages/context/project-memory-context/src/index.ts))
 - `@deepseek-ai/dsh-schedule` — requires `agents` · `sessions` · `tools` · `sessionPersistence` ([`packages/schedule/schedule/src/index.ts`](../packages/schedule/schedule/src/index.ts))

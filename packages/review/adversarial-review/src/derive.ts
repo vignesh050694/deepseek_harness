@@ -16,6 +16,7 @@ import type {
   AdversarialReviewComment,
   ReviewCategory,
   ReviewFinding,
+  ReviewProgress,
   ReviewSeverity,
   ReviewSummary,
   ReviewVerdict,
@@ -135,12 +136,18 @@ export function snapshotComment(comment: AdversarialReviewComment): AdversarialR
 
 /**
  * Project one stored run into the public view, attaching the Session identity
- * the record is keyed by and the summary derived from its findings.
+ * the record is keyed by, the summary derived from its findings, and the live
+ * progress the running examination last reported.
  * @param sessionId - the Session the record belongs to.
  * @param review - the stored run.
+ * @param progress - the latest in-memory report for this run, or null when none is held.
  * @returns the frozen public run.
  */
-export function projectReview(sessionId: SessionId, review: StoredReview): AdversarialReview {
+export function projectReview(
+  sessionId: SessionId,
+  review: StoredReview,
+  progress: ReviewProgress | null = null,
+): AdversarialReview {
   const comments = Object.freeze(bySeverity(review.comments).map(snapshotComment))
   return Object.freeze({
     reviewId: review.reviewId,
@@ -153,6 +160,7 @@ export function projectReview(sessionId: SessionId, review: StoredReview): Adver
     reviewer: review.reviewer,
     reviewerModel: review.reviewerModel,
     failure: review.failure,
+    progress: review.status === 'in-progress' ? progress : null,
     comments,
     summary: summarize(comments),
   })

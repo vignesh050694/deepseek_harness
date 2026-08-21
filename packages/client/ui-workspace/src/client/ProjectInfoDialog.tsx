@@ -13,11 +13,10 @@
  * analysis — a model request over every manifest the workspace holds — and
  * says so while it runs.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import {
-  Button, IconCheckOutline16, IconCopyOutline16, IconWarningOutline16, MarkdownText, Modal, writeClipboard,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCheckOutline16, IconWarningOutline16, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { CopyButton } from './CopyButton.tsx'
 import type { WorkspaceId } from '@deepseek-ai/dsh-client-runtime/client'
 import type {
   ProjectAnalysisView, ProjectInfoActions, ProjectInfoView, ProjectPrerequisiteView, ProjectSetupStepView,
@@ -80,47 +79,18 @@ function stampOf(iso: string): string {
   return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString()
 }
 
-/**
- * A control that puts exactly the text beside it on the clipboard, and says
- * so for a moment afterwards.
- * @param props.text - the exact text to copy.
- * @param props.t - the browser root's locale seat.
- * @returns the copy control.
- */
-function CopyButton({ text, t }: { text: string; t: Translate }) {
-  const [copied, setCopied] = useState(false)
-  // A copy landing after the dialog closed would set state on an unmounted
-  // component, so the timer is owned and cleared here.
-  const timer = useRef<number | undefined>(undefined)
-  useEffect(() => () => { window.clearTimeout(timer.current) }, [])
-  const onCopy = useCallback(() => {
-    writeClipboard(text)
-      .then((accepted) => {
-        if (!accepted) return
-        setCopied(true)
-        window.clearTimeout(timer.current)
-        timer.current = window.setTimeout(() => { setCopied(false) }, 1500)
-      })
-      .catch(() => {
-        // A refused clipboard is the host's answer, not an error this dialog
-        // reports: the text stays on screen and selectable either way.
-      })
-  }, [text])
-  return (
-    <button type="button" className={css.copyButton} onClick={onCopy} aria-label={t('info.copy')}>
-      {copied ? <IconCheckOutline16 /> : <IconCopyOutline16 />}
-      <span>{copied ? t('info.copied') : t('info.copy')}</span>
-    </button>
-  )
-}
-
 /** A shell block with its own copy control. */
 function CommandBlock({ commands, t }: { commands: readonly string[]; t: Translate }) {
   const text = commands.join('\n')
   return (
     <div className={css.commandBlock}>
       <pre className={css.commands}>{text}</pre>
-      <CopyButton text={text} t={t} />
+      <CopyButton
+        text={text}
+        label={t('info.copy')}
+        copiedLabel={t('info.copied')}
+        className={css.copyButton}
+      />
     </div>
   )
 }

@@ -72,6 +72,7 @@
     "@deepseek-ai/dsh-invariants": "workspace:^",
     "@deepseek-ai/dsh-llm": "workspace:^",
     "@deepseek-ai/dsh-message-feedback": "workspace:^",
+    "@deepseek-ai/dsh-project-deployment": "workspace:^",
     "@deepseek-ai/dsh-project-info": "workspace:^",
     "@deepseek-ai/dsh-project-memory": "workspace:^",
     "@deepseek-ai/dsh-remote-host": "workspace:^",
@@ -79,6 +80,7 @@
     "@deepseek-ai/dsh-session-changeset": "workspace:^",
     "@deepseek-ai/dsh-session-persistence": "workspace:^",
     "@deepseek-ai/dsh-settings": "workspace:^",
+    "@deepseek-ai/dsh-test-run": "workspace:^",
     "@deepseek-ai/dsh-typert-registry": "workspace:^",
     "@deepseek-ai/dsh-user-story": "workspace:^"
   },
@@ -97,6 +99,7 @@
     "@deepseek-ai/dsh-invariants": "workspace:^",
     "@deepseek-ai/dsh-llm": "workspace:^",
     "@deepseek-ai/dsh-message-feedback": "workspace:^",
+    "@deepseek-ai/dsh-project-deployment": "workspace:^",
     "@deepseek-ai/dsh-project-info": "workspace:^",
     "@deepseek-ai/dsh-project-memory": "workspace:^",
     "@deepseek-ai/dsh-remote-host": "workspace:^",
@@ -104,6 +107,7 @@
     "@deepseek-ai/dsh-session-changeset": "workspace:^",
     "@deepseek-ai/dsh-session-persistence": "workspace:^",
     "@deepseek-ai/dsh-settings": "workspace:^",
+    "@deepseek-ai/dsh-test-run": "workspace:^",
     "@deepseek-ai/dsh-typert-registry": "workspace:^",
     "@deepseek-ai/dsh-user-story": "workspace:^"
   }

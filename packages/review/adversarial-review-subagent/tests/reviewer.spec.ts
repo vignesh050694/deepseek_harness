@@ -43,6 +43,8 @@ class TestSubagents extends Service {
     ['fork', { inheritsParentContext: true }],
   ])
 
+  /** The child session id every started run publishes under. */
+  readonly childId = 'child-1' as SessionId
   structured: unknown = { findings: [] }
   stopReason = 'completed'
   disposed = 0
@@ -60,6 +62,7 @@ class TestSubagents extends Service {
     this.starts.push({ provider, request })
     if (this.startFailure !== undefined) return Promise.reject(this.startFailure)
     return Promise.resolve({
+      id: this.childId,
       result: Promise.resolve({ output: [], structured: this.structured, stopReason: this.stopReason }),
       dispose: () => { this.disposed += 1; return Promise.resolve() },
     })
@@ -103,6 +106,7 @@ function reviewRequest(overrides: Partial<AdversarialReviewerRequest> = {}): Adv
     depth: 'standard',
     categories: ALL,
     signal: AbortSignal.timeout(5_000),
+    report: () => {},
     ...overrides,
   }
 }

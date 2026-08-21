@@ -27,6 +27,13 @@ export type ReviewKey =
   | 'review.severity.minor'
   | 'review.finding.recommendation'
   | 'review.finding.wholeFile'
+  | 'review.finding.note'
+  | 'review.progress.preparing'
+  | 'review.progress.thinking'
+  | 'review.progress.examining'
+  | 'review.progress.filesExamined'
+  | 'review.action.fixWithAgent'
+  | 'review.action.sending'
   | 'review.action.acknowledge'
   | 'review.action.fixed'
   | 'review.action.ignore'
@@ -42,6 +49,8 @@ export type ReviewKey =
   | 'review.error.nothingToReview'
   | 'review.error.sessionNotFound'
   | 'review.error.generic'
+  | 'review.error.noConversation'
+  | 'review.sentToAgent'
 
 /** Namespace this package's dictionaries register under. */
 export const NS = 'review' as const
@@ -75,6 +84,13 @@ export const en: Record<ReviewKey, string> = {
   'review.severity.minor': 'Minor',
   'review.finding.recommendation': 'Recommendation',
   'review.finding.wholeFile': 'whole file',
+  'review.finding.note': 'Note',
+  'review.progress.preparing': 'Starting the reviewer…',
+  'review.progress.thinking': 'The reviewer is deciding what to look at…',
+  'review.progress.examining': 'Examining',
+  'review.progress.filesExamined': '{count} files read',
+  'review.action.fixWithAgent': 'Fix with Agent',
+  'review.action.sending': 'Sending…',
   'review.action.acknowledge': 'Acknowledge',
   'review.action.fixed': 'Mark fixed',
   'review.action.ignore': 'Ignore',
@@ -90,4 +106,6 @@ export const en: Record<ReviewKey, string> = {
   'review.error.nothingToReview': 'This session changed no files, so there is nothing to review.',
   'review.error.sessionNotFound': 'This session is no longer available.',
   'review.error.generic': 'The review could not be started.',
+  'review.error.noConversation': 'This session cannot accept a prompt right now.',
+  'review.sentToAgent': 'Sent to the coding agent to fix.',
 }

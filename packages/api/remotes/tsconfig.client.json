@@ -37,6 +37,9 @@
       "path": "../../review/adversarial-review"
     },
     {
+      "path": "../../testing/test-run"
+    },
+    {
       "path": "../../host/plugin-inventory"
     },
     {

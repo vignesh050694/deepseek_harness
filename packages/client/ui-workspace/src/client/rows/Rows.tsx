@@ -8,7 +8,7 @@
 import { useState } from 'react'
 import clsx from 'clsx'
 import {
-  HoverCard, IconArchiveOutline20, IconBranchOutline16, IconCodeOutline16, IconEditOutline16,
+  HoverCard, IconArchiveOutline20, IconBranchOutline16, IconCodeOutline16, IconEditOutline16, IconSettingsOutline16,
   IconEllipsisOutline16, IconFolderClose16, IconFolderOpen16, IconPlusOutline16,
   IconListPenOutline16, IconRefreshOutline16, IconTrashOutline16, IconTriangleRightFill14, Menu, StateDot,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -124,6 +124,8 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
     manageMemory?: (() => void) | undefined
     /** Absent when no project-info capability is composed. */
     projectInfo?: (() => void) | undefined
+    /** Absent when no project-deployment capability is composed. */
+    deployment?: (() => void) | undefined
   } | undefined
   /** Present only for real Workspace rows in the grouped view. */
   drag?: WorkspaceRowDragProps | undefined
@@ -137,6 +139,7 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
   const pull = actions?.pull
   const manageMemory = actions?.manageMemory
   const projectInfo = actions?.projectInfo
+  const deployment = actions?.deployment
   const workspaceMenuItems = [
     ...pull === undefined ? [] : [{ id: 'pull', label: t('menu.pull'), icon: <IconRefreshOutline16 /> }],
     { id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> },
@@ -146,6 +149,9 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
     ...projectInfo === undefined
       ? []
       : [{ id: 'info', label: t('menu.projectInfo'), icon: <IconCodeOutline16 /> }],
+    ...deployment === undefined
+      ? []
+      : [{ id: 'deployment', label: t('menu.deployment'), icon: <IconSettingsOutline16 /> }],
     { id: 'delete', label: t('delete.workspace'), icon: <IconTrashOutline16 />, danger: true },
   ]
   const ownRow = (
@@ -193,8 +199,9 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
               setMenuOpen(false)
               // Unknown ids leave before the dispatch: a future menu row must
               // not inherit the destructive branch as an else fallback.
-              /* v8 ignore next -- workspaceMenuItems carries exactly these five rows today. */
-              if (id !== 'rename' && id !== 'delete' && id !== 'pull' && id !== 'memory' && id !== 'info') return
+              /* v8 ignore next 2 -- workspaceMenuItems carries exactly these six rows today. */
+              if (id !== 'rename' && id !== 'delete' && id !== 'pull' && id !== 'memory' && id !== 'info'
+                && id !== 'deployment') return
               if (id === 'rename') actions.rename()
               /* v8 ignore next -- the pull row renders only when the callback exists. */
               else if (id === 'pull') pull?.()
@@ -202,6 +209,8 @@ export function ProjectRowItem({ group, onToggle, onCreate, actions, drag, t }: 
               else if (id === 'memory') manageMemory?.()
               /* v8 ignore next -- the info row renders only when the callback exists. */
               else if (id === 'info') projectInfo?.()
+              /* v8 ignore next -- the deployment row renders only when the callback exists. */
+              else if (id === 'deployment') deployment?.()
               else actions.delete()
             }}
             portal

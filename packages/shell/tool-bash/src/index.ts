@@ -26,6 +26,7 @@ import type { RemoteHostService } from '@deepseek-ai/dsh-remote-host'
 import { DSH_ENV_PREFIX } from '@deepseek-ai/dsh-shell'
 import type { ShellRemoteTarget, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import { processOutcome } from './background.ts'
+import { redactSecrets } from '@deepseek-ai/dsh-shell-env'
 import { parseExitStatus, renderProcessRead, renderResult } from './render.ts'
 
 export const name = 'tool-bash'
@@ -156,10 +157,15 @@ function resolveWorkdir(
   return modelWorkdir
 }
 
-/** Detach the executor DTO from readonly Service Definition types into plain JSON data. */
-function canonicalBashResult(result: ShellRunResult) {
+/**
+ * Detach the executor DTO from readonly Service Definition types into plain
+ * JSON data, with every injected secret removed from the captured text. The
+ * redaction happens here rather than in `render` because this value is what
+ * the session log keeps and what the model reads.
+ */
+function canonicalBashResult(result: ShellRunResult, secrets: readonly string[]) {
   const output = (stream: ShellRunResult['stdout']) => ({
-    text: stream.text,
+    text: redactSecrets(stream.text, secrets),
     truncated: stream.truncated,
     ...stream.spillPath !== undefined ? { spillPath: stream.spillPath } : {},
   })
@@ -355,11 +361,15 @@ export function apply(ctx: Context, config: Config = {}): void {
         : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
       const workdir = resolveWorkdir(args.workdir, exec, standingPolicy?.workspaceRoot)
       const dshEnv = ctx.shellEnv.collect(exec)
+      // Ordinary entries merge before the managed snapshot, so a workspace
+      // variable can never displace a `DSH_*` fact the harness guarantees.
+      const ordinary = await ctx.shellEnv.collectOrdinary(exec)
       const remote = resolveRemoteTarget(exec)
       const request = {
         command: args.command,
         ...workdir !== undefined ? { workdir } : {},
         ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
+        ...Object.keys(ordinary.env).length > 0 ? { env: { ...ordinary.env } } : {},
         dshEnv,
         ...policy !== undefined ? { sandboxPolicy: policy } : {},
         ...remote !== undefined ? { remote } : {},
@@ -389,7 +399,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             return {
               cancel: () => void proc.kill(),
               done: proc.done.then(() => processOutcome(proc)),
-              readOutput: () => renderProcessRead(proc.readOutput(), proc.sandbox, escalationModes),
+              readOutput: () => redactSecrets(renderProcessRead(proc.readOutput(), proc.sandbox, escalationModes), ordinary.secrets),
             }
           },
         })
@@ -404,7 +414,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         error.name = 'AbortError'
         throw error
       }
-      return { kind: 'foreground' as const, ...canonicalBashResult(result) }
+      return { kind: 'foreground' as const, ...canonicalBashResult(result, ordinary.secrets) }
     },
     presentCall: presentBashCall,
     presentResult: presentBashResult,

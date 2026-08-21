@@ -96,6 +96,7 @@ const NS = 'workspace'
  */
 export const inject = [
   'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.projectMemory', 'remote.projectInfo',
+  'remote.projectDeployment',
 ]
 
 /**
@@ -166,6 +167,21 @@ export function apply(ctx: ClientContext): void {
       // field, so this assignment is itself the check that they agree.
       read: async workspaceId => unwrapReply(await ctx.remote.projectInfo.read(workspaceId)),
       analyze: async workspaceId => unwrapReply(await ctx.remote.projectInfo.analyze(workspaceId)),
+    },
+    deployment: {
+      // No projection: every verb answers with the same configuration the
+      // dialog renders, field for field, so these assignments are themselves
+      // the check that the Client view and the Remote reply agree.
+      read: async workspaceId => unwrapReply(await ctx.remote.projectDeployment.read(workspaceId)),
+      saveSteps: async (workspaceId, steps) =>
+        unwrapReply(await ctx.remote.projectDeployment.saveSteps(workspaceId, steps)),
+      resetSteps: async workspaceId => unwrapReply(await ctx.remote.projectDeployment.resetSteps(workspaceId)),
+      setVariable: async (workspaceId, key, value) =>
+        unwrapReply(await ctx.remote.projectDeployment.setVariable(workspaceId, key, value)),
+      deleteVariable: async (workspaceId, key) =>
+        unwrapReply(await ctx.remote.projectDeployment.deleteVariable(workspaceId, key)),
+      importDotenv: async (workspaceId, document, overwrite) =>
+        unwrapReply(await ctx.remote.projectDeployment.importDotenv(workspaceId, document, overwrite)),
     },
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {
       await ctx.workspaces.insertBefore(workspaceId, beforeWorkspaceId)

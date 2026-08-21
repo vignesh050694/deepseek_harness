@@ -8,6 +8,11 @@
  * conclusion about the work as a whole. A reader who disagrees with a finding
  * records that against the finding; the verdict stays what the reviewer said.
  *
+ * A run under way is followed by polling `list`, because a review is not a
+ * session event and therefore reaches no push channel the chat already has. The
+ * host publishes the reviewer's current activity on the in-progress run, so the
+ * panel reports what the reviewer is doing rather than only that it is busy.
+ *
  * Uses React state directly — no cordis store registration needed, since the
  * panel's state (which run is selected, which findings are expanded, the
  * in-flight run) does not need to survive remounts or be shared across entries.
@@ -39,6 +44,17 @@ export type ReviewCategory = 'bug' | 'security' | 'design' | 'test' | 'quality'
 
 /** What the reader decided about a finding (mirrored from adversarial-review). */
 export type ReviewCommentState = 'open' | 'acknowledged' | 'fixed' | 'ignored'
+
+/** Which phase a running examination is in (mirrored from adversarial-review). */
+export type ReviewProgressStage = 'preparing' | 'thinking' | 'examining'
+
+/** What a running examination is doing now (mirrored from adversarial-review). */
+export interface ReviewProgress {
+  readonly stage: ReviewProgressStage
+  readonly detail: string | null
+  readonly filesExamined: number
+  readonly updatedAt: number
+}
 
 /** One stored finding (mirrored from adversarial-review). */
 export interface ReviewComment {
@@ -75,6 +91,13 @@ export interface Review {
   readonly reviewer: string
   readonly reviewerModel: string | null
   readonly failure: string | null
+  /**
+   * What the reviewer is doing now, or null for a run carrying no activity.
+   * Optional because this arrives over a JSON boundary: a host that predates
+   * live progress omits the field, and an absent field means the same thing as
+   * an explicit null rather than crashing the tab.
+   */
+  readonly progress?: ReviewProgress | null
   readonly comments: readonly ReviewComment[]
   readonly summary: ReviewSummary
 }
@@ -95,6 +118,11 @@ export interface ReviewViewInjected {
   listReviews: (sessionId: SessionId) => Promise<ReviewCallResult<readonly Review[]>>
   /** Start a new review of the session's changes and settle with its outcome. */
   runReview: (sessionId: SessionId) => Promise<ReviewCallResult<Review>>
+  /**
+   * Send one finding to the coding agent that produced the code, as a queued
+   * follow-up turn in this session's own conversation.
+   */
+  fixWithAgent: (sessionId: SessionId, comment: ReviewComment) => Promise<ReviewCallResult<void>>
   /** Record the reader's decision about one finding. */
   annotate: (
     sessionId: SessionId,
@@ -107,6 +135,15 @@ export interface ReviewViewInjected {
 
 /** Bound locale reader passed down the tree. */
 type T = (key: ReviewKey, params?: Record<string, unknown>) => string
+
+/**
+ * The one finding-scoped operation in flight. Held as a pair so the card can
+ * disable every action while naming the one it is waiting on.
+ */
+interface PendingOperation {
+  readonly commentId: ReviewCommentId
+  readonly action: 'decide' | 'fix'
+}
 
 /** Severity badge glyphs, most severe first — the ranking the story specifies. */
 const SEVERITY_BADGE: Readonly<Record<ReviewSeverity, string>> = {
@@ -123,6 +160,20 @@ const CATEGORY_BADGE: Readonly<Record<ReviewCategory, string>> = {
   design: '📐',
   test: '🧪',
   quality: '🧹',
+}
+
+/**
+ * How often the panel re-reads a run under way. This is display cadence, not
+ * deployment policy: the read is one small local call, and the interval only
+ * bounds how stale the reported activity can look.
+ */
+const POLL_INTERVAL_MS = 1_500
+
+/** Locale key naming each progress stage. */
+const PROGRESS_KEY: Readonly<Record<ReviewProgressStage, ReviewKey>> = {
+  preparing: 'review.progress.preparing',
+  thinking: 'review.progress.thinking',
+  examining: 'review.progress.examining',
 }
 
 /** Locale key naming each status. */
@@ -164,6 +215,35 @@ const ERROR_KEY: Readonly<Record<string, ReviewKey>> = {
   'already-running': 'review.error.alreadyRunning',
   'nothing-to-review': 'review.error.nothingToReview',
   'session-not-found': 'review.error.sessionNotFound',
+  'no-conversation': 'review.error.noConversation',
+}
+
+/**
+ * Fold a fresh read into what the panel holds. A run only ever moves from
+ * `in-progress` to a settled status, so a run this panel already holds settled
+ * wins over an in-progress copy from a read that overlapped the settlement —
+ * and with it the reader decisions recorded against that run.
+ */
+function mergeReviews(held: readonly Review[], fresh: readonly Review[]): readonly Review[] {
+  const settled = new Map(held
+    .filter(review => review.status !== 'in-progress')
+    .map(review => [review.reviewId, review] as const))
+  return fresh.map(review => settled.get(review.reviewId) ?? review)
+}
+
+/** Replace one finding in the run that owns it, leaving every other run untouched. */
+function replaceComment(
+  reviews: readonly Review[],
+  reviewId: ReviewId,
+  updated: ReviewComment,
+): readonly Review[] {
+  return reviews.map(review => (review.reviewId !== reviewId
+    ? review
+    : {
+      ...review,
+      comments: review.comments.map(comment =>
+        (comment.commentId === updated.commentId ? updated : comment)),
+    }))
 }
 
 /** Render one finding's location as the reader should read it. */
@@ -191,14 +271,32 @@ const SummaryStrip = memo(function SummaryStrip({ summary, t }: { summary: Revie
   )
 })
 
-/** Actions a reader can record against one finding. */
+/** The line reporting what a run still under way is doing. */
+const ProgressLine = memo(function ProgressLine({ progress, t }: { progress: ReviewProgress; t: T }) {
+  return (
+    <div className={css.progress}>
+      <span className={css.progressStage}>{t(PROGRESS_KEY[progress.stage])}</span>
+      {progress.detail !== null && <code className={css.progressDetail}>{progress.detail}</code>}
+      {progress.filesExamined > 0 && (
+        <span className={css.progressCount}>
+          {t('review.progress.filesExamined', { count: progress.filesExamined })}
+        </span>
+      )}
+    </div>
+  )
+})
+
+/** Actions a reader can take on one finding. */
 const FindingActions = memo(function FindingActions({
-  comment, reviewId, busy, onDecide, t,
+  comment, reviewId, busy, fixing, onDecide, onFix, t,
 }: {
   comment: ReviewComment
   reviewId: ReviewId
   busy: boolean
+  /** Whether the in-flight operation on this finding is its hand-off to the agent. */
+  fixing: boolean
   onDecide: (reviewId: ReviewId, commentId: ReviewCommentId, state: ReviewCommentState) => void
+  onFix: (reviewId: ReviewId, comment: ReviewComment) => void
   t: T
 }) {
   const decide = (state: ReviewCommentState) => () => {
@@ -213,6 +311,14 @@ const FindingActions = memo(function FindingActions({
   }
   return (
     <>
+      <button
+        type="button"
+        className={[css.action, css.actionPrimary].join(' ')}
+        disabled={busy}
+        onClick={() => { onFix(reviewId, comment) }}
+      >
+        {fixing ? t('review.action.sending') : t('review.action.fixWithAgent')}
+      </button>
       <button type="button" className={css.action} disabled={busy} onClick={decide('acknowledged')}>
         {t('review.action.acknowledge')}
       </button>
@@ -228,13 +334,15 @@ const FindingActions = memo(function FindingActions({
 
 /** One finding card: severity, location, defect, recommendation, and the reader's decision. */
 const FindingCard = memo(function FindingCard({
-  comment, reviewId, busy, onDecide, t,
+  comment, reviewId, busy, fixing, onDecide, onFix, t,
 }: {
   comment: ReviewComment
   /** The run this finding belongs to, so a decision always names one. */
   reviewId: ReviewId
   busy: boolean
+  fixing: boolean
   onDecide: (reviewId: ReviewId, commentId: ReviewCommentId, state: ReviewCommentState) => void
+  onFix: (reviewId: ReviewId, comment: ReviewComment) => void
   t: T
 }) {
   const resolved = comment.state !== 'open'
@@ -252,12 +360,19 @@ const FindingCard = memo(function FindingCard({
         <span className={css.recommendationLabel}>{t('review.finding.recommendation')}:</span>{' '}
         {comment.recommendation}
       </p>
+      {comment.note !== null && (
+        <p className={css.note}>
+          <span className={css.noteLabel}>{t('review.finding.note')}:</span> {comment.note}
+        </p>
+      )}
       <div className={css.actions}>
         <FindingActions
           comment={comment}
           reviewId={reviewId}
           busy={busy}
+          fixing={fixing}
           onDecide={onDecide}
+          onFix={onFix}
           t={t}
         />
       </div>
@@ -267,6 +382,7 @@ const FindingCard = memo(function FindingCard({
 
 /** The status and verdict line for the selected run. */
 const RunHeadline = memo(function RunHeadline({ review, t }: { review: Review; t: T }) {
+  const progress = review.progress ?? null
   return (
     <div className={css.headline}>
       <div className={css.statusRow}>
@@ -288,6 +404,7 @@ const RunHeadline = memo(function RunHeadline({ review, t }: { review: Review; t
           </span>
         </div>
       )}
+      {progress !== null && <ProgressLine progress={progress} t={t} />}
       {review.failure !== null && <div className={css.failure}>{review.failure}</div>}
     </div>
   )
@@ -295,12 +412,12 @@ const RunHeadline = memo(function RunHeadline({ review, t }: { review: Review; t
 
 /** Main adversarial review dashboard. */
 export const ReviewView = memo(function ReviewView({
-  sessionId, listReviews, runReview, annotate, t,
+  sessionId, listReviews, runReview, fixWithAgent, annotate, t,
 }: ConvViewProps & InjectFace<ReviewViewInjected> & PropsLocale<'review'>) {
   const [reviews, setReviews] = useState<readonly Review[]>([])
   const [selectedId, setSelectedId] = useState<ReviewId | null>(null)
   const [running, setRunning] = useState(false)
-  const [busyComment, setBusyComment] = useState<ReviewCommentId | null>(null)
+  const [pending, setPending] = useState<PendingOperation | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -316,6 +433,28 @@ export const ReviewView = memo(function ReviewView({
     return () => { live = false }
   }, [sessionId, listReviews])
 
+  // A run this panel started is followed until it settles, and so is one another
+  // surface started: `running` covers the window before the first read observes
+  // our own run, and the in-progress status covers every run after that.
+  const following = running || reviews.some(review => review.status === 'in-progress')
+
+  useEffect(() => {
+    if (!following) return undefined
+    let live = true
+    const read = (): void => {
+      void listReviews(sessionId).then((result) => {
+        if (!live || !result.ok) return
+        setReviews(previous => mergeReviews(previous, result.value))
+      })
+    }
+    read()
+    const timer = setInterval(read, POLL_INTERVAL_MS)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [following, sessionId, listReviews])
+
   const selected = useMemo(
     () => reviews.find(review => review.reviewId === selectedId) ?? reviews[0],
     [reviews, selectedId],
@@ -327,7 +466,8 @@ export const ReviewView = memo(function ReviewView({
     void runReview(sessionId)
       .then((result) => {
         if (result.ok) {
-          setReviews(previous => [result.value, ...previous.filter(r => r.reviewId !== result.value.reviewId)])
+          setReviews(previous =>
+            [result.value, ...previous.filter(held => held.reviewId !== result.value.reviewId)])
           setSelectedId(result.value.reviewId)
         } else {
           setError(result.code)
@@ -341,22 +481,45 @@ export const ReviewView = memo(function ReviewView({
     commentId: ReviewCommentId,
     state: ReviewCommentState,
   ) => {
-    setBusyComment(commentId)
+    setPending({ commentId, action: 'decide' })
     void annotate(sessionId, reviewId, commentId, state, null)
       .then((result) => {
         if (!result.ok) {
           setError(result.code)
           return
         }
-        setReviews(previous => previous.map(review => (review.reviewId !== reviewId
-          ? review
-          : {
-            ...review,
-            comments: review.comments.map(c => (c.commentId === commentId ? result.value : c)),
-          })))
+        setReviews(previous => replaceComment(previous, reviewId, result.value))
       })
-      .finally(() => { setBusyComment(null) })
+      .finally(() => { setPending(null) })
   }, [sessionId, annotate])
+
+  const handleFix = useCallback((reviewId: ReviewId, comment: ReviewComment) => {
+    setPending({ commentId: comment.commentId, action: 'fix' })
+    setError(null)
+    void fixWithAgent(sessionId, comment)
+      .then(async (sent) => {
+        if (!sent.ok) {
+          setError(sent.code)
+          return
+        }
+        // The prompt is queued, not answered: acknowledging records that the
+        // reader acted on the finding, which is all that is known yet. Whether
+        // it is fixed is the agent's answer to give, and the reader's to accept.
+        const recorded = await annotate(
+          sessionId,
+          reviewId,
+          comment.commentId,
+          'acknowledged',
+          t('review.sentToAgent'),
+        )
+        if (!recorded.ok) {
+          setError(recorded.code)
+          return
+        }
+        setReviews(previous => replaceComment(previous, reviewId, recorded.value))
+      })
+      .finally(() => { setPending(null) })
+  }, [sessionId, fixWithAgent, annotate, t])
 
   const completed = reviews.filter(review => review.status === 'completed').length
 
@@ -395,8 +558,10 @@ export const ReviewView = memo(function ReviewView({
                   key={comment.commentId}
                   comment={comment}
                   reviewId={selected.reviewId}
-                  busy={busyComment === comment.commentId}
+                  busy={pending?.commentId === comment.commentId}
+                  fixing={pending?.commentId === comment.commentId && pending.action === 'fix'}
                   onDecide={handleDecide}
+                  onFix={handleFix}
                   t={t}
                 />
               ))}

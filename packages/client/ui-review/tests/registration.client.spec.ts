@@ -11,7 +11,7 @@ import * as ReviewHostPlugin from '../src/index.ts'
 import * as ReviewInvariant from '../src/invariant.ts'
 import * as ReviewClientPlugin from '../src/client/index.ts'
 import { en, NS } from '../src/client/locales.ts'
-import type { ReviewViewInjected } from '../src/client/ReviewView.tsx'
+import type { ReviewComment, ReviewViewInjected } from '../src/client/ReviewView.tsx'
 
 const SID = 's1' as SessionId
 
@@ -71,12 +71,55 @@ class TestLocale extends Service {
   }
 }
 
-/** Empty session store; the registration only needs the service to resolve. */
+/**
+ * Session store resolving one Agent scope, which is how the fix hand-off
+ * reaches the session's own conversation rather than the root context.
+ */
 class TestSessions extends Service {
+  /** Prompts the scoped conversation accepted, in the order they arrived. */
+  readonly sent: string[] = []
+  /** Whether an Agent scope resolves for the addressed session. */
+  scoped = true
+  /** Whether the resolved scope carries a conversation service. */
+  conversational = true
+  /** What the conversation rejects a send with, or undefined to accept it. */
+  sendFailure: Error | undefined
+
   constructor(ctx: Context) {
     super(ctx, 'sessions')
   }
+
+  scope(_id: SessionId): unknown {
+    if (!this.scoped) return undefined
+    return {
+      get: (name: string): unknown => (name === 'conversation' && this.conversational
+        ? {
+          send: (text: string): Promise<void> => {
+            this.sent.push(text)
+            return this.sendFailure === undefined
+              ? Promise.resolve()
+              : Promise.reject(this.sendFailure)
+          },
+        }
+        : undefined),
+    }
+  }
 }
+
+/** One finding, carrying only what the repair prompt reads. */
+const FINDING = {
+  commentId: 'c1',
+  filePath: 'src/auth.ts',
+  startLine: 42,
+  endLine: 48,
+  severity: 'blocker',
+  category: 'security',
+  description: 'The login endpoint does not validate the email format.',
+  recommendation: 'Validate the address before the lookup.',
+  state: 'open',
+  note: null,
+  updatedAt: 0,
+} as unknown as ReviewComment
 
 /**
  * The generated Remote namespaces mount as dotted cordis sub-services under a
@@ -116,6 +159,7 @@ interface Harness {
   readonly slots: TestSlots
   readonly locale: TestLocale
   readonly remote: TestReviewRemote
+  readonly sessions: TestSessions
   readonly face: ReviewViewInjected
 }
 
@@ -138,6 +182,7 @@ async function setupClient(): Promise<Harness> {
     slots,
     locale: ctx.locale as unknown as TestLocale,
     remote,
+    sessions: ctx.sessions as unknown as TestSessions,
     face: registration.entry.inject(SID),
   }
 }
@@ -242,6 +287,38 @@ describe('the injected business face', () => {
     harness.remote.list = () => Promise.reject(new Error('offline'))
     await expect(harness.face.listReviews(SID))
       .resolves.toEqual({ ok: false, code: 'transport' })
+  })
+
+  it('queues one finding as a follow-up turn in the session\'s own conversation', async () => {
+    const harness = await setupClient()
+    await expect(harness.face.fixWithAgent(SID, FINDING)).resolves.toEqual({ ok: true, value: undefined })
+    expect(harness.sessions.sent[0]).toContain('src/auth.ts:42-48')
+    expect(harness.sessions.sent[0]).toContain('does not validate the email format')
+    // A review is not a session event, and handing a finding over must not
+    // become one: the conversation receives an ordinary prompt.
+    expect(harness.remote.calls).toHaveLength(0)
+  })
+
+  it('reports a session that resolves no scope rather than dropping the prompt', async () => {
+    const harness = await setupClient()
+    harness.sessions.scoped = false
+    await expect(harness.face.fixWithAgent(SID, FINDING))
+      .resolves.toEqual({ ok: false, code: 'no-conversation' })
+    expect(harness.sessions.sent).toHaveLength(0)
+  })
+
+  it('reports a scope with no conversation rather than dropping the prompt', async () => {
+    const harness = await setupClient()
+    harness.sessions.conversational = false
+    await expect(harness.face.fixWithAgent(SID, FINDING))
+      .resolves.toEqual({ ok: false, code: 'no-conversation' })
+  })
+
+  it('reports a send the conversation refused rather than rejecting into the panel', async () => {
+    const harness = await setupClient()
+    harness.sessions.sendFailure = new Error('the session is not accepting input')
+    await expect(harness.face.fixWithAgent(SID, FINDING))
+      .resolves.toEqual({ ok: false, code: 'no-conversation' })
   })
 
   it('withdraws the view entry when the plugin fiber is disposed', async () => {

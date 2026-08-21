@@ -20,6 +20,8 @@ Three mechanisms carry it, and none of them is the prompt.
 
 A run is durable as `in-progress` before the reviewer is called, so a reader sees work under way and a host that dies mid-examination leaves the attempt visible rather than silently absent. It then settles exactly once as `completed`, `failed`, or `timeout`.
 
+While the examination runs, the reviewer publishes what it is doing through the request's `report` callback, and the seam carries the latest report on the run as `progress`. The shipped provider derives it from the reviewing child's own session log: `preparing` before the child exists, `thinking` when a model step opens, `examining` naming the tool call and its target, and a count of the distinct files the child opened. The named activity survives into the following step, so a reader watching a long generation still sees the last file the reviewer opened. That reading is one-way and feeds nothing back into the child. Progress is in-memory, is dropped when the run settles, and is absent from the durable row, so a settled run and a run left behind by an exited host both report none.
+
 The durable schema rejects every inconsistent combination: only a `completed` run carries a verdict, only a settled run carries an end time, and only a `failed` or `timeout` run carries a failure explanation. A reviewer fault is recorded on the run rather than raised to the caller — "the review failed" is part of a Session's review history.
 
 Summary counts and the category and severity breakdowns are derived on read from the stored findings, so a count can never disagree with what it counts. Findings are ranked most severe first, keeping the reviewer's own order within one severity.
@@ -40,18 +42,23 @@ A review is not Session-log content and not a projection. It emits no session ev
 
 The panel shows the newest run's status and verdict, a category breakdown, and the findings ranked most severe first. Each finding names its file and line range, or says `whole file` when the reviewer reported none. A reader can acknowledge, mark fixed, or ignore a finding; the decision writes straight through `adversarialReview.annotate` and never changes the reviewer's own text.
 
+While a run is under way the panel re-reads the history on an interval and renders the activity the host publishes, because a review is not a Session event and reaches no push channel the chat already has. A run the panel already holds settled wins over an in-progress copy from a read that overlapped the settlement.
+
+**Fix with Agent** hands one finding back to the coding agent as an ordinary queued turn in the reviewed Session's own conversation, through the scope-addressed `conversation.send`. The prompt carries the finding's location, severity, category, defect, and recommendation, and tells the agent the reviewer never saw the conversation and may be wrong. Delivery records the finding as `acknowledged` with a note saying it was sent — what is known then is that the reader acted on it, not that it is fixed.
+
 Each business failure has its own copy, because "no reviewer configured", "nothing changed to review", and "a review is already running" are opposite instructions to a reader.
 
 ## Boundaries and limitations
 
 - Nothing starts a review on its own. Every run comes from an explicit `run` call; the turn-end consumer that would trigger one after a file change is deferred.
+- Progress lives in the memory of the Host running the examination, so a second Host process or the same one after a restart sees an `in-progress` run with no activity on it.
+- Nothing follows a queued repair. The panel knows the prompt was accepted, not what the agent did about it; a second review is the only thing that says whether the finding is gone.
 - `run` accepts a `messageId`, but no shipped surface narrows to one message, so per-message review history is storable and readable without being reachable.
 - The seam has no link to a story or issue tracker and cannot fetch the criteria a change claims to satisfy; absent a caller-supplied value, the reviewer judges the diff on its own terms.
 - A host that dies mid-examination leaves a durable `in-progress` record that no later process settles, and `already-running` then refuses new runs for that Session until the record ages out of `retainRuns`.
 - The mutation queue is process-local. Storage-domain has no cross-process conditional write, so multiple Host writers to one storage root have no lost-update guarantee.
 - Session persistence has no durable deletion API, so rows can remain for Sessions whose logs were removed out of band.
 - The Host contract records no authenticated actor or audit identity and therefore assumes a trusted caller boundary. `annotate` records what was decided, never who decided it.
-- The panel does not poll. A run started elsewhere appears on the next tab mount rather than as it progresses, and the run button shows a single busy state because the seam reports no intermediate stage.
 - Findings are shown as text. Deep-linking a finding into the `explore` tab needs an entry point that package does not currently expose.
 - History is rendered as a completed-run count; selecting an earlier run and the pass-rate trend are not built, though the seam already returns the data they need.
 
@@ -107,7 +114,7 @@ registerReviewer(reviewer: AdversarialReviewer): () => void
 
 Types: [Agent](core.md)
 
-Source: [`packages/review/adversarial-review/src/index.ts:180`](../../packages/review/adversarial-review/src/index.ts)
+Source: [`packages/review/adversarial-review/src/index.ts:182`](../../packages/review/adversarial-review/src/index.ts)
 
 <a id="adversarial-review-events"></a>
 
@@ -130,5 +137,5 @@ One review run reached a terminal status and its record is durable. Emitted afte
 'adversarial-review/settled'(review: AdversarialReview): void
 ```
 
-Source: [`packages/review/adversarial-review/src/index.ts:127`](../../packages/review/adversarial-review/src/index.ts)
+Source: [`packages/review/adversarial-review/src/index.ts:129`](../../packages/review/adversarial-review/src/index.ts)
 <!-- END GENERATED cordis-surface -->

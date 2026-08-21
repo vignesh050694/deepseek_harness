@@ -28,7 +28,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-jobs'
-import type {} from '@deepseek-ai/dsh-shell-env'
+import { redactSecrets } from '@deepseek-ai/dsh-shell-env'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { ESCALATION_TARGETS, approveEscalation, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
@@ -157,10 +157,15 @@ function resolveWorkdir(modelWorkdir: string | undefined, exec: { agent?: Agent 
   return modelWorkdir
 }
 
-/** Detach the executor DTO from readonly Service Definition types into plain JSON data. */
-function canonicalPwshResult(result: ShellRunResult): PwshForegroundResult {
+/**
+ * Detach the executor DTO from readonly Service Definition types into plain
+ * JSON data, with every injected secret removed from the captured text. The
+ * redaction happens here rather than in `render` because this value is what
+ * the session log keeps and what the model reads.
+ */
+function canonicalPwshResult(result: ShellRunResult, secrets: readonly string[]): PwshForegroundResult {
   const output = (stream: ShellRunResult['stdout']) => ({
-    text: stream.text,
+    text: redactSecrets(stream.text, secrets),
     truncated: stream.truncated,
     ...stream.spillPath !== undefined ? { spillPath: stream.spillPath } : {},
   })
@@ -356,10 +361,14 @@ export function apply(ctx: Context, config: Config = {}): void {
         ? standingPolicy
         : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
       const workdir = resolveWorkdir(args.workdir, exec)
+      // Ordinary entries merge before the managed snapshot, so a workspace
+      // variable can never displace a `DSH_*` fact the harness guarantees.
+      const ordinary = await ctx.shellEnv.collectOrdinary(exec)
       const request = {
         command: args.command,
         ...workdir !== undefined ? { workdir } : {},
         ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
+        ...Object.keys(ordinary.env).length > 0 ? { env: { ...ordinary.env } } : {},
         dshEnv: ctx.shellEnv.collect(exec),
         ...policy !== undefined ? { sandboxPolicy: policy } : {},
       }
@@ -388,7 +397,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             return {
               cancel: () => void proc.kill(),
               done: proc.done.then(() => processOutcome(proc)),
-              readOutput: () => renderPwshProcessRead(proc.readOutput(), proc.sandbox, escalationModes),
+              readOutput: () => redactSecrets(renderPwshProcessRead(proc.readOutput(), proc.sandbox, escalationModes), ordinary.secrets),
             }
           },
         })
@@ -403,7 +412,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         error.name = 'AbortError'
         throw error
       }
-      return canonicalPwshResult(result)
+      return canonicalPwshResult(result, ordinary.secrets)
     },
     /* jscpd:ignore-end */
     /* jscpd:ignore-start -- the background call card mirrors presentBashCall's by design (Agent Note). */

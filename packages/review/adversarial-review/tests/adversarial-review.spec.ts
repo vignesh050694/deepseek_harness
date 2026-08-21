@@ -173,7 +173,8 @@ describe('running a review', () => {
     expect(request?.acceptanceCriteria).toBe('The endpoint rejects a malformed address.')
     expect(request?.changeset.unattributed).toHaveLength(1)
     expect(Object.keys(request ?? {}).sort()).toEqual([
-      'acceptanceCriteria', 'categories', 'changeset', 'depth', 'messageId', 'parent', 'sessionId', 'signal',
+      'acceptanceCriteria', 'categories', 'changeset', 'depth', 'messageId', 'parent', 'report',
+      'sessionId', 'signal',
     ])
   })
 

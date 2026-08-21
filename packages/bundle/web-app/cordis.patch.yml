@@ -143,6 +143,87 @@
         model: deepseek/deepseek-v4-flash
         maxBriefBytes: 60000
 
+    # Automated tests over a Session's changes. The seam owns the durable suite
+    # and run history and the Remote face; the generator writes the cases and
+    # the runners execute them. `generator` names which registered generator
+    # runs, so retiring the provider row without changing this one fails loud as
+    # `no-generator` rather than silently generating nothing. `environment` is
+    # the composition layer under the user's `tests` settings section — a
+    # deployment states where its application answers, and a person may then
+    # point the tests somewhere else without editing this file.
+    - id: test-run
+      name: '@deepseek-ai/dsh-test-run'
+      config:
+        generator: subagent
+        generateTimeoutMs: 300000
+        runTimeoutMs: 600000
+        retainRuns: 20
+        maxCases: 30
+        maxEvidenceBytes: 16384
+        environment:
+          appUrl: http://localhost:3000
+          apiBaseUrl: ''
+          browser: chromium
+          headless: true
+          viewportWidth: 1280
+          viewportHeight: 720
+          timeoutMs: 30000
+          workers: 4
+          retries: 0
+
+    # The test author: one isolated read-only child per generation, on the same
+    # route as the reviewer so the model checking the work is not the one that
+    # wrote it.
+    - id: test-generator-subagent
+      name: '@deepseek-ai/dsh-test-generator-subagent'
+      config:
+        subagentProvider: spawn
+        allowTools: [read, glob, grep]
+        provider: openrouter
+        model: deepseek/deepseek-v4-flash
+        maxBriefBytes: 60000
+
+    # The frontend executor. `command` is how this deployment reaches Playwright
+    # and `cleanupCommand` how it removes a materialized suite; both are POSIX
+    # here and a Windows composition replaces them. `env` states what that
+    # command needs from this machine: a confining executor allows writes only
+    # under the tested workspace and the platform temporary areas, so npm is
+    # pointed at a cache inside one of them — left at its default under the
+    # user's home it cannot even write its own log directory, and every run
+    # fails before Playwright starts.
+    - id: test-runner-playwright
+      name: '@deepseek-ai/dsh-test-runner-playwright'
+      config:
+        command: npx --yes playwright test
+        cleanupCommand: rm -rf
+        workDirectory: .dsh/tests
+        maxScreenshotsPerCase: 8
+        env:
+          npm_config_cache: /tmp/dsh-playwright-npm-cache
+
+    # The application under test, held up for the length of one run. The seam
+    # asks each address the run needs whether anything answers it and stops only
+    # what it started, so a dev server somebody is already running survives the
+    # run untouched.
+    - id: test-target
+      name: '@deepseek-ai/dsh-test-target'
+      config:
+        probeTimeoutMs: 2000
+        probeIntervalMs: 500
+        readinessTimeoutMs: 180000
+
+    # How this deployment starts an application: the workspace's own deployment
+    # steps, which is what the Deployment surface already shows and lets a
+    # person correct. `stepKinds` is only `start` because a checkout the agent
+    # has been working in already has its dependencies; a machine that
+    # provisions one per run adds `install` and `build` ahead of it.
+    - id: test-target-deployment
+      name: '@deepseek-ai/dsh-test-target-deployment'
+      config:
+        stepKinds: [start]
+        prepareTimeoutMs: 600000
+        outputMaxBytes: 8192
+
     # Browser Session export: `/export` command plus the shared download dialog.
     - id: session-log-download
       name: '@deepseek-ai/dsh-session-log-export'
@@ -204,6 +285,20 @@
       config:
         provider: openrouter
         model: deepseek/deepseek-v4-flash
+
+    # Project deployment: the commands that build and start one workspace, and
+    # the environment its commands need. The steps are derived per read from
+    # the same manifests the Info surface reads; the variable values live in
+    # the credential store, which is why this row needs no storage of its own
+    # beyond the domain it opens.
+    - id: project-deployment
+      name: '@deepseek-ai/dsh-project-deployment'
+
+    # The consumer that puts those variables into the environment of every
+    # shell command the workspace's sessions run, and reports each value as a
+    # secret so the tools redact it from what the model reads back.
+    - id: project-deployment-env
+      name: '@deepseek-ai/dsh-project-deployment-env'
 
     - id: session-projection-cache
       name: '@deepseek-ai/dsh-session-projection-cache'
@@ -432,6 +527,12 @@
     # over the adversarialReview Remote, as a view tab beside the explorer.
     - id: ui-review
       name: '@deepseek-ai/dsh-client-ui-review'
+
+    # Automated test dashboard: the generated suite, each case's Pass/Fail, and
+    # the evidence it captured, over the testRuns Remote, as a view tab beside
+    # the review panel.
+    - id: ui-tests
+      name: '@deepseek-ai/dsh-client-ui-tests'
 
 # ── the agent plane moves behind agent presets ─────────────────────────────
 #

@@ -79,12 +79,43 @@ async function bench() {
   }
   const infoRead = vi.fn(async () => ({ ok: true as const, value: { ok: true as const, value: info } }))
   ctx.provide('remote.projectInfo', { read: infoRead })
+  const deploymentConfig = {
+    workspaceId: 'ws', path: '/projects/demo', title: 'Demo',
+    generatedAt: '2026-08-20T00:00:00.000Z',
+    steps: [{
+      kind: 'install' as const, description: 'Install dependencies',
+      command: 'pnpm install', workingDirectory: '.', evidence: 'pnpm-lock.yaml',
+    }],
+    stepsSource: 'derived' as const,
+    stale: false,
+    variables: [{ key: 'DATABASE_URL', configured: true, source: 'file', writable: true }],
+    preview: '# Requires: $DATABASE_URL\n# Install dependencies\npnpm install',
+  }
+  const carried = <T>(value: T) => ({ ok: true as const, value: { ok: true as const, value } })
+  const deploymentRead = vi.fn(async () => carried(deploymentConfig))
+  const deploymentSaveSteps = vi.fn(async (_id: string, steps: unknown[]) =>
+    carried({ ...deploymentConfig, steps, stepsSource: 'user' as const }))
+  const deploymentResetSteps = vi.fn(async () => carried(deploymentConfig))
+  const deploymentSetVariable = vi.fn(async () => carried(deploymentConfig))
+  const deploymentDeleteVariable = vi.fn(async () => carried({ ...deploymentConfig, variables: [] }))
+  const deploymentImportDotenv = vi.fn(async () =>
+    carried({ imported: ['API_TOKEN'], skipped: [], config: deploymentConfig }))
+  ctx.provide('remote.projectDeployment', {
+    read: deploymentRead,
+    saveSteps: deploymentSaveSteps,
+    resetSteps: deploymentResetSteps,
+    setVariable: deploymentSetVariable,
+    deleteVariable: deploymentDeleteVariable,
+    importDotenv: deploymentImportDotenv,
+  })
   const locale = new LocaleRuntime(ctx)
   ctx.provide('locale', locale)
   return {
     ctx, slots: ctx.get('slots') as SlotRegistry, locale, create, startSession, rename,
     insertSessionBefore, open, clear, search, renameSession, binding, fork,
     memoryRead, memorySave, memoryRefresh, infoRead, info,
+    deploymentConfig, deploymentRead, deploymentSaveSteps, deploymentResetSteps,
+    deploymentSetVariable, deploymentDeleteVariable, deploymentImportDotenv,
   }
 }
 
@@ -100,6 +131,7 @@ describe('ui-workspace apply', () => {
   it('declares the services it drives', () => {
     expect(inject).toEqual([
       'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote.projectMemory', 'remote.projectInfo',
+      'remote.projectDeployment',
     ])
   })
 
@@ -264,6 +296,31 @@ describe('ui-workspace project-memory actions', () => {
       sampledFiles: 4,
       totalFiles: 9,
     })
+  })
+
+  it('routes every deployment verb to its Remote and returns the configuration in force', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    const step = { kind: 'custom' as const, description: 'Deploy', command: 'make deploy', workingDirectory: '.' }
+
+    const read = await browser.deployment?.read('ws' as never)
+    const saved = await browser.deployment?.saveSteps('ws' as never, [step])
+    const reset = await browser.deployment?.resetSteps('ws' as never)
+    const stored = await browser.deployment?.setVariable('ws' as never, 'API_TOKEN', 'abc123')
+    const deleted = await browser.deployment?.deleteVariable('ws' as never, 'DATABASE_URL')
+    const imported = await browser.deployment?.importDotenv('ws' as never, 'API_TOKEN=abc123\n', true)
+
+    expect(read).toEqual(b.deploymentConfig)
+    expect(b.deploymentSaveSteps).toHaveBeenCalledWith('ws', [step])
+    expect(saved?.stepsSource).toBe('user')
+    expect(reset?.stepsSource).toBe('derived')
+    expect(b.deploymentSetVariable).toHaveBeenCalledWith('ws', 'API_TOKEN', 'abc123')
+    expect(stored?.variables).toEqual(b.deploymentConfig.variables)
+    expect(deleted?.variables).toEqual([])
+    expect(b.deploymentImportDotenv).toHaveBeenCalledWith('ws', 'API_TOKEN=abc123\n', true)
+    expect(imported?.imported).toEqual(['API_TOKEN'])
   })
 
   it('reads a workspace with no digest as absence', async () => {

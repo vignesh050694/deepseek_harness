@@ -43,11 +43,13 @@ A review is deliberately not a Session event. The chat log records what the deve
 
 ## Data, lifecycle, and durability
 
-`AdversarialReview` contains `reviewId`, `sessionId`, the reviewed `messageId` or `null`, `status`, `verdict`, `startedAt`/`endedAt`, the `reviewer` name and `reviewerModel` that produced it, a `failure` explanation, its `comments`, and a derived `summary`.
+`AdversarialReview` contains `reviewId`, `sessionId`, the reviewed `messageId` or `null`, `status`, `verdict`, `startedAt`/`endedAt`, the `reviewer` name and `reviewerModel` that produced it, a `failure` explanation, live `progress`, its `comments`, and a derived `summary`.
 
 A run is durable as `in-progress` before the reviewer starts, so a reader sees it as under way and a host restart leaves it visible rather than lost. It then settles exactly once as `completed`, `failed`, or `timeout`. Only a `completed` run carries a verdict; only `failed` and `timeout` carry a failure explanation; only a settled run carries an end time. The durable schema rejects any other combination.
 
 The verdict is derived from the findings, not chosen by the reviewer: any `blocker` or `critical` finding makes the run `changes-requested`, and everything else passes, including a run that found nothing. A reviewer therefore cannot report blockers and declare the work acceptable in the same breath. The package's invariant companion asserts this agreement over the `adversarial-review/settled` stream.
+
+`progress` reports what a reviewer is doing while a run is under way: a `preparing`/`thinking`/`examining` stage, the activity the reviewer named, and how many workspace files it has opened. A reviewer publishes it through the `report` callback on its request. It is held in memory, not in the durable row, and it is dropped when the run settles, so a settled run and a run left behind by an exited host both carry `null`. A reviewer that reports nothing is not degraded — the durable `in-progress` status is the fact a reader needs.
 
 Summary counts are derived on read from the stored findings rather than stored beside them, so a count can never disagree with what it counts.
 
@@ -91,6 +93,7 @@ Independent. Listing, running, or annotating a review does not touch the reviewe
 - **Whole-Session scope only in practice** — `run` accepts a `messageId`, but no shipped caller narrows to one message, so per-message review history is storable and readable without being reachable from a surface yet.
 - **Acceptance criteria are caller-supplied** — the seam has no link to a story or issue tracker and cannot fetch the criteria a change claims to satisfy; a caller that does not pass them leaves the reviewer judging the diff on its own terms.
 - **Compare-and-set is single-process** — the per-Session queue serializes one service instance only; multiple Host processes writing one storage root can still lose updates because storage-domain exposes no cross-process conditional write.
+- **Progress does not survive the process** — `progress` lives in the memory of the Host running the examination. A second Host process reading the same storage root, or the same process after a restart, sees an `in-progress` run with no activity on it.
 - **An interrupted run stays `in-progress`** — a host that dies mid-examination leaves a durable `in-progress` record that no later process settles, and `already-running` then refuses new runs for that Session until the record ages out of `retainRuns`.
 - **No durable Session deletion cascade** — Session persistence has no deletion API, so the service retains rows for Sessions whose logs were removed out of band.
 - **Trusted caller boundary** — `list`/`run`/`annotate` carry no authenticated actor or audit identity. A deployment must expose the Host gateway only through its trusted or separately authenticated boundary until authorization and attribution are added.
