@@ -14,9 +14,17 @@ const root = resolve(import.meta.dirname, '..')
 /** Repo-authored TypeScript that may cite docs in comments. */
 const PATTERNS = ['packages/**/*.ts', 'examples/**/*.ts']
 
-/** Paths excluded from the scan: built output and vendored upstream source. */
+/**
+ * The package that enumerates document names to look for in a scanned user
+ * workspace. Its `docs/*.md` literals are search targets in someone else's
+ * repository, so they are absent from this one by design.
+ */
+const WORKSPACE_DOCUMENT_NAME_PACKAGE = 'packages/workspace/project-info/'
+
+/** Paths excluded from the scan: built output, vendored upstream source, and workspace document names. */
 const isExcluded = (p: string): boolean =>
   p.includes('/lib/') || p.endsWith('.d.ts') || p.startsWith('vendor/')
+  || p.startsWith(WORKSPACE_DOCUMENT_NAME_PACKAGE)
 
 /** Root-relative Markdown path token, excluding trailing prose. */
 const DOC_REF = /(?:\bdocs|\.agents\/notes)\/[A-Za-z0-9._/-]+\.md/g
