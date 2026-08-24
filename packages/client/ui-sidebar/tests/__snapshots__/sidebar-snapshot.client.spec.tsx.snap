@@ -20,10 +20,11 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
         <svg
           aria-hidden="true"
           class="railFish"
-          data-content="965fe321"
+          data-content="0f03af3b"
           fill="none"
-          height="17.6580310880829"
-          viewBox="0 0 23.16 17.04"
+          fill-rule="evenodd"
+          height="24"
+          viewBox="0 0 50 50"
           width="24"
         />
         <svg
@@ -102,11 +103,12 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
       >
         <svg
           aria-hidden="true"
-          data-content="951274b9"
+          data-content="8f403e76"
           fill="none"
+          fill-rule="evenodd"
           height="24"
-          viewBox="0 0 182 24"
-          width="182"
+          viewBox="0 0 367.55 100"
+          width="88.212"
         />
       </button>
       <button
