@@ -6,6 +6,11 @@ export type SettingsKey = keyof typeof en
 /** English dictionary (the key-set source of truth). */
 export const en = {
   'trigger': 'Settings',
+  'account.fallback': 'Account',
+  'account.title': 'Account',
+  'account.connectedVia': 'Connected via GitHub',
+  'account.logout': 'Log out',
+  'account.notConnected': 'No active account',
   'title': 'Settings',
   'close': 'Close',
   'openDocument': 'Open configuration file',

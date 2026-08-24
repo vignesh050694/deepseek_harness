@@ -6,11 +6,16 @@ import type { GeneralSectionComponentProps } from '../src/client/GeneralSection.
 import { GeneralSection } from '../src/client/GeneralSection.tsx'
 import { CloseLabel, HeaderContent, TriggerContent } from '../src/client/chrome.tsx'
 import type { TriggerContentProps } from '../src/client/chrome.tsx'
+import { AccountRow } from '../src/client/AccountRow.tsx'
 import { SettingsDocumentAction } from '../src/client/SettingsDocumentAction.tsx'
 import { SettingsDocumentStore } from '../src/client/settings-document-store.ts'
 import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
+afterEach(() => { window.localStorage.clear() })
+
+/** The login gate's persistence key (session-user.ts contract). */
+const AUTH_KEY = 'dsh.web.auth.v1'
 
 // The seat's key domain is settings ∪ common; the stub answers from the
 // package dictionary and falls back to the key like the real chain.
@@ -21,16 +26,44 @@ const unusedHook = (() => { throw new Error('unused by settings-general componen
 const kit = { useSessions: unusedHook, useWorkspaces: unusedHook }
 
 describe('chrome content', () => {
-  it('TriggerContent renders the icon with the label in the wide column', () => {
+  it('TriggerContent shows the session name and initials beside the Settings label when wide', () => {
+    window.localStorage.setItem(AUTH_KEY, JSON.stringify({ provider: 'github', login: 'octocat', name: 'Octo Cat' }))
     const { container } = render(<TriggerContent {...kit} wide t={t} />)
-    expect(container.querySelector('svg')).toBeTruthy()
+    expect(screen.getByText('Octo Cat')).toBeTruthy()
+    expect(container.querySelector('[class*="avatarInitials"]')?.textContent).toBe('OC')
+    // The accessible name stays the entry point, not the signed-in account.
     expect(screen.getByText('Settings')).toBeTruthy()
   })
 
-  it('TriggerContent drops the label in the rail state', () => {
+  it('TriggerContent falls back to the login-derived initials without a display name', () => {
+    window.localStorage.setItem(AUTH_KEY, JSON.stringify({ provider: 'github', login: 'octocat' }))
+    const { container } = render(<TriggerContent {...kit} wide t={t} />)
+    expect(screen.getByText('octocat')).toBeTruthy()
+    expect(container.querySelector('[class*="avatarInitials"]')?.textContent).toBe('O')
+  })
+
+  it('TriggerContent renders the session avatar image over initials when one is stored', () => {
+    window.localStorage.setItem(AUTH_KEY, JSON.stringify({
+      provider: 'github', login: 'octocat', avatarUrl: 'https://avatars.example/octocat.png',
+    }))
+    const { container } = render(<TriggerContent {...kit} wide t={t} />)
+    const image = container.querySelector('img')
+    expect(image?.getAttribute('src')).toBe('https://avatars.example/octocat.png')
+    expect(container.querySelector('[class*="avatarInitials"]')).toBeNull()
+  })
+
+  it('TriggerContent keeps only the picture and the hidden label in the rail state', () => {
+    window.localStorage.setItem(AUTH_KEY, JSON.stringify({ provider: 'github', login: 'octocat' }))
     const { container } = render(<TriggerContent {...kit} wide={false} t={t} />)
-    expect(container.querySelector('svg')).toBeTruthy()
-    expect(screen.queryByText('Settings')).toBeNull()
+    expect(screen.queryByText('octocat')).toBeNull()
+    expect(container.querySelector('[class*="avatar"]')).toBeTruthy()
+    expect(screen.getByText('Settings')).toBeTruthy()
+  })
+
+  it('TriggerContent renders the fallback account without any stored session', () => {
+    const { container } = render(<TriggerContent {...kit} wide t={t} />)
+    expect(screen.getByText('Account')).toBeTruthy()
+    expect(container.querySelector('[class*="avatarInitials"]')?.textContent).toBe('A')
   })
 
   it('HeaderContent and CloseLabel render their translated text', () => {
@@ -46,7 +79,7 @@ describe('GeneralSection', () => {
     const renderSlot = vi.fn(
       ((key: string) => <div data-testid={`slot-${key}`} />) as GeneralSectionComponentProps['renderSlot'],
     )
-    const props: GeneralSectionComponentProps = { ...kit, renderSlot, close: vi.fn() }
+    const props: GeneralSectionComponentProps = { ...kit, renderSlot, close: vi.fn(), t }
     const view = render(<GeneralSection {...props} />)
     return { view, renderSlot }
   }
@@ -147,5 +180,23 @@ describe('SettingsDocumentAction', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open configuration file' }))
     expect((await screen.findByRole('alert')).textContent).toBe('Could not open configuration file')
     expect(screen.getByRole('button', { name: 'Open configuration file' })).toBeTruthy()
+  })
+})
+
+describe('AccountRow', () => {
+  it('renders user details and logs out when clicked', () => {
+    window.localStorage.setItem(AUTH_KEY, JSON.stringify({ provider: 'github', login: 'octocat', name: 'Octo Cat' }))
+    const logoutListener = vi.fn()
+    window.addEventListener('dsh:auth:signout', logoutListener)
+
+    render(<AccountRow {...kit} t={t} />)
+    expect(screen.getByText('Octo Cat')).toBeTruthy()
+    expect(screen.getByText('@octocat')).toBeTruthy()
+    expect(screen.getByText('Connected via GitHub')).toBeTruthy()
+
+    const logoutBtn = screen.getByRole('button', { name: 'Log out' })
+    fireEvent.click(logoutBtn)
+    expect(logoutListener).toHaveBeenCalledOnce()
+    expect(window.localStorage.getItem(AUTH_KEY)).toBeNull()
   })
 })

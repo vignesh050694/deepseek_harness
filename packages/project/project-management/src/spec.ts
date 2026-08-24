@@ -1,0 +1,46 @@
+/**
+ * Durable storage-domain declaration for the root-scoped project store.
+ * The store is a single global singleton (one shared list across every
+ * session), so the spec declares a `global` slot rather than a keyed table.
+ * @module @deepseek-ai/dsh-project-management/src/spec
+ */
+
+import { z } from 'zod'
+import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
+import type { Project, ProjectListValue, ProjectRepository } from './types.ts'
+
+const nonNegativeSafeInteger = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
+
+/** Runtime schema for a repository item inside a project. */
+export const projectRepositorySchema = z.object({
+  fullName: z.string().min(1),
+  name: z.string().optional(),
+  url: z.string().optional(),
+  defaultBranch: z.string().optional(),
+}) as unknown as z.ZodType<ProjectRepository>
+
+/** Runtime schema for one stored project. */
+export const projectSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  repositories: z.array(projectRepositorySchema),
+  createdAt: nonNegativeSafeInteger,
+  updatedAt: nonNegativeSafeInteger,
+}) as unknown as z.ZodType<Project>
+
+/** Runtime schema for the whole shared project list. */
+export const projectListSchema = z.object({
+  projects: z.array(projectSchema),
+}) as unknown as z.ZodType<ProjectListValue>
+
+/** The root-scoped project domain: one global list in PostgreSQL. */
+export const projectDomainSpec = defineDomain({
+  name: 'project_management',
+  version: 0,
+  global: {
+    schema: projectListSchema,
+    initial: { projects: [] },
+  },
+  tables: {},
+})

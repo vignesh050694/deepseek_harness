@@ -34,7 +34,7 @@ export async function newEnglishPage(browser: Browser, height = 1000): Promise<P
 /** Fail loud on a stale checkout instead of testing yesterday's bundle. */
 export function requireDist(): void {
   if (!existsSync(DIST_INDEX)) {
-    throw new Error('web app dist not built — run `pnpm run build` from the repository root (`pnpm run test:web` does this first)')
+    throw new Error('web app dist not built â€” run `pnpm run build` from the repository root (`pnpm run test:web` does this first)')
   }
 }
 
@@ -60,7 +60,7 @@ export function probeFreePort(): Promise<number> {
  * lands in the Workspace-trigger view state (startup auto-selection has nothing to
  * select); every scenario that types into the composer must connect one
  * first. With nothing to list, activating the textarea raises the add route
- * directly — adding a workspace is the picker's only entry — and the shipped
+ * directly â€” adding a workspace is the picker's only entry â€” and the shipped
  * profile composes two sources, so that route opens the source choice this
  * helper answers with **Local**. The directory is staged here
  * and adopted through the path editor, which is idempotent across the repeated
@@ -114,11 +114,11 @@ export async function connectFreshWorkspace(page: Page, root: string, name = 'wo
 export async function connectFreshWorkspaceZh(page: Page, root: string, name = 'workspace'): Promise<void> {
   mkdirSync(join(root, name), { recursive: true })
   await page.getByRole('textbox', { name: 'Choose workspace' }).click()
-  await chooseLocalSource(page, 'SettingsWorkspaces来源', '本地')
-  const dialog = page.getByRole('dialog', { name: 'Choose workspace目录' })
+  await chooseLocalSource(page, 'SettingsWorkspacesæ¥æº', 'æœ¬åœ°')
+  const dialog = page.getByRole('dialog', { name: 'Choose workspaceç›®å½•' })
   await dialog.waitFor({ timeout: 10_000 })
-  await dialog.getByRole('button', { name: 'Edit路径' }).click()
-  const pathInput = dialog.getByRole('textbox', { name: 'Edit路径' })
+  await dialog.getByRole('button', { name: 'Editè·¯å¾„' }).click()
+  const pathInput = dialog.getByRole('textbox', { name: 'Editè·¯å¾„' })
   await pathInput.fill(join(root, name))
   await pathInput.press('Enter')
   await dialog.getByRole('button', { name: 'Open', exact: true }).click()
@@ -149,4 +149,18 @@ export async function saveFailureShot(page: Page, name: string): Promise<void> {
  */
 export function conversationContextKey(kind: string, id: string): string {
   return `${kind.length}:${kind}${id}`
+}
+
+/**
+ * Seed an authenticated session into localStorage so e2e tests bypass the login screen.
+ * @param page - Playwright page.
+ */
+export async function seedSessionAuth(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('dsh.web.auth.v1', JSON.stringify({
+      provider: 'github',
+      login: 'octocat',
+      name: 'Octo Cat',
+    }))
+  })
 }

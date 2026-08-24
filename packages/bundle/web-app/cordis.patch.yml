@@ -57,6 +57,16 @@
     - id: storage
       name: '@deepseek-ai/dsh-storage'
 
+    - id: storage-postgres
+      name: '@deepseek-ai/dsh-storage-postgres'
+      config:
+        host: !!js process.env.SWFT_DB_HOST ?? '103.86.177.52'
+        port: !!js Number(process.env.SWFT_DB_PORT) || 5432
+        database: !!js process.env.SWFT_DB_NAME ?? 'cadance_software_factory'
+        user: !!js process.env.SWFT_DB_USER ?? 'postgres'
+        passwordEnv: 'SWFT_DB_PASSWORD'
+        schema: !!js process.env.SWFT_DB_SCHEMA ?? 'ds_harness_cf'
+
     - id: storage-json
       name: '@deepseek-ai/dsh-storage-json'
       config:
@@ -65,12 +75,16 @@
     - id: storage-domain
       name: '@deepseek-ai/dsh-storage-domain'
       config:
-        backend: json
+        backend: !!js process.env.SWFT_DB_HOST ? 'postgres' : 'json'
 
     # The shared user-story list lives in a storage domain, so it belongs to
     # this layer rather than base: only the web profile composes storage.
     - id: user-story
       name: '@deepseek-ai/dsh-user-story'
+
+    # The shared project management list with multi-repo support in PostgreSQL
+    - id: project-management
+      name: '@deepseek-ai/dsh-project-management'
 
     # GitHub connection and repo provisioning behind the Settings surface and
     # the story Develop flow — both web-only consumers.
@@ -79,8 +93,7 @@
     - id: github
       name: '@deepseek-ai/dsh-github'
       config:
-        #clientId: !!js process.env.GITHUB_CLIENT_ID ?? ''
-        clientId: 'Iv23lillW7Plvh8ua14V'
+        clientId: !!js process.env.GITHUB_CLIENT_ID ?? ''
 
     # Remote sandbox machines behind the Settings surface and the routed bash
     # executor. The store lives in a storage domain, so this row belongs to
@@ -333,6 +346,10 @@
     # stories and lists the durable userStories session projection.
     - id: ui-user-story
       name: '@deepseek-ai/dsh-client-ui-user-story'
+
+    # Projects surface: sidebar trigger, multi-repo project creation, and cards grid
+    - id: ui-projects
+      name: '@deepseek-ai/dsh-client-ui-projects'
 
     # GitHub surfaces over the github Remote: the settings card (connect,
     # inspect repositories, disconnect) and the repository chooser that fills

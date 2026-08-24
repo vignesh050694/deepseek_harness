@@ -8,7 +8,7 @@ import {
   WELCOME_NOTICE_COPY,
   type WebScaffold,
 } from './scaffold.ts'
-import { ZH_BROWSER_LOCALE } from './support.ts'
+import { ZH_BROWSER_LOCALE, seedSessionAuth } from './support.ts'
 
 const MODE = webSnapshotMode()
 
@@ -28,6 +28,7 @@ describe.skipIf(MODE === 'record')('web e2e: remote welcome notice', () => {
       viewport: { width: 1440, height: 960 },
       locale: ZH_BROWSER_LOCALE,
     })
+    await seedSessionAuth(page)
     tripwire = watchConsole(page)
     await page.goto(scaffold.baseUrl, { waitUntil: 'load' })
     await page.waitForSelector('#root', { timeout: 30_000 })

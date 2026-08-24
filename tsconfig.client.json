@@ -78,6 +78,7 @@
     { "path": "./packages/client/ui-directory-picker-native" },
     { "path": "./packages/client/ui-goal" },
     { "path": "./packages/client/ui-user-story" },
+    { "path": "./packages/client/ui-projects" },
     { "path": "./packages/client/ui-github" },
     { "path": "./packages/client/ui-remote-host" },
     { "path": "./packages/client/ui-message-feedback" },
