@@ -10,7 +10,7 @@ export const en = {
   'page.title': 'Projects',
   'page.subtitle': 'Organize multi-repository software projects and workspaces',
   'page.close': 'Close projects',
-  'page.add': '+ Add Project',
+  'page.add': 'Add Project',
   'page.empty.title': 'No projects created yet',
   'page.empty.desc': 'Create your first project to bundle and manage multiple repositories together.',
   'page.empty.action': 'Create First Project',

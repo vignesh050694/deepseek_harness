@@ -18,8 +18,8 @@
 import { useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
-  BrandWordmark, FishLogo,
-  IconNewChatOutline16, IconPanelLeftOutline16,
+  IconPanelLeftOutline16,
+  SoftwareFactoryIcon,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SidebarRootComponentProps } from './contract/slots.ts'
@@ -44,7 +44,6 @@ const SCROLLBAR_LINGER_MS = 2000
 export function SidebarRoot({
   collapsed,
   width,
-  startSession,
   toggleSidebar,
   t,
   renderSlot,
@@ -128,19 +127,29 @@ export function SidebarRoot({
       onPointerLeave={() => { armLinger() }}
     >
       <div className={css.logoRow}>
-        {/* Expanded, the wordmark doubles as a New Session shortcut; the
-            collapsed rail's logo is the expand toggle below instead. */}
         {wide && (
-          <button
-            type="button"
+          <div
             className={clsx(css.brand, css.wide)}
-            aria-label={t('session.new.label')}
-            onClick={() => { startSession() }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              cursor: 'default',
+              padding: '0 2px',
+              userSelect: 'none',
+              flex: 1,
+              minWidth: 0,
+            }}
           >
-            <BrandWordmark />
-          </button>
+            <span style={{ color: 'var(--dsw-alias-brand-primary, #3964fe)', display: 'inline-flex', flexShrink: 0 }}>
+              <SoftwareFactoryIcon size={20} />
+            </span>
+            <span style={{ fontSize: '14px', fontWeight: '700', color: 'var(--dsw-alias-label-primary, #ffffff)', letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}>
+              Cadence Factory
+            </span>
+          </div>
         )}
-        {/* Rail resting state is the whale mark; hovering swaps in the panel
+        {/* Rail resting state is the factory mark; hovering swaps in the panel
             icon (the expand affordance, figma sidebar-hover flow). */}
         <Tooltip label={collapsed ? t('toggle.open') : t('toggle.collapse')} delayMs={500}>
           <button
@@ -149,40 +158,22 @@ export function SidebarRoot({
             aria-label={collapsed ? t('toggle.open') : t('toggle.collapse')}
             onClick={() => { toggleSidebar() }}
           >
-            {!wide && <FishLogo className={css.railFish} size={24} />}
+            {!wide && <SoftwareFactoryIcon className={css.railFish} size={20} />}
             {/* Rail icons render at 18 (figma rail spec); expanded keeps the glyph-native sizes. */}
             <IconPanelLeftOutline16 className={css.panelIcon} size={wide ? 16 : 18} />
           </button>
         </Tooltip>
       </div>
 
-      {/* Expanded, the button carries its own label — tooltip only on the rail. */}
-      <Tooltip label={t('session.new.label')} delayMs={500} disabled={wide}>
-        <button
-          type="button"
-          className={css.newSession}
-          aria-label={t('session.new.label')}
-          onClick={() => { startSession() }}
-        >
-          <IconNewChatOutline16 size={wide ? 14 : 18} />
-          {wide && <span className={clsx(css.newSessionLabel, css.wide)}>{t('session.new')}</span>}
-        </button>
-      </Tooltip>
-
-      {/* The browsing region fills the column between the controls and the
-          foot in both states; its rail icon column rides the same slot. */}
-      <div className={css.regionArea}>
-        {renderSlot('sidebar.workspaces', {
-          wide,
-          expandSidebar: () => { if (collapsed) toggleSidebar() },
-        })}
-      </div>
-
-      {/* Footer actions stack above Settings in both sidebar widths. */}
-      <div className={css.footArea}>
+      {/* Main navigation area: Projects tab only */}
+      <div className={css.regionArea} style={{ padding: '12px 0 0 0' }}>
         <div className={css.footerActions}>
           {renderSlot('sidebar.footer.action', { wide })}
         </div>
+      </div>
+
+      {/* Footer actions: Settings / User Profile only */}
+      <div className={css.footArea}>
         <div className={css.settingsArea}>
           {renderSlot('sidebar.settings', { wide })}
         </div>

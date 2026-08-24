@@ -10,9 +10,9 @@
 import { useSyncExternalStore, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  Button, FishLogo, IconBranchOutline16, IconCheckOutline14,
+  Button, IconBranchOutline16, IconCheckOutline14,
   IconCopyOutline16, IconLoadingOutline16, IconRightUpOutline14,
-  IconWarningOutline16, Input,
+  IconWarningOutline16, Input, SoftwareFactoryIcon,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { KernelSignal } from './loader-status.ts'
 import type { LoginFlowState } from './login-flow.ts'
@@ -88,8 +88,8 @@ export function LoginScreen({ onConnect, onCancelFlow, flow }: LoginScreenProps)
     <div className={css.login}>
       <div className={css.card}>
         <div className={css.brand}>
-          <FishLogo className={css.fish} size={32} />
-          <span className={css.wordmark}>CADENCE HARNESS</span>
+          <SoftwareFactoryIcon className={css.fish} size={32} />
+          <span className={css.wordmark}>CADENCE FACTORY</span>
         </div>
 
         {state.stage === 'code' ? (

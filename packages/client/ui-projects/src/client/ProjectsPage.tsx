@@ -6,7 +6,7 @@
 import { useEffect } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconCloseOutline16, IconFolderOpen16, IconLoadingOutline16, IconPlusOutline16,
+  Button, IconFolderOpen16, IconLoadingOutline16, IconPlusOutline16,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -36,47 +36,71 @@ export function ProjectsPage({
   t,
 }: ProjectsPageProps) {
   const open = useStore(s => s.open)
-  const modalOpen = useStore(s => s.modalOpen)
 
-  // Seed list on mount
-  useEffect(() => {
-    if (open) {
-      onLoad()
-    }
-  }, [open, onLoad])
-
-  // Escape key closes page or modal
+  // Escape key closes page
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (modalOpen) {
-          actions.closeModal()
-        } else {
-          actions.close()
-        }
+        actions.close()
       }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => { document.removeEventListener('keydown', onKeyDown) }
-  }, [open, modalOpen, actions])
+  }, [open, actions])
 
   if (!open) return null
 
+  return (
+    <ProjectsPageBody
+      useStore={useStore}
+      actions={actions}
+      onCreate={onCreate}
+      onDelete={onDelete}
+      onLoad={onLoad}
+      onGithubStatus={onGithubStatus}
+      onGithubRepos={onGithubRepos}
+      useProjects={useProjects}
+      t={t}
+    />
+  )
+}
+
+interface ProjectsPageBodyProps {
+  useStore: ProjectsPageProps['useStore']
+  actions: ProjectsPageProps['actions']
+  onCreate: ProjectsPageProps['onCreate']
+  onDelete: ProjectsPageProps['onDelete']
+  onLoad: ProjectsPageProps['onLoad']
+  onGithubStatus: ProjectsPageProps['onGithubStatus']
+  onGithubRepos: ProjectsPageProps['onGithubRepos']
+  useProjects: ProjectsPageProps['useProjects']
+  t: ProjectsPageProps['t']
+}
+
+function ProjectsPageBody({
+  useStore,
+  actions,
+  onCreate,
+  onDelete,
+  onLoad,
+  onGithubStatus,
+  onGithubRepos,
+  useProjects,
+  t,
+}: ProjectsPageBodyProps) {
+  const modalOpen = useStore(s => s.modalOpen)
   const view = useProjects(v => v)
+
+  // Seed list on mount
+  useEffect(() => {
+    onLoad()
+  }, [onLoad])
 
   return (
     <div className={clsx(css.page)} role="dialog" aria-modal="true" aria-label={t('page.title')}>
       <header className={css.header}>
         <div className={css.headerLeft}>
-          <button
-            type="button"
-            className={css.closeBtn}
-            aria-label={t('page.close')}
-            onClick={() => { actions.close() }}
-          >
-            <IconCloseOutline16 size={18} />
-          </button>
           <div className={css.titleBlock}>
             <div className={css.titleRow}>
               <IconFolderOpen16 size={22} className={css.titleIcon} />

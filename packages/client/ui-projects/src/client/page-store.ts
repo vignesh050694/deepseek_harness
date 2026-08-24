@@ -17,7 +17,7 @@ export interface ProjectsPageState {
  */
 export function createProjectsPageStore() {
   return defineStore({
-    init: (): ProjectsPageState => ({ open: false, modalOpen: false }),
+    init: (): ProjectsPageState => ({ open: true, modalOpen: false }),
     actions: {
       open(draft) {
         draft.open = true

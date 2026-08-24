@@ -22,11 +22,12 @@ export type ProjectsActionProps =
 export function ProjectsAction({ wide, useStore, actions, useProjects, t }: ProjectsActionProps) {
   const open = useStore(s => s.open)
   const count = useProjects(view => view.projects.length)
+  const status = useProjects(view => view.status)
 
   return (
     <button
       type="button"
-      className={clsx(css.trigger, !wide && css.rail)}
+      className={clsx(css.trigger, !wide && css.rail, open && css.active)}
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={t('trigger.aria')}
@@ -34,7 +35,7 @@ export function ProjectsAction({ wide, useStore, actions, useProjects, t }: Proj
     >
       <IconFolderOpen16 size={wide ? 16 : 18} />
       {wide && <span className={css.triggerLabel}>{t('trigger.label')}</span>}
-      {wide && count > 0 && <span className={css.badge}>{count}</span>}
+      {wide && status === 'ready' && count > 0 && <span className={css.badge}>{count}</span>}
     </button>
   )
 }

@@ -882,6 +882,9 @@ importers:
       '@deepseek-ai/dsh-project-info':
         specifier: workspace:^
         version: link:../../workspace/project-info
+      '@deepseek-ai/dsh-project-management':
+        specifier: workspace:^
+        version: link:../../project/project-management
       '@deepseek-ai/dsh-project-memory':
         specifier: workspace:^
         version: link:../../project-memory/project-memory
@@ -1396,9 +1399,6 @@ importers:
       '@deepseek-ai/dsh-client-ui-user-questions':
         specifier: workspace:^
         version: link:../../client/ui-user-questions
-      '@deepseek-ai/dsh-client-ui-user-story':
-        specifier: workspace:^
-        version: link:../../client/ui-user-story
       '@deepseek-ai/dsh-client-ui-workflow-run':
         specifier: workspace:^
         version: link:../../client/ui-workflow-run
@@ -1495,9 +1495,6 @@ importers:
       '@deepseek-ai/dsh-storage-postgres':
         specifier: workspace:^
         version: link:../../storage/storage-postgres
-      '@deepseek-ai/dsh-user-story':
-        specifier: workspace:^
-        version: link:../../user-story/user-story
       '@deepseek-ai/dsh-web-frontend':
         specifier: workspace:^
         version: link:../../../apps/web

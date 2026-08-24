@@ -12,6 +12,17 @@ import { StorageError } from '@deepseek-ai/dsh-storage'
 import type { KvUnit, KvUnitDescriptor } from '@deepseek-ai/dsh-storage'
 import { qualified, recordTableName } from './schema.ts'
 
+function unpackJson(val: unknown): unknown {
+  if (typeof val === 'string') {
+    try {
+      return JSON.parse(val)
+    } catch {
+      return val
+    }
+  }
+  return val
+}
+
 /**
  * The PostgreSQL {@link KvUnit}. Constructed by the backend AFTER the unit's
  * record tables exist. Values live in `jsonb` columns: writes bind the
@@ -41,7 +52,7 @@ export class PostgresKvUnit implements KvUnit {
       // must land as an own property instead of mutating the prototype.
       const records: Record<string, unknown> = Object.create(null) as Record<string, unknown>
       const rows = await this.sql.unsafe(`SELECT key, value FROM ${this.tableOf(table)}`)
-      for (const row of rows) records[row['key'] as string] = row['value']
+      for (const row of rows) records[row['key'] as string] = unpackJson(row['value'])
       tables[table] = records
     }
     let global: unknown = null
@@ -51,17 +62,18 @@ export class PostgresKvUnit implements KvUnit {
         [this.descriptor.name],
       )
       const row = rows[0]
-      if (row !== undefined) global = row['value']
+      if (row !== undefined) global = unpackJson(row['value'])
     }
     return { tables, global }
   }
 
   async putRecord(table: string, key: string, value: unknown): Promise<void> {
     this.ensureOpen()
+    const serialized = typeof value === 'string' ? value : JSON.stringify(value)
     await this.sql.unsafe(
       `INSERT INTO ${this.tableOf(table)} (key, value) VALUES ($1, $2::jsonb)`
       + ' ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
-      [key, JSON.stringify(value)],
+      [key, serialized],
     )
   }
 
@@ -75,10 +87,11 @@ export class PostgresKvUnit implements KvUnit {
     if (!this.descriptor.hasGlobal) {
       throw new Error(`kv unit '${this.descriptor.name}' declared no global slot`)
     }
+    const serialized = typeof value === 'string' ? value : JSON.stringify(value)
     await this.sql.unsafe(
       `INSERT INTO ${qualified(this.schema, 'unit_globals')} (unit, value) VALUES ($1, $2::jsonb)`
       + ' ON CONFLICT (unit) DO UPDATE SET value = EXCLUDED.value',
-      [this.descriptor.name, JSON.stringify(value)],
+      [this.descriptor.name, serialized],
     )
   }
 

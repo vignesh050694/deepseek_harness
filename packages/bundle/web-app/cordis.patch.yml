@@ -75,12 +75,7 @@
     - id: storage-domain
       name: '@deepseek-ai/dsh-storage-domain'
       config:
-        backend: !!js process.env.SWFT_DB_HOST ? 'postgres' : 'json'
-
-    # The shared user-story list lives in a storage domain, so it belongs to
-    # this layer rather than base: only the web profile composes storage.
-    - id: user-story
-      name: '@deepseek-ai/dsh-user-story'
+        backend: postgres
 
     # The shared project management list with multi-repo support in PostgreSQL
     - id: project-management
@@ -341,11 +336,6 @@
     # Goal surface: GoalBar in the input dock over the goal session projection.
     - id: ui-goal
       name: '@deepseek-ai/dsh-client-ui-goal'
-
-    # User-story surface: the AddStoryDock above the composer records new
-    # stories and lists the durable userStories session projection.
-    - id: ui-user-story
-      name: '@deepseek-ai/dsh-client-ui-user-story'
 
     # Projects surface: sidebar trigger, multi-repo project creation, and cards grid
     - id: ui-projects

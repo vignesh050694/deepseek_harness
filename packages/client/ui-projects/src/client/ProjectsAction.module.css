@@ -5,12 +5,12 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 38px;
+  height: 36px;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: none;
   background: transparent;
-  color: var(--dsw-alias-label-primary, #0f1115);
+  color: var(--dsw-alias-label-primary);
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -20,7 +20,13 @@
 }
 
 .trigger:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06));
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.trigger.active {
+  background: var(--dsw-alias-interactive-bg-active, rgba(255, 255, 255, 0.08));
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
 }
 
 .trigger.rail {
@@ -40,15 +46,18 @@
 }
 
 .badge {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--dsw-alias-brand-primary, #3964fe);
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 700;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  text-align: center;
 }

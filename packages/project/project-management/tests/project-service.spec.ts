@@ -23,10 +23,7 @@ describe('ProjectService', () => {
     })
 
     const service = new ProjectService(ctx)
-    const initFn = (service as unknown as Record<symbol, () => Promise<void>>)[Service.init]
-    if (initFn !== undefined) {
-      await initFn()
-    }
+    await Reflect.get(service, Service.init).call(service)
 
     const list1 = await service.list()
     expect(list1.projects).toEqual([])
@@ -62,10 +59,7 @@ describe('ProjectService', () => {
     })
 
     const service = new ProjectService(ctx)
-    const initFn = (service as unknown as Record<symbol, () => Promise<void>>)[Service.init]
-    if (initFn !== undefined) {
-      await initFn()
-    }
+    await Reflect.get(service, Service.init).call(service)
 
     await expect(service.create({ name: '   ' })).rejects.toThrow('project name must be a non-empty string')
   })
