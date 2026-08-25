@@ -1,10 +1,16 @@
 /**
- * Controller managing project data fetching, caching, and mutations.
+ * Controller managing project and story data fetching, caching, and mutations.
  * @module @deepseek-ai/dsh-client-ui-projects/controller
  */
 
-import type { CreateProjectRequest, Project } from '@deepseek-ai/dsh-project-management/client'
-import type { AddProjectResult, ProjectRemote, RemoveProjectResult } from './slots.ts'
+import type {
+  CreateProjectRequest, CreateStoryRequest, DeleteStoryRequest,
+  Project, UpdateStoryStatusRequest,
+} from '@deepseek-ai/dsh-project-management/client'
+import type {
+  AddProjectResult, AddStoryResult, ProjectRemote, RemoveProjectResult,
+  RemoveStoryResult, UpdateStoryResult,
+} from './slots.ts'
 
 export interface ProjectView {
   readonly status: 'idle' | 'loading' | 'ready' | 'error'
@@ -76,7 +82,7 @@ export class ProjectController {
         this.emit()
         return { ok: true, value: res.value }
       }
-      return { ok: false, error: { code: res.error.code ?? 'ERROR', message: res.error.message } }
+      return { ok: false, error: { code: res.error.code, message: res.error.message } }
     } catch (err) {
       return { ok: false, error: { code: 'RPC_ERROR', message: err instanceof Error ? err.message : String(err) } }
     }
@@ -96,7 +102,85 @@ export class ProjectController {
         this.emit()
         return { ok: true }
       }
-      return { ok: false, error: { code: res.error.code ?? 'ERROR', message: res.error.message } }
+      return { ok: false, error: { code: res.error.code, message: res.error.message } }
+    } catch (err) {
+      return { ok: false, error: { code: 'RPC_ERROR', message: err instanceof Error ? err.message : String(err) } }
+    }
+  }
+
+  async createStory(request: CreateStoryRequest): Promise<AddStoryResult> {
+    if (this.remote === undefined) {
+      return { ok: false, error: { code: 'NO_REMOTE', message: 'Projects remote service is unavailable' } }
+    }
+    try {
+      const res = await this.remote.createStory(request)
+      if (res.ok) {
+        this.state = {
+          ...this.state,
+          projects: this.state.projects.map((p) => {
+            if (p.id !== request.projectId) return p
+            return {
+              ...p,
+              stories: [...(p.stories ?? []), res.value.story],
+            }
+          }),
+        }
+        this.emit()
+        return { ok: true, value: res.value }
+      }
+      return { ok: false, error: { code: res.error.code, message: res.error.message } }
+    } catch (err) {
+      return { ok: false, error: { code: 'RPC_ERROR', message: err instanceof Error ? err.message : String(err) } }
+    }
+  }
+
+  async updateStoryStatus(request: UpdateStoryStatusRequest): Promise<UpdateStoryResult> {
+    if (this.remote === undefined) {
+      return { ok: false, error: { code: 'NO_REMOTE', message: 'Projects remote service is unavailable' } }
+    }
+    try {
+      const res = await this.remote.updateStoryStatus(request)
+      if (res.ok) {
+        this.state = {
+          ...this.state,
+          projects: this.state.projects.map((p) => {
+            if (p.id !== request.projectId) return p
+            return {
+              ...p,
+              stories: (p.stories ?? []).map(s => s.id === request.storyId ? { ...s, status: request.status } : s),
+            }
+          }),
+        }
+        this.emit()
+        return { ok: true }
+      }
+      return { ok: false, error: { code: res.error.code, message: res.error.message } }
+    } catch (err) {
+      return { ok: false, error: { code: 'RPC_ERROR', message: err instanceof Error ? err.message : String(err) } }
+    }
+  }
+
+  async deleteStory(request: DeleteStoryRequest): Promise<RemoveStoryResult> {
+    if (this.remote === undefined) {
+      return { ok: false, error: { code: 'NO_REMOTE', message: 'Projects remote service is unavailable' } }
+    }
+    try {
+      const res = await this.remote.deleteStory(request)
+      if (res.ok) {
+        this.state = {
+          ...this.state,
+          projects: this.state.projects.map((p) => {
+            if (p.id !== request.projectId) return p
+            return {
+              ...p,
+              stories: (p.stories ?? []).filter(s => s.id !== request.storyId),
+            }
+          }),
+        }
+        this.emit()
+        return { ok: true }
+      }
+      return { ok: false, error: { code: res.error.code, message: res.error.message } }
     } catch (err) {
       return { ok: false, error: { code: 'RPC_ERROR', message: err instanceof Error ? err.message : String(err) } }
     }

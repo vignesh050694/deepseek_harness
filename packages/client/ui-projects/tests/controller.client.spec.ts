@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { ProjectController } from '../src/client/controller.ts'
 import type { ProjectRemote } from '../src/client/slots.ts'
-import type { CreateProjectRequest, CreateProjectResult, DeleteProjectResult, Project, ProjectListResult } from '@deepseek-ai/dsh-project-management/client'
+import type {
+  CreateProjectRequest, CreateProjectResult, CreateStoryRequest, CreateStoryResult,
+  DeleteProjectResult, DeleteStoryRequest, DeleteStoryResult, Project, ProjectListResult,
+  UpdateStoryStatusRequest, UpdateStoryStatusResult,
+} from '@deepseek-ai/dsh-project-management/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 
 function mockProject(overrides: Partial<Project> = {}): Project {
@@ -10,6 +14,7 @@ function mockProject(overrides: Partial<Project> = {}): Project {
     name: 'Test Project',
     description: 'A test project description',
     repositories: [{ fullName: 'org/repo-a' }, { fullName: 'org/repo-b' }],
+    stories: [],
     createdAt: 1000,
     updatedAt: 1000,
     ...overrides,
@@ -20,6 +25,9 @@ function fakeRemote(script: {
   list?: () => Promise<RemoteResult<ProjectListResult>>
   create?: (req: CreateProjectRequest) => Promise<RemoteResult<CreateProjectResult>>
   delete?: (req: { id: string }) => Promise<RemoteResult<DeleteProjectResult>>
+  createStory?: (req: CreateStoryRequest) => Promise<RemoteResult<CreateStoryResult>>
+  updateStoryStatus?: (req: UpdateStoryStatusRequest) => Promise<RemoteResult<UpdateStoryStatusResult>>
+  deleteStory?: (req: DeleteStoryRequest) => Promise<RemoteResult<DeleteStoryResult>>
 } = {}) {
   const calls: string[] = []
   const remote: ProjectRemote = {
@@ -34,6 +42,37 @@ function fakeRemote(script: {
     delete: async (req) => {
       calls.push('delete')
       return script.delete ? script.delete(req) : { ok: true, value: { ok: true } }
+    },
+    createStory: async (req) => {
+      calls.push('createStory')
+      return script.createStory ? script.createStory(req) : {
+        ok: true,
+        value: {
+          story: {
+            id: 'story-1',
+            projectId: req.projectId,
+            title: req.title,
+            priority: req.priority ?? 'medium',
+            status: 'backlog',
+            createdAt: 1000,
+            updatedAt: 1000,
+          },
+        },
+      }
+    },
+    updateStoryStatus: async () => {
+      calls.push('updateStoryStatus')
+      if (script.updateStoryStatus) {
+        return script.updateStoryStatus({} as unknown as UpdateStoryStatusRequest)
+      }
+      return { ok: true, value: { ok: true } }
+    },
+    deleteStory: async () => {
+      calls.push('deleteStory')
+      if (script.deleteStory) {
+        return script.deleteStory({} as unknown as DeleteStoryRequest)
+      }
+      return { ok: true, value: { ok: true } }
     },
   }
   return { remote, calls }

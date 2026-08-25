@@ -7,7 +7,7 @@
 
 import { z } from 'zod'
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
-import type { Project, ProjectListValue, ProjectRepository } from './types.ts'
+import type { Project, ProjectListValue, ProjectRepository, ProjectStory } from './types.ts'
 
 const nonNegativeSafeInteger = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 
@@ -19,12 +19,27 @@ export const projectRepositorySchema = z.object({
   defaultBranch: z.string().optional(),
 }) as unknown as z.ZodType<ProjectRepository>
 
+/** Runtime schema for a story item inside a project. */
+export const projectStorySchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  title: z.string().min(1),
+  description: z.string().optional(),
+  priority: z.enum(['high', 'medium', 'low']).default('medium'),
+  status: z.enum(['backlog', 'planning', 'coding', 'testing', 'deploying', 'done']).default('backlog'),
+  repository: z.string().optional(),
+  branch: z.string().optional(),
+  createdAt: nonNegativeSafeInteger,
+  updatedAt: nonNegativeSafeInteger,
+}) as unknown as z.ZodType<ProjectStory>
+
 /** Runtime schema for one stored project. */
 export const projectSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string().optional(),
-  repositories: z.array(projectRepositorySchema),
+  repositories: z.array(projectRepositorySchema).default([]),
+  stories: z.array(projectStorySchema).optional().default([]),
   createdAt: nonNegativeSafeInteger,
   updatedAt: nonNegativeSafeInteger,
 }) as unknown as z.ZodType<Project>

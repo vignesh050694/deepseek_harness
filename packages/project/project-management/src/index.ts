@@ -1,6 +1,6 @@
 /**
  * Root-scoped project management domain: durable multi-repository project store
- * behind the Web Projects management surface.
+ * and project stories kanban board behind the Web Projects management surface.
  * @module @deepseek-ai/dsh-project-management
  */
 
@@ -15,16 +15,24 @@ import { ProjectError } from './runtime.ts'
 import type {
   CreateProjectRequest,
   CreateProjectResult,
+  CreateStoryRequest,
+  CreateStoryResult,
   DeleteProjectRequest,
   DeleteProjectResult,
+  DeleteStoryRequest,
+  DeleteStoryResult,
   Project,
   ProjectListResult,
   ProjectListValue,
   ProjectRepository,
+  ProjectStory,
+  StoryPriority,
+  UpdateStoryStatusRequest,
+  UpdateStoryStatusResult,
 } from './types.ts'
 
 export type * from './types.ts'
-export { projectDomainSpec, projectListSchema, projectSchema, projectRepositorySchema } from './spec.ts'
+export { projectDomainSpec, projectListSchema, projectSchema, projectRepositorySchema, projectStorySchema } from './spec.ts'
 export { ProjectError } from './runtime.ts'
 export type { ProjectErrorCode } from './runtime.ts'
 
@@ -56,12 +64,28 @@ function resolveOptional(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined
 }
 
+function snapshotStory(story: ProjectStory): ProjectStory {
+  return Object.freeze({
+    id: story.id,
+    projectId: story.projectId,
+    title: story.title,
+    ...story.description !== undefined ? { description: story.description } : {},
+    priority: story.priority,
+    status: story.status,
+    ...story.repository !== undefined ? { repository: story.repository } : {},
+    ...story.branch !== undefined ? { branch: story.branch } : {},
+    createdAt: story.createdAt,
+    updatedAt: story.updatedAt,
+  })
+}
+
 function snapshotProject(project: Project): Project {
   return Object.freeze({
     id: project.id,
     name: project.name,
     ...project.description !== undefined ? { description: project.description } : {},
     repositories: Object.freeze([...project.repositories]),
+    stories: Object.freeze((project.stories ?? []).map(snapshotStory)),
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
   })
@@ -72,7 +96,7 @@ function snapshotList(value: ProjectListValue): ProjectListResult {
 }
 
 /**
- * The ProjectService: manages projects and multi-repo bindings in storage.
+ * The ProjectService: manages projects and stories in PostgreSQL storage.
  */
 export class ProjectService extends TypertRemoteService {
   static inject = ['storageDomain']
@@ -119,7 +143,7 @@ export class ProjectService extends TypertRemoteService {
 
     const repositories: ProjectRepository[] = Array.isArray(request.repositories)
       ? request.repositories.map((r: ProjectRepository) => ({
-        fullName: String(r.fullName).trim(),
+        fullName: r.fullName.trim(),
         ...typeof r.name === 'string' && r.name.trim().length > 0 ? { name: r.name.trim() } : {},
         ...typeof r.url === 'string' && r.url.trim().length > 0 ? { url: r.url.trim() } : {},
         ...typeof r.defaultBranch === 'string' && r.defaultBranch.trim().length > 0
@@ -134,6 +158,7 @@ export class ProjectService extends TypertRemoteService {
       name,
       ...description !== undefined ? { description } : {},
       repositories: Object.freeze(repositories),
+      stories: Object.freeze([]),
       createdAt: now,
       updatedAt: now,
     })
@@ -160,6 +185,114 @@ export class ProjectService extends TypertRemoteService {
     await store.set(Object.freeze({
       projects: Object.freeze(current.projects.filter(p => p.id !== request.id)),
     }))
+    return { ok: true }
+  }
+
+  /**
+   * Create a story in a project.
+   */
+  @Remote('createStory')
+  async createStory(request: CreateStoryRequest): Promise<CreateStoryResult> {
+    const title = resolveName(request.title)
+    const description = resolveOptional(request.description)
+    const priority: StoryPriority = request.priority ?? 'medium'
+    const repository = resolveOptional(request.repository)
+    const branch = resolveOptional(request.branch)
+
+    const now = Date.now()
+    const story: ProjectStory = Object.freeze({
+      id: randomUUID(),
+      projectId: request.projectId,
+      title,
+      ...description !== undefined ? { description } : {},
+      priority,
+      status: 'backlog',
+      ...repository !== undefined ? { repository } : {},
+      ...branch !== undefined ? { branch } : {},
+      createdAt: now,
+      updatedAt: now,
+    })
+
+    const store = this.requireStore()
+    const current = store.get()
+    const targetProject = current.projects.find(p => p.id === request.projectId)
+    if (targetProject === undefined) {
+      throw new ProjectError('target project not found', 'PROJECT_NOT_FOUND')
+    }
+
+    const updatedProject: Project = Object.freeze({
+      ...targetProject,
+      stories: Object.freeze([...(targetProject.stories ?? []), story]),
+      updatedAt: now,
+    })
+
+    await store.set(Object.freeze({
+      projects: Object.freeze(current.projects.map(p => p.id === request.projectId ? updatedProject : p)),
+    }))
+
+    return { story: snapshotStory(story) }
+  }
+
+  /**
+   * Update a story's status (e.g. move across kanban columns).
+   */
+  @Remote('updateStoryStatus')
+  async updateStoryStatus(request: UpdateStoryStatusRequest): Promise<UpdateStoryStatusResult> {
+    const store = this.requireStore()
+    const current = store.get()
+    const targetProject = current.projects.find(p => p.id === request.projectId)
+    if (targetProject === undefined) {
+      throw new ProjectError('target project not found', 'PROJECT_NOT_FOUND')
+    }
+
+    const now = Date.now()
+    const updatedStories = (targetProject.stories ?? []).map((s) => {
+      if (s.id !== request.storyId) return s
+      return Object.freeze({
+        ...s,
+        status: request.status,
+        updatedAt: now,
+      })
+    })
+
+    const updatedProject: Project = Object.freeze({
+      ...targetProject,
+      stories: Object.freeze(updatedStories),
+      updatedAt: now,
+    })
+
+    await store.set(Object.freeze({
+      projects: Object.freeze(current.projects.map(p => p.id === request.projectId ? updatedProject : p)),
+    }))
+
+    return { ok: true }
+  }
+
+  /**
+   * Delete a story from a project.
+   */
+  @Remote('deleteStory')
+  async deleteStory(request: DeleteStoryRequest): Promise<DeleteStoryResult> {
+    const store = this.requireStore()
+    const current = store.get()
+    const targetProject = current.projects.find(p => p.id === request.projectId)
+    if (targetProject === undefined) {
+      throw new ProjectError('target project not found', 'PROJECT_NOT_FOUND')
+    }
+
+    const now = Date.now()
+    const updatedStories = (targetProject.stories ?? []).filter(s => s.id !== request.storyId)
+
+    const updatedProject: Project = Object.freeze({
+      ...targetProject,
+      stories: Object.freeze(updatedStories),
+      updatedAt: now,
+    })
+
+    await store.set(Object.freeze({
+      projects: Object.freeze(current.projects.map(p => p.id === request.projectId ? updatedProject : p)),
+    }))
+
     return { ok: true }
   }
 }

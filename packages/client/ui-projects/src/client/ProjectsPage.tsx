@@ -1,19 +1,24 @@
 /**
- * ProjectsPage: Full-screen overlay page managing and displaying projects in a card grid.
+ * ProjectsPage: Full-screen Cadence Factory overlay routing Projects, Agents,
+ * Model Catalogue, Token consumption, Runs, and Manage Skills views.
  * @module @deepseek-ai/dsh-client-ui-projects/ProjectsPage
  */
 
 import { useEffect } from 'react'
 import clsx from 'clsx'
-import {
-  Button, IconFolderOpen16, IconLoadingOutline16, IconPlusOutline16,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconFolderOpen16, IconPlusOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { createProjectsPageStore } from './page-store.ts'
-import type { ProjectsPageInjected } from './slots.ts'
+import type { Project } from '@deepseek-ai/dsh-project-management/client'
+import type { createProjectsPageStore, ProjectsPageState } from './page-store.ts'
+import type { ProjectsPageInjected, ProjectView } from './slots.ts'
 import { ProjectCard } from './ProjectCard.tsx'
 import { CreateProjectModal } from './CreateProjectModal.tsx'
+import { ProjectStoryBoard } from './ProjectStoryBoard.tsx'
+import { AgentsPage } from './AgentsPage.tsx'
+import { ModelsPage } from './ModelsPage.tsx'
+import { UsagePage } from './UsagePage.tsx'
+import { RunsPage } from './RunsPage.tsx'
+import { SkillsPage } from './SkillsPage.tsx'
 import css from './ProjectsPage.module.css'
 
 type PageStore = ReturnType<typeof createProjectsPageStore>
@@ -23,79 +28,80 @@ export type ProjectsPageProps =
   & PropsStore<PageStore>
   & InjectFace<ProjectsPageInjected>
   & PropsLocale<'projects'>
+  & {
+    useProjects: <T>(selector: (view: ProjectView) => T) => T
+  }
 
 export function ProjectsPage({
   useStore,
   actions,
   onCreate,
   onDelete,
+  onCreateStory,
+  onUpdateStoryStatus,
+  onDeleteStory,
   onLoad,
   onGithubStatus,
   onGithubRepos,
+  onGithubBranches,
   useProjects,
   t,
 }: ProjectsPageProps) {
-  const open = useStore(s => s.open)
-
-  // Escape key closes page
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        actions.close()
-      }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('keydown', onKeyDown) }
-  }, [open, actions])
-
-  if (!open) return null
-
-  return (
-    <ProjectsPageBody
-      useStore={useStore}
-      actions={actions}
-      onCreate={onCreate}
-      onDelete={onDelete}
-      onLoad={onLoad}
-      onGithubStatus={onGithubStatus}
-      onGithubRepos={onGithubRepos}
-      useProjects={useProjects}
-      t={t}
-    />
-  )
-}
-
-interface ProjectsPageBodyProps {
-  useStore: ProjectsPageProps['useStore']
-  actions: ProjectsPageProps['actions']
-  onCreate: ProjectsPageProps['onCreate']
-  onDelete: ProjectsPageProps['onDelete']
-  onLoad: ProjectsPageProps['onLoad']
-  onGithubStatus: ProjectsPageProps['onGithubStatus']
-  onGithubRepos: ProjectsPageProps['onGithubRepos']
-  useProjects: ProjectsPageProps['useProjects']
-  t: ProjectsPageProps['t']
-}
-
-function ProjectsPageBody({
-  useStore,
-  actions,
-  onCreate,
-  onDelete,
-  onLoad,
-  onGithubStatus,
-  onGithubRepos,
-  useProjects,
-  t,
-}: ProjectsPageBodyProps) {
-  const modalOpen = useStore(s => s.modalOpen)
+  const modalOpen = useStore((s: ProjectsPageState) => s.modalOpen)
+  const activeProjectId = useStore((s: ProjectsPageState) => s.activeProjectId)
+  const createStoryModalOpen = useStore((s: ProjectsPageState) => s.createStoryModalOpen)
+  const activeTab = useStore((s: ProjectsPageState) => s.activeTab)
   const view = useProjects(v => v)
 
   // Seed list on mount
   useEffect(() => {
     onLoad()
   }, [onLoad])
+
+  // Route other Cadence Factory sections
+  if (activeTab === 'agents') {
+    return <AgentsPage />
+  }
+  if (activeTab === 'models') {
+    return <ModelsPage />
+  }
+  if (activeTab === 'usage') {
+    return <UsagePage projects={view.projects} />
+  }
+  if (activeTab === 'runs') {
+    return (
+      <RunsPage
+        projects={view.projects}
+        onOpenProject={(id) => {
+          actions.setActiveTab('projects')
+          actions.selectProject(id)
+        }}
+      />
+    )
+  }
+  if (activeTab === 'skills') {
+    return <SkillsPage />
+  }
+
+  const activeProject = view.projects.find((p: Project) => p.id === activeProjectId)
+
+  // If a project is selected, render its Kanban Story Board
+  if (activeProject !== undefined) {
+    return (
+      <ProjectStoryBoard
+        project={activeProject}
+        onBack={() => { actions.selectProject(null) }}
+        modalOpen={createStoryModalOpen}
+        onOpenModal={() => { actions.openCreateStoryModal() }}
+        onCloseModal={() => { actions.closeCreateStoryModal() }}
+        onCreateStory={onCreateStory}
+        onUpdateStoryStatus={onUpdateStoryStatus}
+        onDeleteStory={onDeleteStory}
+        onGithubBranches={onGithubBranches}
+        t={t}
+      />
+    )
+  }
 
   return (
     <div className={clsx(css.page)} role="dialog" aria-modal="true" aria-label={t('page.title')}>
@@ -114,62 +120,54 @@ function ProjectsPageBody({
         </div>
 
         <div className={css.headerRight}>
-          <Button
-            variant="primary"
-            size="md"
-            icon={<IconPlusOutline16 size={16} />}
+          <button
+            type="button"
+            className={css.addBtn}
             onClick={() => { actions.openModal() }}
           >
-            {t('page.add')}
-          </Button>
+            <IconPlusOutline16 size={15} />
+            <span>{t('page.add')}</span>
+          </button>
         </div>
       </header>
 
-      <main className={css.content}>
+      <div className={css.content}>
         {view.status === 'loading' && (
-          <div className={css.loadingContainer}>
-            <IconLoadingOutline16 size={24} className={css.spinner} />
-            <span>{t('page.loading')}</span>
-          </div>
-        )}
-
-        {view.status === 'error' && (
-          <div className={css.errorBanner} role="alert">
-            {t('page.error', { message: view.error ?? '' })}
+          <div className={css.loadingState}>
+            <span>Loading projects…</span>
           </div>
         )}
 
         {view.status === 'ready' && view.projects.length === 0 && (
           <div className={css.emptyState}>
-            <div className={css.emptyIconWrapper}>
-              <IconFolderOpen16 size={48} className={css.emptyIcon} />
-            </div>
+            <IconFolderOpen16 size={48} className={css.emptyIcon} />
             <h2 className={css.emptyTitle}>{t('page.empty.title')}</h2>
             <p className={css.emptyDesc}>{t('page.empty.desc')}</p>
-            <Button
-              variant="primary"
-              size="md"
-              icon={<IconPlusOutline16 size={16} />}
+            <button
+              type="button"
+              className={css.emptyAction}
               onClick={() => { actions.openModal() }}
             >
-              {t('page.empty.action')}
-            </Button>
+              <IconPlusOutline16 size={16} />
+              <span>{t('page.empty.action')}</span>
+            </button>
           </div>
         )}
 
-        {view.projects.length > 0 && (
+        {view.status === 'ready' && view.projects.length > 0 && (
           <div className={css.grid}>
-            {view.projects.map(project => (
+            {view.projects.map((project: Project) => (
               <ProjectCard
                 key={project.id}
                 project={project}
-                onDelete={onDelete}
+                onOpen={() => { actions.selectProject(project.id) }}
+                onDelete={async id => await onDelete(id)}
                 t={t}
               />
             ))}
           </div>
         )}
-      </main>
+      </div>
 
       <CreateProjectModal
         open={modalOpen}

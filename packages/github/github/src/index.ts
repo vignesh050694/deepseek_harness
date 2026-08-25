@@ -26,6 +26,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
   DEFAULT_GITHUB_ENDPOINTS,
   fetchAccount,
+  fetchBranches,
   fetchRepo,
   fetchRepos,
   pollAccessToken,
@@ -43,6 +44,8 @@ import type {
   GithubDeviceFlowStart,
   GithubDevicePollResult,
   GithubDisconnectResult,
+  GithubListBranchesRequest,
+  GithubListBranchesResult,
   GithubListReposResult,
   GithubScope,
   ProvisionGithubRepoRequest,
@@ -318,6 +321,19 @@ export class GithubService extends TypertRemoteService {
     const token = await this.requireToken()
     const repos = await fetchRepos(token, this.endpoints, this.httpTimeoutMs)
     return { repos }
+  }
+
+  /**
+   * List branches of one repo the connected account can access.
+   * @param request - the repository fullName (e.g. `owner/repo`).
+   * @returns list of branch names.
+   */
+  @Remote('listBranches')
+  async listBranches(request: GithubListBranchesRequest): Promise<GithubListBranchesResult> {
+    const fullName = this.validateFullName(request.fullName)
+    const token = await this.requireToken()
+    const branches = await fetchBranches(token, fullName, this.endpoints, this.httpTimeoutMs)
+    return { branches }
   }
 
   /**

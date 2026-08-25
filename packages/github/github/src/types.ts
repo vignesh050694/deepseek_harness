@@ -178,3 +178,15 @@ export interface GithubDisconnectResult {
   /** Always success on return; failures throw as {@link GithubError}. */
   readonly ok: true
 }
+
+/** Request to list branches of one repository. */
+export interface GithubListBranchesRequest {
+  /** `owner/name` identity of the repo. */
+  readonly fullName: string
+}
+
+/** Result of listing branches of one repository. */
+export interface GithubListBranchesResult {
+  /** Branch names for the repository. */
+  readonly branches: readonly string[]
+}

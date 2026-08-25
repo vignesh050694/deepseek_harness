@@ -9,6 +9,7 @@ import { en } from '../src/client/locales.ts'
 import { ProjectCard } from '../src/client/ProjectCard.tsx'
 import { ProjectsAction } from '../src/client/ProjectsAction.tsx'
 import { ProjectsPage } from '../src/client/ProjectsPage.tsx'
+import type { ProjectsPageState } from '../src/client/page-store.ts'
 import type { ProjectView } from '../src/client/slots.ts'
 
 afterEach(cleanup)
@@ -23,14 +24,41 @@ const sampleProject: Project = {
     { fullName: 'scrapify/core-api', name: 'core-api' },
     { fullName: 'scrapify/core-worker', name: 'core-worker' },
   ],
+  stories: [],
   createdAt: 1714000000000,
   updatedAt: 1714000000000,
 }
 
+function mockStore(state: Partial<ProjectsPageState>) {
+  const full: ProjectsPageState = {
+    open: false,
+    modalOpen: false,
+    activeProjectId: null,
+    createStoryModalOpen: false,
+    activeTab: 'projects',
+    ...state,
+  }
+  return (selector: (s: ProjectsPageState) => unknown) => selector(full)
+}
+
+function mockActions() {
+  return {
+    open: vi.fn(),
+    close: vi.fn(),
+    openModal: vi.fn(),
+    closeModal: vi.fn(),
+    selectProject: vi.fn(),
+    openCreateStoryModal: vi.fn(),
+    closeCreateStoryModal: vi.fn(),
+    setActiveTab: vi.fn(),
+  }
+}
+
 describe('ProjectCard', () => {
   it('renders project name, description, and repository badges', () => {
+    const onOpen = vi.fn()
     const onDelete = vi.fn(async () => ({ ok: true as const }))
-    render(<ProjectCard project={sampleProject} onDelete={onDelete} t={t} />)
+    render(<ProjectCard project={sampleProject} onOpen={onOpen} onDelete={onDelete} t={t} />)
 
     expect(screen.getByText('Platform Core')).toBeDefined()
     expect(screen.getByText('Core microservices and api layer')).toBeDefined()
@@ -40,8 +68,9 @@ describe('ProjectCard', () => {
   })
 
   it('requires two clicks to confirm deletion', async () => {
+    const onOpen = vi.fn()
     const onDelete = vi.fn(async () => ({ ok: true as const }))
-    render(<ProjectCard project={sampleProject} onDelete={onDelete} t={t} />)
+    render(<ProjectCard project={sampleProject} onOpen={onOpen} onDelete={onDelete} t={t} />)
 
     const btn = screen.getByTitle('Delete project')
     fireEvent.click(btn)
@@ -56,8 +85,8 @@ describe('ProjectCard', () => {
 
 describe('ProjectsAction (Sidebar trigger)', () => {
   it('renders trigger button and badge', () => {
-    const useStore = (selector: (s: { open: boolean; modalOpen: boolean }) => unknown) => selector({ open: false, modalOpen: false })
-    const actions = { open: vi.fn(), close: vi.fn(), openModal: vi.fn(), closeModal: vi.fn() }
+    const useStore = mockStore({ open: false })
+    const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [sampleProject] })
 
     render(
@@ -75,25 +104,29 @@ describe('ProjectsAction (Sidebar trigger)', () => {
     expect(screen.getByText('Projects')).toBeDefined()
     expect(screen.getByText('1')).toBeDefined()
 
-    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(screen.getAllByRole('button')[0]!)
     expect(actions.open).toHaveBeenCalled()
   })
 })
 
 describe('ProjectsPage', () => {
   it('renders project cards grid and Add Project button when open', () => {
-    const useStore = (selector: (s: { open: boolean; modalOpen: boolean }) => unknown) => selector({ open: true, modalOpen: false })
-    const actions = { open: vi.fn(), close: vi.fn(), openModal: vi.fn(), closeModal: vi.fn() }
+    const useStore = mockStore({ open: true })
+    const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [sampleProject] })
 
     const onCreate = vi.fn(async () => ({ ok: true as const, value: { project: sampleProject } }))
     const onDelete = vi.fn(async () => ({ ok: true as const }))
+    const onCreateStory = vi.fn()
+    const onUpdateStoryStatus = vi.fn()
+    const onDeleteStory = vi.fn()
     const onLoad = vi.fn()
     const onGithubStatus = vi.fn(async () => ({
       ok: true as const,
       value: { connected: true as const, configured: true as const, account: { login: 'scrapify', htmlUrl: 'https://github.com/scrapify' } },
     }))
     const onGithubRepos = vi.fn(async () => ({ ok: true as const, value: { repos: [] } }))
+    const onGithubBranches = vi.fn(async () => ({ ok: true as const, value: { branches: ['main', 'dev'] } }))
 
     render(
       <ProjectsPage
@@ -102,33 +135,41 @@ describe('ProjectsPage', () => {
           actions,
           onCreate,
           onDelete,
+          onCreateStory,
+          onUpdateStoryStatus,
+          onDeleteStory,
           onLoad,
           onGithubStatus,
           onGithubRepos,
+          onGithubBranches,
           useProjects,
           t,
         } as unknown as ComponentProps<typeof ProjectsPage>)}
       />,
     )
 
-    expect(screen.getByText('+ Add Project')).toBeDefined()
+    expect(screen.getByText('Add Project')).toBeDefined()
     expect(screen.getByText('Platform Core')).toBeDefined()
     expect(onLoad).toHaveBeenCalled()
   })
 
   it('renders empty state when no projects exist', () => {
-    const useStore = (selector: (s: { open: boolean; modalOpen: boolean }) => unknown) => selector({ open: true, modalOpen: false })
-    const actions = { open: vi.fn(), close: vi.fn(), openModal: vi.fn(), closeModal: vi.fn() }
+    const useStore = mockStore({ open: true })
+    const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [] })
 
     const onCreate = vi.fn(async () => ({ ok: true as const, value: { project: sampleProject } }))
     const onDelete = vi.fn(async () => ({ ok: true as const }))
+    const onCreateStory = vi.fn()
+    const onUpdateStoryStatus = vi.fn()
+    const onDeleteStory = vi.fn()
     const onLoad = vi.fn()
     const onGithubStatus = vi.fn(async () => ({
       ok: true as const,
       value: { connected: false as const, configured: true as const },
     }))
     const onGithubRepos = vi.fn(async () => ({ ok: true as const, value: { repos: [] } }))
+    const onGithubBranches = vi.fn(async () => ({ ok: true as const, value: { branches: ['main'] } }))
 
     render(
       <ProjectsPage
@@ -137,9 +178,13 @@ describe('ProjectsPage', () => {
           actions,
           onCreate,
           onDelete,
+          onCreateStory,
+          onUpdateStoryStatus,
+          onDeleteStory,
           onLoad,
           onGithubStatus,
           onGithubRepos,
+          onGithubBranches,
           useProjects,
           t,
         } as unknown as ComponentProps<typeof ProjectsPage>)}

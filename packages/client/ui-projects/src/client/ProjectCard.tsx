@@ -13,15 +13,17 @@ import css from './ProjectCard.module.css'
 
 export interface ProjectCardProps {
   project: Project
+  onOpen: (id: string) => void
   onDelete: (id: string) => Promise<{ ok: true } | { ok: false; error: { code?: string; message: string } }>
   t: (key: ProjectsKey, params?: Record<string, string | number>) => string
 }
 
-export function ProjectCard({ project, onDelete, t }: ProjectCardProps) {
+export function ProjectCard({ project, onOpen, onDelete, t }: ProjectCardProps) {
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const repoCount = project.repositories.length
+  const storyCount = (project.stories ?? []).length
   const repoLabel = repoCount === 0
     ? t('card.noRepos')
     : repoCount === 1
@@ -34,7 +36,8 @@ export function ProjectCard({ project, onDelete, t }: ProjectCardProps) {
     day: 'numeric',
   })
 
-  const handleDelete = async () => {
+  const handleDelete = async (e: React.MouseEvent) => {
+    e.stopPropagation()
     if (!confirmDelete) {
       setConfirmDelete(true)
       return
@@ -45,19 +48,41 @@ export function ProjectCard({ project, onDelete, t }: ProjectCardProps) {
   }
 
   return (
-    <div className={css.card}>
+    <div
+      className={css.card}
+      role="button"
+      tabIndex={0}
+      onClick={() => { onOpen(project.id) }}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { onOpen(project.id) } }}
+    >
       <div className={css.topRow}>
         <div className={css.iconWrapper}>
           <IconFolderOpen16 size={20} className={css.projectIcon} />
         </div>
         <div className={css.titleArea}>
           <h3 className={css.name}>{project.name}</h3>
-          <span className={css.date}>{t('card.created', { date: createdFormatted })}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span className={css.date}>{t('card.created', { date: createdFormatted })}</span>
+            {storyCount > 0 && (
+              <span
+                style={{
+                  fontSize: '11px',
+                  padding: '1px 6px',
+                  borderRadius: '999px',
+                  background: 'rgba(57, 100, 254, 0.15)',
+                  color: '#5b8aff',
+                  fontWeight: 600,
+                }}
+              >
+                {storyCount} {storyCount === 1 ? 'Story' : 'Stories'}
+              </span>
+            )}
+          </div>
         </div>
         <button
           type="button"
           className={confirmDelete ? css.deleteConfirmBtn : css.deleteBtn}
-          onClick={() => { void handleDelete() }}
+          onClick={(e) => { void handleDelete(e) }}
           disabled={deleting}
           title={confirmDelete ? 'Click again to confirm delete' : t('card.delete')}
         >
