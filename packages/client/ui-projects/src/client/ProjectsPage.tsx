@@ -123,6 +123,7 @@ export function ProjectsPage({
         onUpdateStoryStatus={onUpdateStoryStatus}
         onDeleteStory={onDeleteStory}
         onGithubBranches={onGithubBranches}
+        onGithubCreatePullRequest={onGithubCreatePullRequest}
         t={t}
       />
     )

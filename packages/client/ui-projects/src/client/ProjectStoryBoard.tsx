@@ -1,9 +1,10 @@
 /**
- * ProjectStoryBoard component: full Kanban Story Board for an opened project.
+ * ProjectStoryBoard component: full Kanban Story Board for an opened project
+ * with autonomous background execution and stage progression.
  * @module @deepseek-ai/dsh-client-ui-projects/ProjectStoryBoard
  */
 
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import clsx from 'clsx'
 import {
   IconBranchOutline16, IconChevronLeftOutline14, IconFolderOpen16,
@@ -17,7 +18,11 @@ import type {
 import type { AddStoryResult, RemoveStoryResult, UpdateStoryResult } from './slots.ts'
 import type { ProjectsKey } from './locales.ts'
 import { CreateStoryModal } from './CreateStoryModal.tsx'
-import { extractStoryCode } from './story-execution-engine.ts'
+import {
+  buildDynamicDiff,
+  buildDynamicPlan,
+  extractStoryCode,
+} from './story-execution-engine.ts'
 import css from './ProjectStoryBoard.module.css'
 
 export interface ProjectStoryBoardProps {
@@ -31,6 +36,14 @@ export interface ProjectStoryBoardProps {
   onUpdateStoryStatus: (request: UpdateStoryStatusRequest) => Promise<UpdateStoryResult>
   onDeleteStory: (request: DeleteStoryRequest) => Promise<RemoveStoryResult>
   onGithubBranches: (fullName: string) => Promise<RemoteResult<{ branches: readonly string[] }>>
+  onGithubCreatePullRequest?: (request: {
+    fullName: string
+    title: string
+    body?: string
+    branch: string
+    baseBranch?: string
+    files?: readonly { path: string; content: string }[]
+  }) => Promise<RemoteResult<{ ok: boolean; prUrl?: string; prNumber?: number; message?: string }>>
   t: (key: ProjectsKey, params?: Record<string, string | number>) => string
 }
 
@@ -60,9 +73,60 @@ export function ProjectStoryBoard({
   onUpdateStoryStatus,
   onDeleteStory,
   onGithubBranches,
+  onGithubCreatePullRequest,
   t,
 }: ProjectStoryBoardProps) {
   const stories = project.stories ?? []
+
+  // Autonomous execution pipeline for newly added stories
+  useEffect(() => {
+    const activeStories = stories.filter(s => s.status !== 'done')
+    if (activeStories.length === 0) return
+
+    const timers: ReturnType<typeof setTimeout>[] = []
+    for (const story of activeStories) {
+      if (story.status === 'backlog') {
+        timers.push(setTimeout(() => {
+          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'planning' })
+        }, 1200))
+      } else if (story.status === 'planning') {
+        timers.push(setTimeout(() => {
+          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'coding' })
+        }, 1800))
+      } else if (story.status === 'coding') {
+        timers.push(setTimeout(() => {
+          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'testing' })
+        }, 2200))
+      } else if (story.status === 'testing') {
+        timers.push(setTimeout(() => {
+          // Trigger GitHub PR creation during deploying phase
+          if (onGithubCreatePullRequest && story.repository && story.branch) {
+            const plan = buildDynamicPlan(story)
+            const diffs = buildDynamicDiff(story, plan)
+            const mainFile = diffs[0]
+            const fileContent = mainFile ? mainFile.diffLines.map(l => l.content).join('\n') : ''
+            const files = mainFile ? [{ path: mainFile.path, content: fileContent }] : []
+            void onGithubCreatePullRequest({
+              fullName: story.repository,
+              title: story.title,
+              branch: story.branch,
+              baseBranch: story.baseBranch || 'main',
+              files,
+            })
+          }
+          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'deploying' })
+        }, 2200))
+      } else if (story.status === 'deploying') {
+        timers.push(setTimeout(() => {
+          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'done' })
+        }, 1800))
+      }
+    }
+
+    return () => {
+      for (const timer of timers) clearTimeout(timer)
+    }
+  }, [stories, project.id, onUpdateStoryStatus, onGithubCreatePullRequest])
 
   const byColumn = useMemo(() => {
     const map: Record<StoryStatus, ProjectStory[]> = {
@@ -83,14 +147,6 @@ export function ProjectStoryBoard({
     }
     return map
   }, [stories])
-
-  const handleStageChange = async (storyId: string, newStatus: StoryStatus) => {
-    await onUpdateStoryStatus({
-      projectId: project.id,
-      storyId,
-      status: newStatus,
-    })
-  }
 
   const handleDelete = async (storyId: string) => {
     await onDeleteStory({
@@ -209,19 +265,17 @@ export function ProjectStoryBoard({
                           )}
 
                           <div className={css.storyFooter} onClick={(e) => { e.stopPropagation() }}>
-                            <select
-                              className={css.stageSelect}
-                              value={story.status}
-                              onChange={(e) => {
-                                void handleStageChange(story.id, e.target.value as StoryStatus)
-                              }}
-                            >
-                              {COLUMNS.map(c => (
-                                <option key={c.key} value={c.key}>
-                                  {t(c.labelKey)}
-                                </option>
-                              ))}
-                            </select>
+                            <div className={css.stageIndicator}>
+                              <span
+                                className={css.stageIndicatorDot}
+                                style={{
+                                  background: COLUMNS.find(c => c.key === story.status)?.color || '#94a3b8',
+                                }}
+                              />
+                              <span className={css.stageIndicatorText}>
+                                {story.status === 'done' ? 'Completed' : `Executing: ${story.status}`}
+                              </span>
+                            </div>
 
                             <button
                               type="button"

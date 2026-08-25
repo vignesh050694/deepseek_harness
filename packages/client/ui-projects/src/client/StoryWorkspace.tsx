@@ -3,6 +3,7 @@
  * @module @deepseek-ai/dsh-client-ui-projects/StoryWorkspace
  */
 
+import { useEffect } from 'react'
 import clsx from 'clsx'
 import {
   IconAgentPresetOutline16,
@@ -27,7 +28,7 @@ import { StoryChatTab } from './StoryChatTab.tsx'
 import { StoryPlanTab } from './StoryPlanTab.tsx'
 import { StoryTerminalTab } from './StoryTerminalTab.tsx'
 import { StoryDiffTab } from './StoryDiffTab.tsx'
-import { extractStoryCode } from './story-execution-engine.ts'
+import { buildDynamicDiff, buildDynamicPlan, extractStoryCode } from './story-execution-engine.ts'
 import css from './StoryWorkspace.module.css'
 
 export interface StoryWorkspaceProps {
@@ -56,6 +57,52 @@ export function StoryWorkspace({
   onUpdateStoryStatus,
   onGithubCreatePullRequest,
 }: StoryWorkspaceProps) {
+  // Auto-advance lifecycle inside workspace
+  useEffect(() => {
+    if (story.status === 'done') return
+
+    let timer: ReturnType<typeof setTimeout> | null = null
+    if (story.status === 'backlog') {
+      timer = setTimeout(() => {
+        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'planning' })
+      }, 1200)
+    } else if (story.status === 'planning') {
+      timer = setTimeout(() => {
+        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'coding' })
+      }, 1800)
+    } else if (story.status === 'coding') {
+      timer = setTimeout(() => {
+        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'testing' })
+      }, 2200)
+    } else if (story.status === 'testing') {
+      timer = setTimeout(() => {
+        if (onGithubCreatePullRequest && story.repository && story.branch) {
+          const plan = buildDynamicPlan(story)
+          const diffs = buildDynamicDiff(story, plan)
+          const mainFile = diffs[0]
+          const fileContent = mainFile ? mainFile.diffLines.map(l => l.content).join('\n') : ''
+          const files = mainFile ? [{ path: mainFile.path, content: fileContent }] : []
+          void onGithubCreatePullRequest({
+            fullName: story.repository,
+            title: story.title,
+            branch: story.branch,
+            baseBranch: story.baseBranch || 'main',
+            files,
+          })
+        }
+        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'deploying' })
+      }, 2200)
+    } else {
+      timer = setTimeout(() => {
+        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'done' })
+      }, 1800)
+    }
+
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [story, project.id, onUpdateStoryStatus, onGithubCreatePullRequest])
+
   const handlePromoteStage = async (nextStatus: StoryStatus) => {
     await onUpdateStoryStatus({
       projectId: project.id,

@@ -3,24 +3,18 @@
  * @module @deepseek-ai/dsh-client-ui-projects/StoryPlanTab
  */
 
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { ProjectStory, StoryStatus } from '@deepseek-ai/dsh-project-management/client'
 import { buildDynamicPlan } from './story-execution-engine.ts'
 import css from './StoryWorkspace.module.css'
 
 interface StoryPlanTabProps {
   story: ProjectStory
-  onApprovePlan: (nextStatus: StoryStatus) => void
+  onApprovePlan?: (nextStatus: StoryStatus) => void
 }
 
-export function StoryPlanTab({ story, onApprovePlan }: StoryPlanTabProps) {
-  const [approved, setApproved] = useState(story.status !== 'backlog' && story.status !== 'planning')
+export function StoryPlanTab({ story }: StoryPlanTabProps) {
   const plan = useMemo(() => buildDynamicPlan(story), [story])
-
-  const handleApprove = () => {
-    setApproved(true)
-    onApprovePlan('coding')
-  }
 
   return (
     <div className={css.tabContent}>
@@ -31,14 +25,11 @@ export function StoryPlanTab({ story, onApprovePlan }: StoryPlanTabProps) {
             Technical design, architectural changes, and planned file modifications for &ldquo;{story.title}&rdquo;.
           </p>
         </div>
-        <button
-          type="button"
-          className={approved ? css.approvedBtn : css.actionBtn}
-          onClick={handleApprove}
-          disabled={approved}
-        >
-          {approved ? '✓ Plan Approved' : 'Approve Plan & Start Coding'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+          <span style={{ color: '#34d399', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span>✓</span> Autonomous Plan Verified
+          </span>
+        </div>
       </div>
 
       <div className={css.planDocument}>

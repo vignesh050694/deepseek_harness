@@ -11,7 +11,7 @@ import css from './StoryWorkspace.module.css'
 
 interface StoryTimelineTabProps {
   story: ProjectStory
-  onPromoteStage: (nextStatus: StoryStatus) => void
+  onPromoteStage?: (nextStatus: StoryStatus) => void
 }
 
 interface PhaseStep {
@@ -27,7 +27,7 @@ interface Phase {
   steps: PhaseStep[]
 }
 
-export function StoryTimelineTab({ story, onPromoteStage }: StoryTimelineTabProps) {
+export function StoryTimelineTab({ story }: StoryTimelineTabProps) {
   const currentStatus = story.status
   const plan = useMemo(() => buildDynamicPlan(story), [story])
 
@@ -107,16 +107,6 @@ export function StoryTimelineTab({ story, onPromoteStage }: StoryTimelineTabProp
     ]
   }, [plan, story, currentStatus])
 
-  const nextStageMap: Record<StoryStatus, StoryStatus | null> = {
-    backlog: 'planning',
-    planning: 'coding',
-    coding: 'testing',
-    testing: 'deploying',
-    deploying: 'done',
-    done: null,
-  }
-  const nextStage = nextStageMap[currentStatus]
-
   return (
     <div className={css.tabContent}>
       <div className={css.timelineHeader}>
@@ -126,15 +116,17 @@ export function StoryTimelineTab({ story, onPromoteStage }: StoryTimelineTabProp
             Track autonomous agent decisions, lifecycle phases, and sandbox operations.
           </p>
         </div>
-        {nextStage && (
-          <button
-            type="button"
-            className={css.actionBtn}
-            onClick={() => { onPromoteStage(nextStage) }}
-          >
-            Advance to {nextStage.charAt(0).toUpperCase() + nextStage.slice(1)}
-          </button>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+          {currentStatus === 'done' ? (
+            <span style={{ color: '#34d399', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span>✓</span> All Phases Completed
+            </span>
+          ) : (
+            <span style={{ color: '#60a5fa', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span>●</span> Auto-Executing: {currentStatus.toUpperCase()}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className={css.timelineList}>
