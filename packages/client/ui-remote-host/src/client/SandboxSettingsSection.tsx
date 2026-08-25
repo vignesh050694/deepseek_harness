@@ -218,7 +218,7 @@ export function SandboxSettingsSection({ onList, onCreate, onDelete, onTest, t }
               </span>
               <button
                 type="button"
-                className={css.button}
+                className={css.removeButton}
                 disabled={busy !== null}
                 onClick={() => { void handleRemove(host.id) }}
               >

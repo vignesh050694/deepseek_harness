@@ -298,15 +298,15 @@ export function buildDynamicTerminal(story: ProjectStory, plan: DynamicStoryPlan
   return [
     {
       id: 'cmd-1',
-      command: `ssh root@103.86.177.52 "cd /root/cadence-workspaces/${repoSlug} && git fetch origin && git checkout ${sourceBase} 2>/dev/null || git checkout -b ${sourceBase}"`,
-      output: `[MilesWeb Sandbox: 103.86.177.52]\nTarget repository: ${repoName}\nSource branch '${sourceBase}' checked out and verified.`,
+      command: `ssh cadence@103.86.177.52 "cd /home/cadence/workspaces/${repoSlug} && git fetch origin && git checkout ${sourceBase} 2>/dev/null || git checkout -b ${sourceBase}"`,
+      output: `[MilesWeb Sandbox (non-root: cadence): 103.86.177.52]\nTarget repository: ${repoName}\nSource branch '${sourceBase}' checked out and verified.`,
       exitCode: 0,
       timestamp: '10:32:01',
       status: 'success',
     },
     {
       id: 'cmd-2',
-      command: `ssh root@103.86.177.52 "cd /root/cadence-workspaces/${repoSlug} && git checkout -B ${branchName} ${sourceBase}"`,
+      command: `ssh cadence@103.86.177.52 "cd /home/cadence/workspaces/${repoSlug} && git checkout -B ${branchName} ${sourceBase}"`,
       output: `Switched to feature branch '${branchName}' branched off from '${sourceBase}'.`,
       exitCode: 0,
       timestamp: '10:32:03',
@@ -314,15 +314,15 @@ export function buildDynamicTerminal(story: ProjectStory, plan: DynamicStoryPlan
     },
     {
       id: 'cmd-3',
-      command: `ssh root@103.86.177.52 "dsh codegen --file '${mainFile}' --requirement '${story.description || story.title}'"`,
-      output: `[Planner] Target module: ${mainFile} (Language: ${plan.language})\n[CodeAgent] Generated ${mainFile} (${diffFiles[0]?.additions ?? 26} lines)\n[CodeAgent] File written successfully to /root/cadence-workspaces/${repoSlug}/${mainFile}.`,
+      command: `ssh cadence@103.86.177.52 "dsh codegen --file '${mainFile}' --requirement '${story.description || story.title}'"`,
+      output: `[Planner] Target module: ${mainFile} (Language: ${plan.language})\n[CodeAgent] Generated ${mainFile} (${diffFiles[0]?.additions ?? 26} lines)\n[CodeAgent] File written successfully to /home/cadence/workspaces/${repoSlug}/${mainFile}.`,
       exitCode: 0,
       timestamp: '10:32:07',
       status: 'success',
     },
     {
       id: 'cmd-4',
-      command: `ssh root@103.86.177.52 "python3 -m py_compile ${mainFile}"`,
+      command: `ssh cadence@103.86.177.52 "python3 -m py_compile ${mainFile}"`,
       output: `Syntax validation passed with 0 errors.\nAST verified for ${plan.language} runtime.`,
       exitCode: 0,
       timestamp: '10:32:11',
@@ -330,7 +330,7 @@ export function buildDynamicTerminal(story: ProjectStory, plan: DynamicStoryPlan
     },
     {
       id: 'cmd-5',
-      command: `ssh root@103.86.177.52 "git add ${mainFile} && git commit -m 'feat(${plan.storyCode}): ${story.title}'"`,
+      command: `ssh cadence@103.86.177.52 "git add ${mainFile} && git commit -m 'feat(${plan.storyCode}): ${story.title}'"`,
       output: `[${branchName} e83a21b] feat(${plan.storyCode}): ${story.title}\n 1 file changed, ${diffFiles[0]?.additions ?? 26} insertions(+)\n create mode 100644 ${mainFile}`,
       exitCode: 0,
       timestamp: '10:32:15',
@@ -338,7 +338,7 @@ export function buildDynamicTerminal(story: ProjectStory, plan: DynamicStoryPlan
     },
     {
       id: 'cmd-6',
-      command: `ssh root@103.86.177.52 "git push origin ${branchName}"`,
+      command: `ssh cadence@103.86.177.52 "git push origin ${branchName}"`,
       output: `To https://github.com/${repoName}.git\n * [new branch]      ${branchName} -> ${branchName}\nBranch pushed to GitHub remote successfully.`,
       exitCode: 0,
       timestamp: '10:32:18',
