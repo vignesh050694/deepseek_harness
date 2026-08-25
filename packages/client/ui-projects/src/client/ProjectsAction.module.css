@@ -1,5 +1,12 @@
 /* ProjectsAction sidebar trigger button styles */
 
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
 .trigger {
   display: flex;
   align-items: center;

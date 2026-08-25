@@ -19,6 +19,7 @@ import { ModelsPage } from './ModelsPage.tsx'
 import { UsagePage } from './UsagePage.tsx'
 import { RunsPage } from './RunsPage.tsx'
 import { SkillsPage } from './SkillsPage.tsx'
+import { StoryWorkspace } from './StoryWorkspace.tsx'
 import css from './ProjectsPage.module.css'
 
 type PageStore = ReturnType<typeof createProjectsPageStore>
@@ -44,11 +45,18 @@ export function ProjectsPage({
   onGithubStatus,
   onGithubRepos,
   onGithubBranches,
+  onGithubConnectToken,
+  onGithubStartDeviceFlow,
+  onGithubPollDeviceFlow,
+  onGithubDisconnect,
+  onGithubCreatePullRequest,
   useProjects,
   t,
 }: ProjectsPageProps) {
   const modalOpen = useStore((s: ProjectsPageState) => s.modalOpen)
   const activeProjectId = useStore((s: ProjectsPageState) => s.activeProjectId)
+  const activeStoryId = useStore((s: ProjectsPageState) => s.activeStoryId)
+  const activeStoryTab = useStore((s: ProjectsPageState) => s.activeStoryTab)
   const createStoryModalOpen = useStore((s: ProjectsPageState) => s.createStoryModalOpen)
   const activeTab = useStore((s: ProjectsPageState) => s.activeTab)
   const view = useProjects(v => v)
@@ -85,12 +93,29 @@ export function ProjectsPage({
 
   const activeProject = view.projects.find((p: Project) => p.id === activeProjectId)
 
+  // If a story within the active project is selected, render the full Story Execution Workspace
+  const activeStory = (activeProject?.stories ?? []).find(s => s.id === activeStoryId)
+  if (activeProject !== undefined && activeStory !== undefined) {
+    return (
+      <StoryWorkspace
+        project={activeProject}
+        story={activeStory}
+        activeTab={activeStoryTab}
+        onSelectTab={(tab) => { actions.setActiveStoryTab(tab) }}
+        onBack={() => { actions.selectStory(null) }}
+        onUpdateStoryStatus={onUpdateStoryStatus}
+        onGithubCreatePullRequest={onGithubCreatePullRequest}
+      />
+    )
+  }
+
   // If a project is selected, render its Kanban Story Board
   if (activeProject !== undefined) {
     return (
       <ProjectStoryBoard
         project={activeProject}
         onBack={() => { actions.selectProject(null) }}
+        onSelectStory={(id) => { actions.selectStory(id) }}
         modalOpen={createStoryModalOpen}
         onOpenModal={() => { actions.openCreateStoryModal() }}
         onCloseModal={() => { actions.closeCreateStoryModal() }}
@@ -175,6 +200,10 @@ export function ProjectsPage({
         onCreate={onCreate}
         onGithubStatus={onGithubStatus}
         onGithubRepos={onGithubRepos}
+        onGithubConnectToken={onGithubConnectToken}
+        onGithubStartDeviceFlow={onGithubStartDeviceFlow}
+        onGithubPollDeviceFlow={onGithubPollDeviceFlow}
+        onGithubDisconnect={onGithubDisconnect}
         t={t}
       />
     </div>

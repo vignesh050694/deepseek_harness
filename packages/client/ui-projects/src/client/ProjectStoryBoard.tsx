@@ -17,11 +17,13 @@ import type {
 import type { AddStoryResult, RemoveStoryResult, UpdateStoryResult } from './slots.ts'
 import type { ProjectsKey } from './locales.ts'
 import { CreateStoryModal } from './CreateStoryModal.tsx'
+import { extractStoryCode } from './story-execution-engine.ts'
 import css from './ProjectStoryBoard.module.css'
 
 export interface ProjectStoryBoardProps {
   project: Project
   onBack: () => void
+  onSelectStory: (storyId: string) => void
   modalOpen: boolean
   onOpenModal: () => void
   onCloseModal: () => void
@@ -50,6 +52,7 @@ const COLUMNS: ColumnDef[] = [
 export function ProjectStoryBoard({
   project,
   onBack,
+  onSelectStory,
   modalOpen,
   onOpenModal,
   onCloseModal,
@@ -164,62 +167,74 @@ export function ProjectStoryBoard({
                   {colStories.length === 0 ? (
                     <div className={css.emptyColumn}>{t('board.noStories')}</div>
                   ) : (
-                    colStories.map(story => (
-                      <div key={story.id} className={css.storyCard}>
-                        <div className={css.storyTop}>
-                          <h4 className={css.storyTitle}>{story.title}</h4>
-                          <span
-                            className={clsx(
-                              css.priorityPill,
-                              story.priority === 'high' && css.priorityHigh,
-                              story.priority === 'medium' && css.priorityMedium,
-                              story.priority === 'low' && css.priorityLow,
-                            )}
-                          >
-                            {story.priority}
-                          </span>
-                        </div>
-
-                        {story.description && (
-                          <p className={css.storyDesc}>{story.description}</p>
-                        )}
-
-                        {(story.branch || story.repository) && (
-                          <div className={css.storyBranchRow}>
-                            <IconBranchOutline16 size={11} />
-                            <span className={css.storyBranchText}>
-                              {story.repository ? `${story.repository} @ ` : ''}
-                              {story.branch ? story.branch : 'main'}
+                    colStories.map((story) => {
+                      const storyCode = extractStoryCode(story.title, story.id)
+                      const displayTitle = story.title.replace(/^\[ST-\d+\]\s*/i, '')
+                      return (
+                        <div
+                          key={story.id}
+                          className={css.storyCard}
+                          onClick={() => { onSelectStory(story.id) }}
+                          style={{ cursor: 'pointer' }}
+                        >
+                          <div className={css.storyTop}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
+                              <span className={css.storyIdBadge}>{storyCode}</span>
+                              <h4 className={css.storyTitle}>{displayTitle}</h4>
+                            </div>
+                            <span
+                              className={clsx(
+                                css.priorityPill,
+                                story.priority === 'high' && css.priorityHigh,
+                                story.priority === 'medium' && css.priorityMedium,
+                                story.priority === 'low' && css.priorityLow,
+                              )}
+                            >
+                              {story.priority}
                             </span>
                           </div>
-                        )}
 
-                        <div className={css.storyFooter}>
-                          <select
-                            className={css.stageSelect}
-                            value={story.status}
-                            onChange={(e) => {
-                              void handleStageChange(story.id, e.target.value as StoryStatus)
-                            }}
-                          >
-                            {COLUMNS.map(c => (
-                              <option key={c.key} value={c.key}>
-                                {t(c.labelKey)}
-                              </option>
-                            ))}
-                          </select>
+                          {story.description && (
+                            <p className={css.storyDesc}>{story.description}</p>
+                          )}
 
-                          <button
-                            type="button"
-                            className={css.deleteStoryBtn}
-                            onClick={() => { void handleDelete(story.id) }}
-                            title={t('story.delete')}
-                          >
-                            <IconTrashOutline16 size={12} />
-                          </button>
+                          {(story.branch || story.repository) && (
+                            <div className={css.storyBranchRow}>
+                              <IconBranchOutline16 size={11} />
+                              <span className={css.storyBranchText}>
+                                {story.repository ? `${story.repository} @ ` : ''}
+                                {story.branch ? story.branch : 'main'}
+                              </span>
+                            </div>
+                          )}
+
+                          <div className={css.storyFooter} onClick={(e) => { e.stopPropagation() }}>
+                            <select
+                              className={css.stageSelect}
+                              value={story.status}
+                              onChange={(e) => {
+                                void handleStageChange(story.id, e.target.value as StoryStatus)
+                              }}
+                            >
+                              {COLUMNS.map(c => (
+                                <option key={c.key} value={c.key}>
+                                  {t(c.labelKey)}
+                                </option>
+                              ))}
+                            </select>
+
+                            <button
+                              type="button"
+                              className={css.deleteBtn}
+                              onClick={() => { void handleDelete(story.id) }}
+                              title="Delete Story"
+                            >
+                              <IconTrashOutline16 size={14} />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))
+                      )
+                    })
                   )}
                 </div>
               </div>

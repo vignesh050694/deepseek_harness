@@ -95,6 +95,34 @@
   gap: 10px;
 }
 
+.addBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: none;
+  background: #3964fe;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  box-shadow: 0 1px 3px rgba(57, 100, 254, 0.3);
+}
+
+.addBtn:hover {
+  background: #2f54db;
+  box-shadow: 0 2px 8px rgba(57, 100, 254, 0.4);
+  transform: translateY(-1px);
+}
+
+.addBtn:active {
+  transform: translateY(0);
+}
+
 .content {
   flex: 1;
   padding: 24px;

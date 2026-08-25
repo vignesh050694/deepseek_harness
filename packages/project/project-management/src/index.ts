@@ -198,6 +198,7 @@ export class ProjectService extends TypertRemoteService {
     const priority: StoryPriority = request.priority ?? 'medium'
     const repository = resolveOptional(request.repository)
     const branch = resolveOptional(request.branch)
+    const baseBranch = resolveOptional(request.baseBranch)
 
     const now = Date.now()
     const story: ProjectStory = Object.freeze({
@@ -209,6 +210,7 @@ export class ProjectService extends TypertRemoteService {
       status: 'backlog',
       ...repository !== undefined ? { repository } : {},
       ...branch !== undefined ? { branch } : {},
+      ...baseBranch !== undefined ? { baseBranch } : {},
       createdAt: now,
       updatedAt: now,
     })

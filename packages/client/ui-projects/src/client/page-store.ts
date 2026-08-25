@@ -13,12 +13,21 @@ export type CadenceTab =
   | 'runs'
   | 'skills'
 
+export type StoryTab =
+  | 'timeline'
+  | 'chat'
+  | 'plan'
+  | 'terminal'
+  | 'diff'
+
 /** Open/closed state of the Cadence surface, active tab, active project, and modals. */
 export interface ProjectsPageState {
   open: boolean
   activeTab: CadenceTab
   modalOpen: boolean
   activeProjectId: string | null
+  activeStoryId: string | null
+  activeStoryTab: StoryTab
   createStoryModalOpen: boolean
 }
 
@@ -33,6 +42,8 @@ export function createProjectsPageStore() {
       activeTab: 'projects',
       modalOpen: false,
       activeProjectId: null,
+      activeStoryId: null,
+      activeStoryTab: 'timeline',
       createStoryModalOpen: false,
     }),
     actions: {
@@ -56,6 +67,14 @@ export function createProjectsPageStore() {
       },
       selectProject(draft, id: string | null) {
         draft.activeProjectId = id
+        draft.activeStoryId = null
+      },
+      selectStory(draft, id: string | null) {
+        draft.activeStoryId = id
+        draft.activeStoryTab = 'timeline'
+      },
+      setActiveStoryTab(draft, tab: StoryTab) {
+        draft.activeStoryTab = tab
       },
       openCreateStoryModal(draft) {
         draft.createStoryModalOpen = true

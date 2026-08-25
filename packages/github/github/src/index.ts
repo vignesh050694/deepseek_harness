@@ -48,6 +48,8 @@ import type {
   GithubListBranchesResult,
   GithubListReposResult,
   GithubScope,
+  CreateGithubPullRequestRequest,
+  CreateGithubPullRequestResult,
   ProvisionGithubRepoRequest,
   ProvisionGithubRepoResult,
   PullGithubRepoRequest,
@@ -334,6 +336,161 @@ export class GithubService extends TypertRemoteService {
     const token = await this.requireToken()
     const branches = await fetchBranches(token, fullName, this.endpoints, this.httpTimeoutMs)
     return { branches }
+  }
+
+  /**
+   * Create a Pull Request directly on GitHub, initializing main on empty repos if needed
+   * and committing generated files to the story branch.
+   */
+  @Remote('createPullRequest')
+  async createPullRequest(request: CreateGithubPullRequestRequest): Promise<CreateGithubPullRequestResult> {
+    const fullName = this.validateFullName(request.fullName)
+    const token = await this.requireToken()
+    const baseBranch = request.baseBranch || 'main'
+    const path = fullName.split('/').map(segment => encodeURIComponent(segment)).join('/')
+
+    // 1. Get SHA of base branch. If repo is empty, initialize main with README.md first.
+    let baseSha: string | undefined
+    try {
+      const refRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/git/ref/heads/${baseBranch}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+        },
+      })
+      if (refRes.ok) {
+        const refData = (await refRes.json()) as { object?: { sha?: string } }
+        baseSha = refData.object?.sha
+      }
+    } catch {
+      // Ignored, will initialize below
+    }
+
+    if (!baseSha) {
+      // Empty repo or baseBranch does not exist: create initial README commit on baseBranch
+      const readmeBase64 = Buffer.from(`# ${fullName.split('/')[1] || 'workspace'}\nRepository initialized by Cadence Factory.\n`).toString('base64')
+      const initRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/contents/README.md`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          message: 'chore: initialize repository with main branch',
+          content: readmeBase64,
+          branch: baseBranch,
+        }),
+      })
+      if (initRes.ok) {
+        const initData = (await initRes.json()) as { commit?: { sha?: string } }
+        baseSha = initData.commit?.sha
+      }
+    }
+
+    if (!baseSha) {
+      return { ok: false, message: `Could not resolve base branch '${baseBranch}'. The repository may be empty and require write permissions to initialize.` }
+    }
+
+    // 2. Create the feature branch if it doesn't exist
+    const branchName = request.branch
+    try {
+      await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/git/refs`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ref: `refs/heads/${branchName}`,
+          sha: baseSha,
+        }),
+      })
+    } catch {
+      // Branch might already exist, continue
+    }
+
+    // 3. Commit any files to the branch
+    if (Array.isArray(request.files) && request.files.length > 0) {
+      const fileList = request.files as readonly { path: string; content: string }[]
+      for (const file of fileList) {
+        let existingFileSha: string | undefined
+        try {
+          const checkRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/contents/${file.path}?ref=${branchName}`, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/vnd.github+json',
+            },
+          })
+          if (checkRes.ok) {
+            const checkData = (await checkRes.json()) as { sha?: string }
+            existingFileSha = checkData.sha
+          }
+        } catch {
+          // File does not exist yet
+        }
+
+        const fileContentBase64 = Buffer.from(file.content).toString('base64')
+        await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/contents/${file.path}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: `feat(${branchName}): ${request.title}`,
+            content: fileContentBase64,
+            branch: branchName,
+            ...(existingFileSha ? { sha: existingFileSha } : {}),
+          }),
+        })
+      }
+    }
+
+    // 4. Create Pull Request
+    const prRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/pulls`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: request.title,
+        head: branchName,
+        base: baseBranch,
+        body: request.body || `## ${request.title}\n\nAutomated Pull Request generated by Cadence Factory.\n- Feature branch: \`${branchName}\`\n- Merge into: \`${baseBranch}\``,
+      }),
+    })
+
+    if (!prRes.ok) {
+      const errJson = (await prRes.json().catch(() => ({}))) as { message?: string; errors?: readonly { message: string }[] }
+      const errMsg = errJson.errors?.[0]?.message || errJson.message || `HTTP ${prRes.status}`
+      // If PR already exists, try to find it
+      if (errMsg.includes('A pull request already exists') || errMsg.includes('already exists')) {
+        const listPrRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/pulls?head=${fullName.split('/')[0]}:${branchName}&state=open`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+        })
+        if (listPrRes.ok) {
+          const listData = (await listPrRes.json()) as readonly { html_url: string; number: number }[]
+          if (listData[0]) {
+            return { ok: true, prUrl: listData[0].html_url, prNumber: listData[0].number }
+          }
+        }
+      }
+      return { ok: false, message: `GitHub API error: ${errMsg}` }
+    }
+
+    const prData = (await prRes.json()) as { html_url?: string; number?: number }
+    return {
+      ok: true,
+      ...prData.html_url !== undefined ? { prUrl: prData.html_url } : {},
+      ...prData.number !== undefined ? { prNumber: prData.number } : {},
+    }
   }
 
   /**

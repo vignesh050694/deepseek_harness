@@ -10,7 +10,10 @@ import type {
   DeleteProjectResult, DeleteStoryRequest, DeleteStoryResult, ProjectListResult,
   UpdateStoryStatusRequest, UpdateStoryStatusResult,
 } from '@deepseek-ai/dsh-project-management/client'
-import type { GithubConnectionStatus, GithubListReposResult } from '@deepseek-ai/dsh-github/client'
+import type {
+  GithubConnectionStatus, GithubDeviceFlowStart, GithubDevicePollResult,
+  GithubDisconnectResult, GithubListReposResult,
+} from '@deepseek-ai/dsh-github/client'
 import type { ProjectView } from './controller.ts'
 
 export interface ProjectRemote {
@@ -52,6 +55,18 @@ export interface ProjectsInjected {
   onGithubStatus: () => Promise<RemoteResult<GithubConnectionStatus>>
   onGithubRepos: () => Promise<RemoteResult<GithubListReposResult>>
   onGithubBranches: (fullName: string) => Promise<RemoteResult<{ branches: readonly string[] }>>
+  onGithubConnectToken?: (token: string) => Promise<RemoteResult<{ account: unknown }>>
+  onGithubStartDeviceFlow?: () => Promise<RemoteResult<GithubDeviceFlowStart>>
+  onGithubPollDeviceFlow?: () => Promise<RemoteResult<GithubDevicePollResult>>
+  onGithubDisconnect?: () => Promise<RemoteResult<GithubDisconnectResult>>
+  onGithubCreatePullRequest: (request: {
+    fullName: string
+    title: string
+    body?: string
+    branch: string
+    baseBranch?: string
+    files?: readonly { path: string; content: string }[]
+  }) => Promise<RemoteResult<{ ok: boolean; prUrl?: string; prNumber?: number; message?: string }>>
   hooks: {
     projects: HostObservable<ProjectView>
   }

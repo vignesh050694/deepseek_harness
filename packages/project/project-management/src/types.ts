@@ -24,6 +24,7 @@ export interface ProjectStory {
   readonly status: StoryStatus
   readonly repository?: string
   readonly branch?: string
+  readonly baseBranch?: string
   readonly createdAt: number
   readonly updatedAt: number
 }
@@ -69,6 +70,7 @@ export interface CreateStoryRequest {
   readonly priority?: StoryPriority
   readonly repository?: string
   readonly branch?: string
+  readonly baseBranch?: string
 }
 
 /** Response payload from creating a story. */

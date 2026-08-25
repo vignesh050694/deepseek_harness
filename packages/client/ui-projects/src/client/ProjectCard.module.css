@@ -10,12 +10,15 @@
   background: var(--dsw-alias-bg-layer-2);
   border: 1px solid var(--dsw-alias-border-l1);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-  transition: border-color 0.15s ease, background 0.15s ease;
+  cursor: pointer;
+  transition: all 0.15s ease;
 }
 
 .card:hover {
-  border-color: var(--dsw-alias-border-l3);
+  border-color: var(--dsw-alias-brand-primary, #3964fe);
   background: var(--dsw-alias-bg-layer-3);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  transform: translateY(-2px);
 }
 
 .topRow {

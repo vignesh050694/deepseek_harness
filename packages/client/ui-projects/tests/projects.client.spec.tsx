@@ -24,7 +24,20 @@ const sampleProject: Project = {
     { fullName: 'scrapify/core-api', name: 'core-api' },
     { fullName: 'scrapify/core-worker', name: 'core-worker' },
   ],
-  stories: [],
+  stories: [
+    {
+      id: 'story-1',
+      projectId: 'proj-1',
+      title: 'Implement Auth Flow',
+      description: 'Add JWT verification and auth middleware',
+      priority: 'high',
+      status: 'planning',
+      branch: 'feature/auth',
+      repository: 'scrapify/core-api',
+      createdAt: 1714000000000,
+      updatedAt: 1714000000000,
+    },
+  ],
   createdAt: 1714000000000,
   updatedAt: 1714000000000,
 }
@@ -34,6 +47,8 @@ function mockStore(state: Partial<ProjectsPageState>) {
     open: false,
     modalOpen: false,
     activeProjectId: null,
+    activeStoryId: null,
+    activeStoryTab: 'timeline',
     createStoryModalOpen: false,
     activeTab: 'projects',
     ...state,
@@ -48,6 +63,8 @@ function mockActions() {
     openModal: vi.fn(),
     closeModal: vi.fn(),
     selectProject: vi.fn(),
+    selectStory: vi.fn(),
+    setActiveStoryTab: vi.fn(),
     openCreateStoryModal: vi.fn(),
     closeCreateStoryModal: vi.fn(),
     setActiveTab: vi.fn(),
@@ -103,6 +120,11 @@ describe('ProjectsAction (Sidebar trigger)', () => {
 
     expect(screen.getByText('Projects')).toBeDefined()
     expect(screen.getByText('1')).toBeDefined()
+    expect(screen.getByText('Agents')).toBeDefined()
+    expect(screen.getByText('Model Catalogue')).toBeDefined()
+    expect(screen.getByText('Token consumption')).toBeDefined()
+    expect(screen.getByText('Runs')).toBeDefined()
+    expect(screen.getByText('Manage Skills')).toBeDefined()
 
     fireEvent.click(screen.getAllByRole('button')[0]!)
     expect(actions.open).toHaveBeenCalled()
@@ -151,6 +173,50 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('Add Project')).toBeDefined()
     expect(screen.getByText('Platform Core')).toBeDefined()
     expect(onLoad).toHaveBeenCalled()
+  })
+
+  it('renders StoryWorkspace when activeStoryId is selected', () => {
+    const useStore = mockStore({ open: true, activeProjectId: 'proj-1', activeStoryId: 'story-1', activeStoryTab: 'timeline' })
+    const actions = mockActions()
+    const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [sampleProject] })
+
+    const onCreate = vi.fn()
+    const onDelete = vi.fn()
+    const onCreateStory = vi.fn()
+    const onUpdateStoryStatus = vi.fn()
+    const onDeleteStory = vi.fn()
+    const onLoad = vi.fn()
+    const onGithubStatus = vi.fn()
+    const onGithubRepos = vi.fn()
+    const onGithubBranches = vi.fn()
+
+    render(
+      <ProjectsPage
+        {...({
+          useStore,
+          actions,
+          onCreate,
+          onDelete,
+          onCreateStory,
+          onUpdateStoryStatus,
+          onDeleteStory,
+          onLoad,
+          onGithubStatus,
+          onGithubRepos,
+          onGithubBranches,
+          useProjects,
+          t,
+        } as unknown as ComponentProps<typeof ProjectsPage>)}
+      />,
+    )
+
+    expect(screen.getByText('Implement Auth Flow')).toBeDefined()
+    expect(screen.getByText('Timeline')).toBeDefined()
+    expect(screen.getByText('Chat')).toBeDefined()
+    expect(screen.getByText('Plan')).toBeDefined()
+    expect(screen.getByText('Terminal')).toBeDefined()
+    expect(screen.getByText('Diff')).toBeDefined()
+    expect(screen.getByText('Back to Board')).toBeDefined()
   })
 
   it('renders empty state when no projects exist', () => {
