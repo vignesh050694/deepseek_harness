@@ -17,6 +17,7 @@ export type StoryTab =
   | 'timeline'
   | 'chat'
   | 'plan'
+  | 'subtasks'
   | 'terminal'
   | 'diff'
 

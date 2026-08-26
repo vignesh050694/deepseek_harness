@@ -104,6 +104,7 @@ export function ProjectsPage({
         onSelectTab={(tab) => { actions.setActiveStoryTab(tab) }}
         onBack={() => { actions.selectStory(null) }}
         onUpdateStoryStatus={onUpdateStoryStatus}
+        {...onGithubConnectToken !== undefined ? { onGithubConnectToken } : {}}
         onGithubCreatePullRequest={onGithubCreatePullRequest}
       />
     )

@@ -14,9 +14,10 @@ import css from './StoryWorkspace.module.css'
 
 interface StoryChatTabProps {
   story: ProjectStory
+  onSendMessage?: (msg: string) => void
 }
 
-export function StoryChatTab({ story }: StoryChatTabProps) {
+export function StoryChatTab({ story, onSendMessage }: StoryChatTabProps) {
   const plan = useMemo(() => buildDynamicPlan(story), [story])
 
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -45,6 +46,8 @@ export function StoryChatTab({ story }: StoryChatTabProps) {
   const handleSend = () => {
     const trimmed = input.trim()
     if (!trimmed) return
+
+    onSendMessage?.(trimmed)
 
     const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     const userMsg: ChatMessage = {

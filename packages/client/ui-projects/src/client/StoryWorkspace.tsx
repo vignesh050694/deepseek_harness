@@ -3,7 +3,7 @@
  * @module @deepseek-ai/dsh-client-ui-projects/StoryWorkspace
  */
 
-import { useEffect } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import clsx from 'clsx'
 import {
   IconAgentPresetOutline16,
@@ -26,6 +26,7 @@ import type { StoryTab } from './page-store.ts'
 import { StoryTimelineTab } from './StoryTimelineTab.tsx'
 import { StoryChatTab } from './StoryChatTab.tsx'
 import { StoryPlanTab } from './StoryPlanTab.tsx'
+import { StorySubtasksTab } from './StorySubtasksTab.tsx'
 import { StoryTerminalTab } from './StoryTerminalTab.tsx'
 import { StoryDiffTab } from './StoryDiffTab.tsx'
 import { buildDynamicDiff, buildDynamicPlan, extractStoryCode } from './story-execution-engine.ts'
@@ -38,6 +39,7 @@ export interface StoryWorkspaceProps {
   onSelectTab: (tab: StoryTab) => void
   onBack: () => void
   onUpdateStoryStatus: (request: UpdateStoryStatusRequest) => Promise<UpdateStoryResult>
+  onGithubConnectToken?: (token: string) => Promise<RemoteResult<unknown>>
   onGithubCreatePullRequest?: (request: {
     fullName: string
     title: string
@@ -55,8 +57,19 @@ export function StoryWorkspace({
   onSelectTab,
   onBack,
   onUpdateStoryStatus,
+  onGithubConnectToken,
   onGithubCreatePullRequest,
 }: StoryWorkspaceProps) {
+  const [userRefinements, setUserRefinements] = useState<string>('')
+
+  const effectiveStory = useMemo<ProjectStory>(() => {
+    if (!userRefinements) return story
+    return {
+      ...story,
+      description: story.description ? `${story.description} ${userRefinements}` : userRefinements,
+    }
+  }, [story, userRefinements])
+
   // Auto-advance lifecycle inside workspace
   useEffect(() => {
     if (story.status === 'done') return
@@ -76,17 +89,17 @@ export function StoryWorkspace({
       }, 2200)
     } else if (story.status === 'testing') {
       timer = setTimeout(() => {
-        if (onGithubCreatePullRequest && story.repository && story.branch) {
-          const plan = buildDynamicPlan(story)
-          const diffs = buildDynamicDiff(story, plan)
+        if (onGithubCreatePullRequest && effectiveStory.repository && effectiveStory.branch) {
+          const plan = buildDynamicPlan(effectiveStory)
+          const diffs = buildDynamicDiff(effectiveStory, plan)
           const mainFile = diffs[0]
           const fileContent = mainFile ? mainFile.diffLines.map(l => l.content).join('\n') : ''
           const files = mainFile ? [{ path: mainFile.path, content: fileContent }] : []
           void onGithubCreatePullRequest({
-            fullName: story.repository,
-            title: story.title,
-            branch: story.branch,
-            baseBranch: story.baseBranch || 'main',
+            fullName: effectiveStory.repository,
+            title: effectiveStory.title,
+            branch: effectiveStory.branch,
+            baseBranch: effectiveStory.baseBranch || 'main',
             files,
           })
         }
@@ -101,7 +114,7 @@ export function StoryWorkspace({
     return () => {
       clearTimeout(timer)
     }
-  }, [story, project.id, onUpdateStoryStatus, onGithubCreatePullRequest])
+  }, [story, effectiveStory, project.id, onUpdateStoryStatus, onGithubCreatePullRequest])
 
   const handlePromoteStage = async (nextStatus: StoryStatus) => {
     await onUpdateStoryStatus({
@@ -115,6 +128,7 @@ export function StoryWorkspace({
     { key: 'timeline', label: 'Timeline', icon: IconBrowseOutline16 },
     { key: 'chat', label: 'Chat', icon: IconNewChatOutline16 },
     { key: 'plan', label: 'Plan', icon: IconAgentPresetOutline16 },
+    { key: 'subtasks', label: 'Subtasks', icon: IconAgentPresetOutline16 },
     { key: 'terminal', label: 'Terminal', icon: IconSearchOutline16 },
     { key: 'diff', label: 'Diff', icon: IconBranchOutline16 },
   ]
@@ -191,27 +205,34 @@ export function StoryWorkspace({
       <main className={css.mainArea}>
         {activeTab === 'timeline' && (
           <StoryTimelineTab
-            story={story}
+            story={effectiveStory}
             onPromoteStage={(next) => { void handlePromoteStage(next) }}
           />
         )}
         {activeTab === 'chat' && (
-          <StoryChatTab story={story} />
+          <StoryChatTab
+            story={story}
+            onSendMessage={msg => setUserRefinements(prev => prev ? `${prev} ${msg}` : msg)}
+          />
         )}
         {activeTab === 'plan' && (
           <StoryPlanTab
-            story={story}
+            story={effectiveStory}
             onApprovePlan={(next) => { void handlePromoteStage(next) }}
           />
         )}
+        {activeTab === 'subtasks' && (
+          <StorySubtasksTab story={effectiveStory} />
+        )}
         {activeTab === 'terminal' && (
           <StoryTerminalTab
-            story={story}
+            story={effectiveStory}
+            {...onGithubConnectToken !== undefined ? { onGithubConnectToken } : {}}
             {...onGithubCreatePullRequest !== undefined ? { onGithubCreatePullRequest } : {}}
           />
         )}
         {activeTab === 'diff' && (
-          <StoryDiffTab project={project} story={story} />
+          <StoryDiffTab project={project} story={effectiveStory} />
         )}
       </main>
     </div>

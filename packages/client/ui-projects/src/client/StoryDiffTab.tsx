@@ -1,5 +1,5 @@
 /**
- * StoryDiffTab: Dynamic git diff viewer showing exact code synthesis for the story.
+ * StoryDiffTab: Dynamic git diff viewer showing exact code synthesis and subagent attributions.
  * @module @deepseek-ai/dsh-client-ui-projects/StoryDiffTab
  */
 
@@ -27,7 +27,7 @@ export function StoryDiffTab({ project, story }: StoryDiffTabProps) {
       <div className={css.diffSidebar}>
         <div className={css.diffSidebarHeader}>
           <span className={css.diffRepoLabel}>{repoName}</span>
-          <span className={css.diffFilesCount}>{diffFiles.length} files changed</span>
+          <span className={css.diffFilesCount}>{diffFiles.length} files synthesized</span>
         </div>
 
         <div className={css.diffFileList}>
@@ -39,15 +39,24 @@ export function StoryDiffTab({ project, story }: StoryDiffTabProps) {
                 type="button"
                 className={clsx(css.diffFileItem, isSelected && css.diffFileItemActive)}
                 onClick={() => { setSelectedFile(file.path) }}
+                style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, padding: '8px 12px' }}
               >
-                <span className={clsx(css.statusBadge, file.status === 'added' ? css.badgeAdded : css.badgeModified)}>
-                  {file.status === 'added' ? 'A' : 'M'}
-                </span>
-                <span className={css.diffFilePath}>{file.path}</span>
-                <span className={css.diffStats}>
-                  {file.additions > 0 && <span className={css.statAdd}>+{file.additions}</span>}
-                  {file.deletions > 0 && <span className={css.statDel}>-{file.deletions}</span>}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+                  <span className={clsx(css.statusBadge, file.status === 'added' ? css.badgeAdded : css.badgeModified)}>
+                    {file.status === 'added' ? 'A' : 'M'}
+                  </span>
+                  <span className={css.diffFilePath} style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {file.path}
+                  </span>
+                  <span className={css.diffStats}>
+                    {file.additions > 0 && <span className={css.statAdd}>+{file.additions}</span>}
+                  </span>
+                </div>
+                {file.subagentRole && (
+                  <span style={{ fontSize: 10, color: '#38bdf8', background: 'rgba(56, 189, 248, 0.12)', padding: '1px 6px', borderRadius: 4, fontWeight: 500 }}>
+                    {file.subagentRole}
+                  </span>
+                )}
               </button>
             )
           })}
@@ -57,8 +66,15 @@ export function StoryDiffTab({ project, story }: StoryDiffTabProps) {
       <div className={css.diffViewer}>
         {currentDiff ? (
           <>
-            <div className={css.diffViewerHeader}>
-              <span className={css.diffViewerPath}>{currentDiff.path}</span>
+            <div className={css.diffViewerHeader} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <span className={css.diffViewerPath}>{currentDiff.path}</span>
+                {currentDiff.subagentRole && (
+                  <span style={{ marginLeft: 12, fontSize: 12, color: '#38bdf8', background: 'rgba(56, 189, 248, 0.15)', padding: '2px 8px', borderRadius: 4 }}>
+                    Synthesized by: {currentDiff.subagentRole}
+                  </span>
+                )}
+              </div>
               <span className={css.diffSummary}>
                 +{currentDiff.additions} / -{currentDiff.deletions} lines
               </span>
