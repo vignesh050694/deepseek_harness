@@ -1,18 +1,18 @@
 /**
  * CreateStoryModal component: dialog to create a new development story with
- * repository selection, dynamic GitHub branch loading, base/source branch targeting,
- * unique story ID, automated feature branch naming, and default PR target pipeline.
+ * module grouping, prerequisite/dependency linking, repository selection,
+ * dynamic GitHub branch loading, automated feature branch naming, and PR pipeline.
  * @module @deepseek-ai/dsh-client-ui-projects/CreateStoryModal
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import clsx from 'clsx'
 import {
   IconBranchOutline16, IconCloseOutline16, IconLoadingOutline16,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
-  CreateStoryRequest, Project, StoryPriority,
+  CreateStoryRequest, DependencyType, Project, StoryPriority,
 } from '@deepseek-ai/dsh-project-management/client'
 import type { AddStoryResult } from './slots.ts'
 import type { ProjectsKey } from './locales.ts'
@@ -53,6 +53,12 @@ export function CreateStoryModal({
   const [description, setDescription] = useState('')
   const [priority, setPriority] = useState<StoryPriority>('medium')
 
+  // Module & Dependency states
+  const [selectedModuleName, setSelectedModuleName] = useState<string>('')
+  const [customModuleName, setCustomModuleName] = useState<string>('')
+  const [selectedPrereqStoryId, setSelectedPrereqStoryId] = useState<string>('')
+  const [dependencyType, setDependencyType] = useState<DependencyType>('finish_to_start')
+
   // Repository & Branch states
   const [selectedRepo, setSelectedRepo] = useState<string>('')
   const [availableBranches, setAvailableBranches] = useState<readonly string[]>([])
@@ -62,6 +68,15 @@ export function CreateStoryModal({
 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const existingStories = project.stories ?? []
+  const existingModules = useMemo(() => {
+    const set = new Set<string>()
+    for (const s of existingStories) {
+      if (s.moduleName) set.add(s.moduleName)
+    }
+    return Array.from(set)
+  }, [existingStories])
 
   // Initialize repo and branches when modal opens
   useEffect(() => {
@@ -75,6 +90,9 @@ export function CreateStoryModal({
     setCustomBranch('')
     setTitle('')
     setDescription('')
+    setSelectedModuleName('')
+    setCustomModuleName('')
+    setSelectedPrereqStoryId('')
     setError(null)
 
     if (initialRepo) {
@@ -88,7 +106,6 @@ export function CreateStoryModal({
     onGithubBranches(repoFullName).then((res) => {
       setBranchesLoading(false)
       if (res.ok && Array.isArray(res.value.branches) && res.value.branches.length > 0) {
-        // Real branches dynamically loaded from GitHub
         const branchList = res.value.branches as readonly string[]
         setAvailableBranches(branchList)
         const firstBranch = branchList[0]
@@ -96,7 +113,6 @@ export function CreateStoryModal({
           setSourceBaseBranch(firstBranch)
         }
       } else {
-        // Empty repo or single default branch - only use the real default branch (main)
         setAvailableBranches([defaultBranchFallback])
         setSourceBaseBranch(defaultBranchFallback)
       }
@@ -141,6 +157,9 @@ export function CreateStoryModal({
     setError(null)
 
     const finalStoryBranch = customBranch.trim() || generateBranchSlug(storyCode, title)
+    const finalModule = selectedModuleName === '__custom__'
+      ? customModuleName.trim()
+      : selectedModuleName.trim()
 
     try {
       const res = await onCreateStory({
@@ -151,6 +170,8 @@ export function CreateStoryModal({
         repository: selectedRepo,
         branch: finalStoryBranch,
         baseBranch: sourceBaseBranch,
+        ...finalModule ? { moduleName: finalModule } : {},
+        ...selectedPrereqStoryId ? { dependsOn: [selectedPrereqStoryId], dependencyType } : {},
       })
 
       if (res.ok) {
@@ -223,6 +244,83 @@ export function CreateStoryModal({
             />
           </div>
 
+          {/* Module & Prerequisite Selection Row */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            {/* Module Grouping */}
+            <div className={css.formGroup}>
+              <label className={css.label}>Story Module</label>
+              <select
+                className={css.selectInput}
+                value={selectedModuleName}
+                onChange={(e) => { setSelectedModuleName(e.target.value) }}
+              >
+                <option value="">📦 General / No Module</option>
+                {existingModules.map(m => (
+                  <option key={m} value={m}>📦 {m}</option>
+                ))}
+                <option value="__custom__">➕ Create New Module...</option>
+              </select>
+              {selectedModuleName === '__custom__' && (
+                <input
+                  type="text"
+                  className={css.input}
+                  placeholder="Module Name (e.g. Authentication, Payments)..."
+                  value={customModuleName}
+                  onChange={(e) => { setCustomModuleName(e.target.value) }}
+                  style={{ marginTop: 6 }}
+                  autoFocus
+                />
+              )}
+            </div>
+
+            {/* Dependency / Depends On */}
+            <div className={css.formGroup}>
+              <label className={css.label}>Prerequisite Story</label>
+              <select
+                className={css.selectInput}
+                value={selectedPrereqStoryId}
+                onChange={(e) => { setSelectedPrereqStoryId(e.target.value) }}
+              >
+                <option value="">⚡ Independent (Runs in Parallel)</option>
+                {existingStories.map(s => (
+                  <option key={s.id} value={s.id}>
+                    🔗 Link with: {s.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Execution Flow (Full-Width Row if Linked) */}
+          {selectedPrereqStoryId && (
+            <div className={css.formGroup} style={{
+              background: 'rgba(255, 255, 255, 0.03)',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: 8,
+              padding: 12,
+              marginTop: -4,
+              marginBottom: 12,
+            }}>
+              <label className={css.label} style={{ marginBottom: 4 }}>Execution Flow with Prerequisite</label>
+              <select
+                className={css.selectInput}
+                value={dependencyType}
+                onChange={(e) => { setDependencyType(e.target.value as DependencyType) }}
+              >
+                <option value="finish_to_start">⏳ Sequential (Blocker) — Wait for prerequisite to complete first</option>
+                <option value="start_to_start">⚡ Parallel Start — Start immediately alongside prerequisite</option>
+                <option value="finish_to_finish">🏁 Co-Dependent Merge — Build now, but wait to merge together</option>
+                <option value="start_to_finish">🔄 Trigger Handoff — Start execution as soon as prerequisite triggers</option>
+              </select>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>
+                {dependencyType === 'finish_to_start' && '• Sequential (Blocker): This story stays in Backlog and automatically starts once the prerequisite is finished & merged.'}
+                {dependencyType === 'start_to_start' && '• Parallel Start: This story and the prerequisite start simultaneously and build side-by-side in parallel branches.'}
+                {dependencyType === 'finish_to_finish' && '• Co-Dependent Merge: This story builds and tests now, but waits for the prerequisite before final merge & deployment.'}
+                {dependencyType === 'start_to_finish' && '• Trigger Handoff: This story begins active execution as soon as the prerequisite gets picked up.'}
+              </div>
+            </div>
+          )}
+
           {/* Priority */}
           <div className={css.formGroup}>
             <label className={css.label}>{t('story.create.field.priority')}</label>
@@ -293,40 +391,19 @@ export function CreateStoryModal({
               </div>
             </div>
 
-            {/* Feature Branch Slug Input */}
-            <div className={css.branchFieldGroup}>
-              <label className={css.smallLabel}>Story Feature Branch (New branch created)</label>
-              <div className={css.branchInputWrapper}>
-                <input
-                  type="text"
-                  className={css.branchInput}
-                  value={finalBranchName}
-                  onChange={(e) => { setCustomBranch(e.target.value) }}
-                  placeholder={`${storyCode}/feature-name`}
-                />
+            {/* Feature Branch Name & PR Target Hint */}
+            <div className={css.branchPreviewRow}>
+              <div className={css.branchPreviewLabel}>
+                <span>New Feature Branch:</span>
+                <code>{finalBranchName}</code>
               </div>
-            </div>
-
-            {/* Visual Pipeline Summary */}
-            <div className={css.pipelineSummary}>
-              <div className={css.pipelineStep}>
-                <span className={css.pipelineLabel}>Branch Off</span>
-                <span className={css.pipelineBadge}>{sourceBaseBranch}</span>
-              </div>
-              <span className={css.pipelineArrow}>➔</span>
-              <div className={css.pipelineStep}>
-                <span className={css.pipelineLabel}>Story Branch</span>
-                <span className={css.pipelineBadgeActive}>{finalBranchName}</span>
-              </div>
-              <span className={css.pipelineArrow}>➔</span>
-              <div className={css.pipelineStep}>
-                <span className={css.pipelineLabel}>PR Merge To</span>
-                <span className={css.pipelineBadge}>{defaultTargetBranch}</span>
-              </div>
+              <span className={css.prTargetHint}>
+                (PR will target <strong>{sourceBaseBranch}</strong>)
+              </span>
             </div>
           </div>
 
-          {/* Actions */}
+          {/* Footer Actions */}
           <div className={css.footer}>
             <button
               type="button"
@@ -334,7 +411,7 @@ export function CreateStoryModal({
               onClick={onClose}
               disabled={submitting}
             >
-              {t('story.create.cancel')}
+              {t('modal.cancel')}
             </button>
             <button
               type="submit"
@@ -343,7 +420,7 @@ export function CreateStoryModal({
             >
               {submitting ? (
                 <>
-                  <IconLoadingOutline16 className={css.spinner} size={14} />
+                  <IconLoadingOutline16 size={14} className={css.spinner} />
                   <span>{t('story.create.submitting')}</span>
                 </>
               ) : (

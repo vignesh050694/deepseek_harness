@@ -14,10 +14,32 @@ export interface ProjectRepository {
 export type StoryPriority = 'high' | 'medium' | 'low'
 export type StoryStatus = 'backlog' | 'planning' | 'coding' | 'testing' | 'deploying' | 'done'
 
+/**
+ * Precedence / Dependency relationship types:
+ * - finish_to_start (FS): Target cannot start until Prerequisite finishes (Default)
+ * - start_to_start (SS): Target runs "Hand-in-Hand" as soon as Prerequisite starts
+ * - finish_to_finish (FF): Target cannot finish until Prerequisite finishes
+ * - start_to_finish (SF): Target cannot finish until Prerequisite starts
+ */
+export type DependencyType = 'finish_to_start' | 'start_to_start' | 'finish_to_finish' | 'start_to_finish'
+
+/** Project Module / Feature area for organizing stories. */
+export interface ProjectModule {
+  readonly id: string
+  readonly projectId: string
+  readonly name: string
+  readonly description?: string
+  readonly createdAt: number
+}
+
 /** Stored Story item within a project. */
 export interface ProjectStory {
   readonly id: string
   readonly projectId: string
+  readonly moduleId?: string
+  readonly moduleName?: string
+  readonly dependsOn?: readonly string[]
+  readonly dependencyType?: DependencyType
   readonly title: string
   readonly description?: string
   readonly priority: StoryPriority
@@ -34,6 +56,7 @@ export interface Project {
   readonly id: string
   readonly name: string
   readonly description?: string
+  readonly modules?: readonly ProjectModule[]
   readonly repositories: readonly ProjectRepository[]
   readonly stories?: readonly ProjectStory[]
   readonly createdAt: number
@@ -65,6 +88,10 @@ export interface DeleteProjectResult {
 /** Request payload to create a story in a project. */
 export interface CreateStoryRequest {
   readonly projectId: string
+  readonly moduleId?: string
+  readonly moduleName?: string
+  readonly dependsOn?: readonly string[]
+  readonly dependencyType?: DependencyType
   readonly title: string
   readonly description?: string
   readonly priority?: StoryPriority
@@ -101,12 +128,9 @@ export interface DeleteStoryResult {
   readonly ok: boolean
 }
 
-/** The raw stored project list. */
+/** List all projects response. */
 export interface ProjectListValue {
   readonly projects: readonly Project[]
 }
 
-/** Response payload from listing projects. */
-export interface ProjectListResult {
-  readonly projects: readonly Project[]
-}
+export type ProjectListResult = ProjectListValue

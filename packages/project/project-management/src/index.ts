@@ -68,12 +68,17 @@ function snapshotStory(story: ProjectStory): ProjectStory {
   return Object.freeze({
     id: story.id,
     projectId: story.projectId,
+    ...story.moduleId !== undefined ? { moduleId: story.moduleId } : {},
+    ...story.moduleName !== undefined ? { moduleName: story.moduleName } : {},
+    ...story.dependsOn !== undefined ? { dependsOn: story.dependsOn } : {},
+    ...story.dependencyType !== undefined ? { dependencyType: story.dependencyType } : {},
     title: story.title,
     ...story.description !== undefined ? { description: story.description } : {},
     priority: story.priority,
     status: story.status,
     ...story.repository !== undefined ? { repository: story.repository } : {},
     ...story.branch !== undefined ? { branch: story.branch } : {},
+    ...story.baseBranch !== undefined ? { baseBranch: story.baseBranch } : {},
     createdAt: story.createdAt,
     updatedAt: story.updatedAt,
   })
@@ -84,6 +89,7 @@ function snapshotProject(project: Project): Project {
     id: project.id,
     name: project.name,
     ...project.description !== undefined ? { description: project.description } : {},
+    ...project.modules !== undefined ? { modules: Object.freeze([...project.modules]) } : {},
     repositories: Object.freeze([...project.repositories]),
     stories: Object.freeze((project.stories ?? []).map(snapshotStory)),
     createdAt: project.createdAt,
@@ -199,11 +205,19 @@ export class ProjectService extends TypertRemoteService {
     const repository = resolveOptional(request.repository)
     const branch = resolveOptional(request.branch)
     const baseBranch = resolveOptional(request.baseBranch)
+    const moduleId = resolveOptional(request.moduleId)
+    const moduleName = resolveOptional(request.moduleName)
+    const dependsOn = Array.isArray(request.dependsOn) ? request.dependsOn.filter(d => typeof d === 'string' && d.trim().length > 0) : undefined
+    const dependencyType = request.dependencyType ?? 'finish_to_start'
 
     const now = Date.now()
     const story: ProjectStory = Object.freeze({
       id: randomUUID(),
       projectId: request.projectId,
+      ...moduleId !== undefined ? { moduleId } : {},
+      ...moduleName !== undefined ? { moduleName } : {},
+      ...dependsOn !== undefined && dependsOn.length > 0 ? { dependsOn: Object.freeze(dependsOn) } : {},
+      ...dependsOn !== undefined && dependsOn.length > 0 ? { dependencyType } : {},
       title,
       ...description !== undefined ? { description } : {},
       priority,
