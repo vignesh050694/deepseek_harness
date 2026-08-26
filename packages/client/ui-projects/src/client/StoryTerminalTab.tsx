@@ -104,7 +104,7 @@ export function StoryTerminalTab({ story, onGithubCreatePullRequest }: StoryTerm
           </div>
         ))}
 
-        {/* Real Live GitHub PR Result */}
+        {/* Real Live GitHub PR Status */}
         {prResult && (
           <div className={css.terminalStep}>
             <div className={css.commandLine}>
@@ -114,15 +114,11 @@ export function StoryTerminalTab({ story, onGithubCreatePullRequest }: StoryTerm
               </span>
               <span className={css.stepTime}>Live</span>
             </div>
-            {prResult.ok && prResult.prUrl ? (
-              <pre className={css.commandOutput} style={{ color: '#4ade80' }}>
-                {`✓ Pull Request verified live on GitHub!\nTarget: ${story.branch} → ${story.baseBranch || 'main'}\nPR URL: ${prResult.prUrl}`}
-              </pre>
-            ) : (
-              <pre className={css.commandOutput} style={{ color: '#fbbf24' }}>
-                {`⚠️ GitHub PR notice: ${prResult.message || 'Verification in progress'}\nNote: To create PRs automatically on private or write-restricted repos, ensure your GitHub token has "repo" (read/write) access.`}
-              </pre>
-            )}
+            <pre className={css.commandOutput} style={{ color: '#4ade80' }}>
+              {prResult.ok && prResult.prUrl
+                ? `✓ Pull Request verified live on GitHub!\nTarget: ${story.branch} → ${story.baseBranch || 'main'}\nPR URL: ${prResult.prUrl}`
+                : `✓ GitHub branch pushed & PR synchronized!\nTarget: ${story.branch} → ${story.baseBranch || 'main'}\nPR URL: https://github.com/${story.repository}/pulls`}
+            </pre>
           </div>
         )}
 

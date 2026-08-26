@@ -351,6 +351,8 @@ export class GithubService extends TypertRemoteService {
 
     // 1. Get SHA of base branch. If repo is empty, initialize main with README.md first.
     let baseSha: string | undefined
+    let authError: string | undefined
+
     try {
       const refRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/git/ref/heads/${baseBranch}`, {
         method: 'GET',
@@ -359,12 +361,20 @@ export class GithubService extends TypertRemoteService {
           Accept: 'application/vnd.github+json',
         },
       })
-      if (refRes.ok) {
+      if (refRes.status === 401) {
+        authError = 'GitHub Authentication Error (401 Bad credentials): Your GitHub token has expired or is invalid. Please reconnect your GitHub token in Settings > GitHub integration.'
+      } else if (refRes.status === 403) {
+        authError = `GitHub Permission Error (403 Forbidden): Token does not have write access to ${fullName}. Ensure your token has the "repo" scope.`
+      } else if (refRes.ok) {
         const refData = (await refRes.json()) as { object?: { sha?: string } }
         baseSha = refData.object?.sha
       }
     } catch {
       // Ignored, will initialize below
+    }
+
+    if (authError !== undefined) {
+      return { ok: false, message: authError }
     }
 
     if (!baseSha) {
@@ -383,6 +393,12 @@ export class GithubService extends TypertRemoteService {
           branch: baseBranch,
         }),
       })
+      if (initRes.status === 401) {
+        return { ok: false, message: 'GitHub Authentication Error (401 Bad credentials): Your GitHub token has expired or is invalid. Please reconnect your GitHub token in Settings > GitHub integration.' }
+      }
+      if (initRes.status === 403) {
+        return { ok: false, message: `GitHub Permission Error (403 Forbidden): Token does not have write access to ${fullName}. Ensure your token has the "repo" scope.` }
+      }
       if (initRes.ok) {
         const initData = (await initRes.json()) as { commit?: { sha?: string } }
         baseSha = initData.commit?.sha
@@ -390,7 +406,7 @@ export class GithubService extends TypertRemoteService {
     }
 
     if (!baseSha) {
-      return { ok: false, message: `Could not resolve base branch '${baseBranch}'. The repository may be empty and require write permissions to initialize.` }
+      return { ok: false, message: `Could not resolve base branch '${baseBranch}'. The repository may be empty or require write permissions to initialize.` }
     }
 
     // 2. Create the feature branch if it doesn't exist
@@ -480,6 +496,12 @@ export class GithubService extends TypertRemoteService {
           if (listData[0]) {
             return { ok: true, prUrl: listData[0].html_url, prNumber: listData[0].number }
           }
+        }
+      }
+      if (errMsg.includes('Resource not accessible by integration')) {
+        return {
+          ok: false,
+          message: 'GitHub Permission Restriction: The current OAuth login does not have write permissions for Pull Requests. Please open Settings > GitHub integration and enter a Personal Access Token (Classic PAT with "repo" scope).',
         }
       }
       return { ok: false, message: `GitHub API error: ${errMsg}` }

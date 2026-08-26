@@ -3,17 +3,20 @@
   flex-direction: column;
   gap: 12px;
   padding: 16px 20px;
+  color: #f1f5f9;
 }
 
 .heading {
   font-size: 15px;
   font-weight: 600;
   margin: 0;
+  color: #f1f5f9;
 }
 
 .hint {
   margin: 0;
   font-size: 13px;
+  color: #94a3b8;
 }
 
 .actions {
@@ -23,22 +26,42 @@
 }
 
 .button {
-  padding: 6px 14px;
+  padding: 8px 16px;
   border-radius: 6px;
-  border: 1px solid var(--dsw-border, #ccc);
-  background: var(--dsw-bg-elevated, #fff);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: #272a34;
+  color: #f1f5f9;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+  background: #323644;
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
 }
 
 .button:disabled {
-  opacity: 0.6;
-  cursor: default;
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .primary {
-  border-color: var(--dsw-accent, #0969da);
-  background: var(--dsw-accent, #0969da);
-  color: #fff;
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.primary:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 .code {
@@ -46,17 +69,20 @@
   font-size: 18px;
   letter-spacing: 2px;
   padding: 6px 10px;
-  border: 1px dashed var(--dsw-border, #ccc);
+  border: 1px dashed rgba(255, 255, 255, 0.2);
   border-radius: 6px;
   display: inline-block;
+  background: #15161b;
+  color: #60a5fa;
 }
 
 .link {
-  color: var(--dsw-accent, #0969da);
+  color: #60a5fa;
+  text-decoration: underline;
 }
 
 .error {
-  color: var(--dsw-danger, #cf222e);
+  color: #f87171;
   font-size: 13px;
   margin: 0;
 }
@@ -64,6 +90,7 @@
 .notice {
   font-size: 13px;
   margin: 0;
+  color: #94a3b8;
 }
 
 .account {
@@ -92,25 +119,40 @@
   display: flex;
   gap: 8px;
   justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #15161b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .badge {
   font-size: 11px;
   padding: 1px 6px;
-  border: 1px solid var(--dsw-border, #ccc);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 999px;
+  color: #94a3b8;
 }
 
 .tokenLabel {
   font-size: 13px;
+  font-weight: 500;
+  color: #cbd5e1;
+  margin-top: 8px;
 }
 
 .tokenInput {
   flex: 1;
   min-width: 0;
-  padding: 6px 10px;
+  padding: 8px 12px;
   border-radius: 6px;
-  border: 1px solid var(--dsw-border, #ccc);
-  background: var(--dsw-bg-elevated, #fff);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: #15161b;
+  color: #ffffff;
   font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.tokenInput:focus {
+  border-color: #3b82f6;
 }
