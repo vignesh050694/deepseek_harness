@@ -132,6 +132,7 @@ export class ProjectService extends TypertRemoteService {
 
   /**
    * List all stored projects.
+   * @returns List of all stored projects.
    */
   @Remote('list')
   list(): Promise<ProjectListResult> {
@@ -141,6 +142,8 @@ export class ProjectService extends TypertRemoteService {
 
   /**
    * Create a new project with optional linked repositories.
+   * @param request - Project creation payload with name, description, and repositories.
+   * @returns Created project snapshot.
    */
   @Remote('create')
   async create(request: CreateProjectRequest): Promise<CreateProjectResult> {
@@ -180,6 +183,8 @@ export class ProjectService extends TypertRemoteService {
 
   /**
    * Delete a project by id.
+   * @param request - Project identifier payload.
+   * @returns Deletion confirmation.
    */
   @Remote('delete')
   async delete(request: DeleteProjectRequest): Promise<DeleteProjectResult> {
@@ -196,6 +201,8 @@ export class ProjectService extends TypertRemoteService {
 
   /**
    * Create a story in a project.
+   * @param request - Story creation payload including title, priority, branch, and module info.
+   * @returns Created story snapshot.
    */
   @Remote('createStory')
   async createStory(request: CreateStoryRequest): Promise<CreateStoryResult> {
@@ -251,6 +258,8 @@ export class ProjectService extends TypertRemoteService {
 
   /**
    * Update a story's status (e.g. move across kanban columns).
+   * @param request - Status update payload with story ID, project ID, and target status.
+   * @returns Status update confirmation.
    */
   @Remote('updateStoryStatus')
   async updateStoryStatus(request: UpdateStoryStatusRequest): Promise<UpdateStoryStatusResult> {
@@ -286,6 +295,8 @@ export class ProjectService extends TypertRemoteService {
 
   /**
    * Delete a story from a project.
+   * @param request - Story deletion payload with story ID and project ID.
+   * @returns Deletion confirmation.
    */
   @Remote('deleteStory')
   async deleteStory(request: DeleteStoryRequest): Promise<DeleteStoryResult> {

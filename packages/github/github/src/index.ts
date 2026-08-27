@@ -341,6 +341,8 @@ export class GithubService extends TypertRemoteService {
   /**
    * Create a Pull Request directly on GitHub, initializing main on empty repos if needed
    * and committing generated files to the story branch.
+   * @param request - Pull request creation parameters including repo, branches, and files.
+   * @returns Created pull request details with URL and PR number.
    */
   @Remote('createPullRequest')
   async createPullRequest(request: CreateGithubPullRequestRequest): Promise<CreateGithubPullRequestResult> {

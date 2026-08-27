@@ -29,7 +29,7 @@ import { StoryPlanTab } from './StoryPlanTab.tsx'
 import { StorySubtasksTab } from './StorySubtasksTab.tsx'
 import { StoryTerminalTab } from './StoryTerminalTab.tsx'
 import { StoryDiffTab } from './StoryDiffTab.tsx'
-import { buildDynamicDiff, buildDynamicPlan, extractStoryCode } from './story-execution-engine.ts'
+import { buildDynamicDiff, buildDynamicPlan, extractStoryCode, type DiffFile, type DiffLine } from './story-execution-engine.ts'
 import css from './StoryWorkspace.module.css'
 
 export interface StoryWorkspaceProps {
@@ -92,9 +92,10 @@ export function StoryWorkspace({
         if (onGithubCreatePullRequest && effectiveStory.repository && effectiveStory.branch) {
           const plan = buildDynamicPlan(effectiveStory)
           const diffs = buildDynamicDiff(effectiveStory, plan)
-          const mainFile = diffs[0]
-          const fileContent = mainFile ? mainFile.diffLines.map(l => l.content).join('\n') : ''
-          const files = mainFile ? [{ path: mainFile.path, content: fileContent }] : []
+          const files = diffs.map((f: DiffFile) => ({
+            path: f.path,
+            content: f.diffLines.map((l: DiffLine) => l.content).join('\n'),
+          }))
           void onGithubCreatePullRequest({
             fullName: effectiveStory.repository,
             title: effectiveStory.title,

@@ -279,7 +279,22 @@ export function CreateStoryModal({
               <select
                 className={css.selectInput}
                 value={selectedPrereqStoryId}
-                onChange={(e) => { setSelectedPrereqStoryId(e.target.value) }}
+                onChange={(e) => {
+                  const prereqId = e.target.value
+                  setSelectedPrereqStoryId(prereqId)
+                  if (prereqId) {
+                    const prereq = existingStories.find(s => s.id === prereqId)
+                    if (prereq?.branch) {
+                      setSourceBaseBranch(prereq.branch)
+                      if (!availableBranches.includes(prereq.branch)) {
+                        setAvailableBranches([prereq.branch, ...availableBranches])
+                      }
+                    }
+                  } else {
+                    const repoObj = project.repositories.find(r => r.fullName === selectedRepo)
+                    setSourceBaseBranch(repoObj?.defaultBranch || 'main')
+                  }
+                }}
               >
                 <option value="">⚡ Independent (Runs in Parallel)</option>
                 {existingStories.map(s => (
@@ -382,11 +397,14 @@ export function CreateStoryModal({
                   value={sourceBaseBranch}
                   onChange={(e) => { setSourceBaseBranch(e.target.value) }}
                 >
-                  {availableBranches.map(b => (
-                    <option key={b} value={b}>
-                      {b} {b === defaultTargetBranch ? '(default)' : ''}
-                    </option>
-                  ))}
+                  {availableBranches.map((b) => {
+                    const prereq = existingStories.find(s => s.branch === b)
+                    return (
+                      <option key={b} value={b}>
+                        {prereq ? `🌿 Prerequisite: ${b}` : b} {b === defaultTargetBranch ? '(default)' : ''}
+                      </option>
+                    )
+                  })}
                 </select>
               </div>
             </div>

@@ -11,7 +11,9 @@ import {
   buildDynamicDiff,
   buildDynamicPlan,
   buildDynamicSubtasks,
-  buildDynamicTerminal,
+  type DiffFile,
+  type DiffLine,
+  type TerminalStep,
 } from './story-execution-engine.ts'
 import css from './StoryWorkspace.module.css'
 
@@ -32,8 +34,8 @@ export function StoryTerminalTab({ story, onGithubConnectToken, onGithubCreatePu
   const terminalEndRef = useRef<HTMLDivElement>(null)
   const plan = useMemo(() => buildDynamicPlan(story), [story])
   const diffFiles = useMemo(() => buildDynamicDiff(story, plan), [story, plan])
-  const initialSteps = useMemo(() => buildDynamicTerminal(story, plan, diffFiles), [story, plan, diffFiles])
   const subtasks = useMemo(() => buildDynamicSubtasks(story, plan, diffFiles), [story, plan, diffFiles])
+  const initialSteps = useMemo<TerminalStep[]>(() => subtasks.flatMap(s => s.terminalSteps), [subtasks])
 
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>('all')
 
@@ -49,9 +51,10 @@ export function StoryTerminalTab({ story, onGithubConnectToken, onGithubCreatePu
   const executePullRequest = useCallback(() => {
     if (!onGithubCreatePullRequest || !story.repository || !story.branch) return
 
-    const mainFile = diffFiles[0]
-    const fileContent = mainFile ? mainFile.diffLines.map(l => l.content).join('\n') : ''
-    const filesToCommit = mainFile ? [{ path: mainFile.path, content: fileContent }] : []
+    const filesToCommit = diffFiles.map((f: DiffFile) => ({
+      path: f.path,
+      content: f.diffLines.map((l: DiffLine) => l.content).join('\n'),
+    }))
 
     onGithubCreatePullRequest({
       fullName: story.repository,

@@ -23,6 +23,8 @@ import {
   buildDynamicDiff,
   buildDynamicPlan,
   extractStoryCode,
+  type DiffFile,
+  type DiffLine,
 } from './story-execution-engine.ts'
 import css from './ProjectStoryBoard.module.css'
 
@@ -243,9 +245,10 @@ export function ProjectStoryBoard({
           if (onGithubCreatePullRequest && story.repository && story.branch) {
             const plan = buildDynamicPlan(story)
             const diffs = buildDynamicDiff(story, plan)
-            const mainFile = diffs[0]
-            const fileContent = mainFile ? mainFile.diffLines.map(l => l.content).join('\n') : ''
-            const files = mainFile ? [{ path: mainFile.path, content: fileContent }] : []
+            const files = diffs.map((f: DiffFile) => ({
+              path: f.path,
+              content: f.diffLines.map((l: DiffLine) => l.content).join('\n'),
+            }))
             void onGithubCreatePullRequest({
               fullName: story.repository,
               title: story.title,
