@@ -134,6 +134,8 @@ export interface ResolvedStoryRunConfig {
   readonly adversarialBrief: string
   /** Maximum output tokens for the clarification request. */
   readonly clarifyMaxTokens: number
+  /** Maximum output tokens for one phase agent's message. */
+  readonly agentMaxTokens: number
   /** Deadline for one clarification request. */
   readonly clarifyTimeoutMs: number
   /** Deadline for the clone that provisions a run's checkout. */
@@ -150,8 +152,30 @@ export interface ResolvedStoryRunConfig {
   readonly maxEvents: number
   /** Ceiling on the output tail stored beside one command line. */
   readonly maxCommandOutputBytes: number
-  /** USD per million tokens per model, for surfaces that price recorded usage. */
-  readonly modelPricing: Readonly<Record<string, { input: number; output: number }>>
+  /**
+   * USD per million tokens per model, overriding what the provider's catalogue
+   * publishes for it. Read by surfaces that price recorded usage.
+   */
+  readonly modelPricing: Readonly<Record<string, {
+    input: number
+    output: number
+    cacheRead?: number
+    cacheWrite?: number
+  }>>
+}
+
+/** What one phase agent's turn produced, and how that turn ended. */
+interface PhaseOutcome {
+  /** The agent's final answer, empty when it produced none. */
+  readonly text: string
+  /** The session the phase drove, kept on the run so its log stays findable. */
+  readonly sessionId: string
+  /**
+   * Why the turn stopped short of an answer, absent when it ran to completion.
+   * Only meaningful where the answer did not parse: it explains an ABSENT
+   * answer and never contradicts one the model actually gave.
+   */
+  readonly failure?: string
 }
 
 /** Durable read/modify access to one run, owned by the service. */
@@ -255,6 +279,47 @@ function sumUsage(events: readonly SessionEvent[]): Omit<StoryRunUsage, 'role' |
     ...cacheRead === 0 ? {} : { cacheReadTokens: cacheRead },
     ...cacheWrite === 0 ? {} : { cacheWriteTokens: cacheWrite },
     ...reasoning === 0 ? {} : { reasoningTokens: reasoning },
+  }
+}
+
+/**
+ * Why a phase agent's turn stopped, when it stopped short of an answer.
+ *
+ * The loop returns an agent to idle whether its turn completed, hit the output
+ * ceiling, or died on a provider refusal, and records which of those it was on
+ * `turn/end`. A phase that reads only the last assistant message therefore
+ * cannot tell a model that answered in prose from a request the provider never
+ * ran — and reporting the second as the first blames the model for a failure
+ * it never had a chance to cause.
+ *
+ * Read only when the answer did not parse: `max-tokens` is sticky across a
+ * turn, so an early truncated step must not discredit a later step that
+ * answered in full.
+ * @param events - the phase session's events.
+ * @returns the reason in a reader's words, or undefined when the turn ran to
+ * completion and the model itself owns whatever it answered.
+ */
+export function turnFailure(events: readonly SessionEvent[]): string | undefined {
+  const ended = events.findLast(event => event.type === 'turn/end')
+  if (ended?.type !== 'turn/end') return 'the agent never opened a turn'
+  const reason = ended.data.reason
+  switch (reason.kind) {
+    case 'error':
+      return `the model request failed (${reason.error.code}): ${excerpt(reason.error.message, 600)}`
+    case 'max-tokens':
+      return 'the model reached its output-token ceiling mid-answer'
+    case 'aborted':
+      // Every cancel this pipeline issues states its cause when it fires — the
+      // phase deadline, or a person stopping the run — so the reason a reader
+      // gets is the one that actually applied, not a bare "cancelled".
+      return reason.reason.kind === 'hook'
+        ? `the turn was cancelled: ${reason.reason.reason}`
+        : `the turn was cancelled (${reason.reason.kind}) before the agent answered`
+    case 'blocked':
+    case 'interrupted':
+      return `the turn ended as "${reason.kind}" without an answer`
+    default:
+      return undefined
   }
 }
 
@@ -614,15 +679,24 @@ export class StoryRunPipeline {
     let outcome = await this.runAgent(run, sandbox, 'plan', prompt, signal)
     let parsed = planOutputSchema.safeParse(extractJson(outcome.text))
     if (!parsed.success) {
-      await this.note(run.id, 'note', 'The plan carried no structured breakdown; asking once more')
+      // Says WHY the second attempt is being made. A turn the provider refused
+      // and a model that skipped the JSON both land here, and only one of them
+      // is the model's fault.
+      await this.note(
+        run.id,
+        'note',
+        outcome.failure === undefined
+          ? 'The plan carried no structured breakdown; asking once more'
+          : `The planning agent stopped early (${outcome.failure}); asking once more`,
+      )
       outcome = await this.runAgent(run, sandbox, 'plan', `${prompt}\n\n${JSON_RETRY_NUDGE}`, signal)
       parsed = planOutputSchema.safeParse(extractJson(outcome.text))
     }
     if (outcome.text.trim().length === 0) {
       throw new StoryRunError(
-        outcome.timedOut
-          ? `the planning agent reached its ${String(this.config.agentTimeoutMs)}ms deadline without answering`
-          : 'the planning agent produced no answer',
+        outcome.failure === undefined
+          ? 'the planning agent produced no answer'
+          : `the planning agent produced no answer: ${outcome.failure}`,
         'STORY_RUN_AGENT_FAILED',
       )
     }
@@ -681,7 +755,18 @@ export class StoryRunPipeline {
         : `Addressing ${String(outstanding.length)} finding(s), pass ${String(pass)}`,
     )
     const outcome = await this.runAgent(run, sandbox, 'code', prompt, signal)
-    const fix = outstanding.length === 0 ? undefined : this.readFixPass(pass, outcome.text)
+    // The commit below captures whatever reached the checkout, so a turn that
+    // stopped early still leaves work — and a half-implemented plan that
+    // nothing accounted for would otherwise reach the reviews looking finished.
+    if (outcome.failure !== undefined) {
+      await this.note(
+        run.id,
+        'note',
+        `The coding agent stopped before finishing: ${outcome.failure}. Whatever it had already written `
+        + 'is committed below and goes to the reviews as it stands.',
+      )
+    }
+    const fix = outstanding.length === 0 ? undefined : this.readFixPass(pass, outcome)
 
     const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
     const commit = await commitWork(
@@ -717,7 +802,8 @@ export class StoryRunPipeline {
 
     const produced: StoryReview[] = []
     for (const kind of ['code-review', 'adversarial'] as const) {
-      await this.note(run.id, 'phase', `${kind === 'adversarial' ? 'Adversarial review' : 'Code review'}, pass ${String(pass)}`)
+      const label = kind === 'adversarial' ? 'Adversarial review' : 'Code review'
+      await this.note(run.id, 'phase', `${label}, pass ${String(pass)}`)
       const outcome = await this.runAgent(
         run,
         sandbox,
@@ -726,35 +812,52 @@ export class StoryRunPipeline {
         signal,
       )
       const parsed = reviewOutputSchema.safeParse(extractJson(outcome.text))
-      // A review that answered in prose is recorded as one MAJOR finding, not
-      // as an approval and not as a run failure: only a blocker sends the work
-      // back, so the run still terminates while a reader sees what the reviewer
-      // said and that nothing machine-checked it.
-      produced.push(parsed.success
-        ? {
+      if (parsed.success) {
+        produced.push({
           kind,
           pass,
           findings: parsed.data.findings.map(finding => normalizeFinding(finding)),
           verdict: parsed.data.verdict,
           completedAt: Date.now(),
-        }
-        : {
+        })
+        continue
+      }
+      // A review whose TURN failed — the provider refused the request, the
+      // deadline passed, the output ceiling cut the answer off — never got to
+      // an opinion about the change. It is recorded as a review that did not
+      // complete, with the reason, and contributes NO findings: inventing one
+      // would send a coding pass off to fix a defect nobody found, and calling
+      // it a formatting mistake would blame the model for a failure upstream
+      // of it.
+      if (outcome.failure !== undefined) {
+        await this.note(run.id, 'note', `${label} pass ${String(pass)} did not complete: ${outcome.failure}`)
+        produced.push({
           kind,
           pass,
-          findings: [{
-            id: `${kind}-unparsed-${String(pass)}`,
-            severity: 'major',
-            summary: outcome.timedOut
-              ? 'This review reached its deadline before answering, so the change went unreviewed by it'
-              : 'This review did not answer with the agreed JSON, so its verdict was not machine-read',
-            detail: outcome.text.trim().length === 0
-              ? 'The agent produced no answer. The implementation is committed on the run branch and was '
-                + 'not judged by this reviewer; re-run the story or review the diff by hand.'
-              : excerpt(outcome.text, 4000),
-          }],
+          findings: [],
           verdict: 'changes-requested',
+          incomplete: `${outcome.failure}. The implementation is committed on the run branch and was not `
+            + 'judged by this reviewer; run the story again or review the diff by hand.',
           completedAt: Date.now(),
         })
+        continue
+      }
+      // The turn DID complete and the model answered in prose anyway. That is
+      // the model's own doing, so it is recorded as one MAJOR finding: only a
+      // blocker sends the work back, so the run still terminates while a
+      // reader sees what the reviewer said and that nothing machine-checked it.
+      produced.push({
+        kind,
+        pass,
+        findings: [{
+          id: `${kind}-unparsed-${String(pass)}`,
+          severity: 'major',
+          summary: 'This review did not answer with the agreed JSON, so its verdict was not machine-read',
+          detail: excerpt(outcome.text, 4000),
+        }],
+        verdict: 'changes-requested',
+        completedAt: Date.now(),
+      })
     }
 
     const toFix = findingsToFix(produced, this.config.fixSeverity)
@@ -847,6 +950,13 @@ export class StoryRunPipeline {
       }))
     const findings = run.reviews.flatMap(review => review.findings.map(finding =>
       `- \`${finding.severity}\` ${finding.summary}${finding.file === undefined ? '' : ` (${finding.file})`}`))
+    // A reviewer that never ran is stated on the pull request too. "No
+    // findings" and "nobody looked" read identically to whoever opens this
+    // page, and only one of them means the change was checked.
+    const unreviewed = run.reviews
+      .filter(review => review.incomplete !== undefined)
+      .map(review => `- ${review.kind === 'adversarial' ? 'Adversarial review' : 'Code review'}, `
+        + `pass ${String(review.pass)}: ${review.incomplete ?? ''}`)
     const fixed = run.fixes.flatMap(pass => pass.fixed.map(item => `- ${item.note}`))
     return [
       `Opened by Cadence Factory for story “${title}”.`,
@@ -854,6 +964,7 @@ export class StoryRunPipeline {
       `Run \`${run.id}\` · plan of ${String(run.plan?.steps.length ?? 0)} step(s) · `
       + `${String(run.reviews.length)} review pass(es).`,
       ...answers.length > 0 ? ['', '## Decisions taken from the requester', ...answers] : [],
+      ...unreviewed.length > 0 ? ['', '## Reviews that did not complete', ...unreviewed] : [],
       ...findings.length > 0 ? ['', '## What the reviews found', ...findings] : [],
       ...fixed.length > 0 ? ['', '## What the fix pass changed', ...fixed] : [],
       '',
@@ -864,11 +975,13 @@ export class StoryRunPipeline {
   /**
    * Read a fix pass's own account of what it did.
    * @param pass - the coding pass this record belongs to.
-   * @param text - the agent's final answer.
-   * @returns the record, empty-listed when the agent answered with no JSON.
+   * @param outcome - the agent's turn: its final answer and how it ended.
+   * @returns the record, every finding unaccounted for when no JSON was
+   * returned — stating whether the pass stopped early or simply skipped the
+   * format, because only one of those leaves the findings genuinely untouched.
    */
-  private readFixPass(pass: number, text: string): StoryFixPass {
-    const parsed = fixOutputSchema.safeParse(extractJson(text))
+  private readFixPass(pass: number, outcome: PhaseOutcome): StoryFixPass {
+    const parsed = fixOutputSchema.safeParse(extractJson(outcome.text))
     return parsed.success
       ? { pass, fixed: parsed.data.fixed, unresolved: parsed.data.unresolved, at: Date.now() }
       : {
@@ -876,7 +989,9 @@ export class StoryRunPipeline {
         fixed: [],
         unresolved: [{
           findingId: '(all)',
-          note: `The pass did not account for its findings in the agreed JSON. It said: ${excerpt(text, 1000)}`,
+          note: outcome.failure === undefined
+            ? `The pass did not account for its findings in the agreed JSON. It said: ${excerpt(outcome.text, 1000)}`
+            : `The pass stopped before accounting for its findings: ${outcome.failure}.`,
         }],
         at: Date.now(),
       }
@@ -905,9 +1020,8 @@ export class StoryRunPipeline {
     phase: 'plan' | 'code' | 'review',
     prompt: string,
     signal: AbortSignal,
-  ): Promise<{ text: string; sessionId: string; timedOut: boolean }> {
+  ): Promise<PhaseOutcome> {
     const route = this.route()
-    let timedOut = false
     const sessionId = SessionId(`story-run-${run.id}-${phase}-${randomUUID().slice(0, 8)}`)
     const cwd = `${this.config.localScratchRoot}/${run.id}`
     await mkdir(cwd, { recursive: true })
@@ -918,7 +1032,11 @@ export class StoryRunPipeline {
       handle = await this.ctx.agents.create({
         sessionId,
         meta: { cwd, agentPreset: this.config.agentPreset },
-        agentOptions: { provider: route.provider, model: route.model },
+        agentOptions: {
+          provider: route.provider,
+          model: route.model,
+          maxTokens: this.config.agentMaxTokens,
+        },
         signal,
         // The phase agent's only shell, registered on its own scoped catalog
         // before the session exists. It reads the binding made above, so the
@@ -955,8 +1073,12 @@ export class StoryRunPipeline {
       const onAbort = (): void => { agent.cancel({ kind: 'hook', reason: 'story-run: cancelled' }) }
       signal.addEventListener('abort', onAbort, { once: true })
       timer = setTimeout(() => {
-        timedOut = true
-        agent.cancel({ kind: 'hook', reason: 'story-run: phase deadline reached' })
+        // The cause is the record: it reaches `turn/end`, and every phase reads
+        // its own deadline back off the session rather than tracking it here.
+        agent.cancel({
+          kind: 'hook',
+          reason: `story-run: the ${String(this.config.agentTimeoutMs)}ms phase deadline passed`,
+        })
       }, this.config.agentTimeoutMs)
       timer.unref()
       agent.followup(createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } }))
@@ -967,10 +1089,16 @@ export class StoryRunPipeline {
       // phase — a coding phase is judged by its diff, a review by what it
       // found — and a run that has already written and committed code must not
       // be discarded because a later agent ran out of time. Each caller
-      // decides; this returns the facts.
+      // decides; this returns the facts, the reason the turn stopped among
+      // them.
       const events = [...agent.session.events]
       await this.recordUsage(run.id, phase, route, sumUsage(events))
-      return { text: finalText(events), sessionId, timedOut }
+      const failure = turnFailure(events)
+      return {
+        text: finalText(events),
+        sessionId,
+        ...failure === undefined ? {} : { failure },
+      }
     } finally {
       if (timer !== undefined) clearTimeout(timer)
       await handle?.dispose()

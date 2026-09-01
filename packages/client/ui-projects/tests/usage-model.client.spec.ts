@@ -8,14 +8,23 @@ import type { ModelRate, StoryRun } from '@deepseek-ai/dsh-story-run/client'
 import {
   breakdown,
   entriesOf,
+  formatRate,
   formatTokens,
   formatUsd,
+  rateOf,
   todayOf,
   totalOf,
 } from '../src/client/usage-model.ts'
 
 const PRICING: Record<string, ModelRate> = {
-  'anthropic/claude-sonnet-4.5': { input: 3, output: 15 },
+  // The catalogue's own published rates for this route, cache included.
+  'anthropic/claude-sonnet-4.5': {
+    input: 3,
+    output: 15,
+    cacheRead: 0.3,
+    cacheWrite: 3.75,
+    source: 'catalogue',
+  },
 }
 
 function run(overrides: Partial<Omit<StoryRun, 'id'>> & { id?: string } = {}): StoryRun {
@@ -57,21 +66,68 @@ describe('usage totals', () => {
     expect(total.costIncomplete).toBe(false)
   })
 
-  it('bills cached input at the input rate rather than dropping it', () => {
+  it('bills cached input at the cache rate, which is the whole point of the cache', () => {
     const total = totalOf(
       entriesOf([run({ usage: [usage({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 1_000_000 })] })]),
       PRICING,
     )
-    expect(total.costUsd).toBeCloseTo(3, 6)
+    // 1M cache reads at $0.30, not at the $3 fresh-input rate: pricing them as
+    // fresh input overstates a cache-heavy run's bill by an order of magnitude.
+    expect(total.costUsd).toBeCloseTo(0.3, 6)
     expect(total.totalTokens).toBe(1_000_000)
     expect(total.cacheReadTokens).toBe(1_000_000)
   })
 
-  it('counts tokens but no cost for a model with no configured rate, and says so', () => {
+  it('falls back to the input rate for a provider that does not price its cache apart', () => {
+    const flat: Record<string, ModelRate> = {
+      'anthropic/claude-sonnet-4.5': { input: 3, output: 15, source: 'catalogue' },
+    }
+    const total = totalOf(
+      entriesOf([run({ usage: [usage({
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 1_000_000,
+        cacheWriteTokens: 1_000_000,
+      })] })]),
+      flat,
+    )
+    expect(total.costUsd).toBeCloseTo(6, 6)
+  })
+
+  it('bills a cache write at its own rate where the provider states one', () => {
+    const total = totalOf(
+      entriesOf([run({ usage: [usage({ inputTokens: 0, outputTokens: 0, cacheWriteTokens: 1_000_000 })] })]),
+      PRICING,
+    )
+    expect(total.costUsd).toBeCloseTo(3.75, 6)
+  })
+
+  it('counts tokens but no cost for a model with no known rate, and says so', () => {
     const total = totalOf(entriesOf([run({ usage: [usage({ model: 'unknown/model' })] })]), PRICING)
     expect(total.totalTokens).toBe(2_000_000)
     expect(total.costUsd).toBe(0)
     expect(total.costIncomplete).toBe(true)
+  })
+
+  it('carries the distinct models a total covers, so a row can name its rate', () => {
+    const mixed = totalOf(
+      entriesOf([run({ usage: [usage(), usage({ model: 'openai/gpt-5.1-codex' }), usage()] })]),
+      PRICING,
+    )
+    expect(mixed.models).toEqual(['anthropic/claude-sonnet-4.5', 'openai/gpt-5.1-codex'])
+    expect(rateOf(mixed.models, PRICING)).toBeUndefined()
+    expect(rateOf(['anthropic/claude-sonnet-4.5'], PRICING)?.output).toBe(15)
+    expect(rateOf(['unknown/model'], PRICING)).toBeUndefined()
+  })
+})
+
+describe('rate formatting', () => {
+  it('quotes a rate the way a price list does', () => {
+    expect(formatRate(3)).toBe('$3')
+    expect(formatRate(15)).toBe('$15')
+    expect(formatRate(0.3)).toBe('$0.30')
+    expect(formatRate(3.75)).toBe('$3.75')
+    expect(formatRate(0)).toBe('$0')
   })
 })
 

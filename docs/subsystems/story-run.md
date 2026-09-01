@@ -45,6 +45,10 @@ The domain owns the sequence, the budgets, and the parse. The model owns every p
 
 A phase whose answer does not parse fails the run with `STORY_RUN_MODEL_OUTPUT_INVALID` rather than storing a guess.
 
+An answer that never arrived is not the same as one that arrived in the wrong shape, and the pipeline does not report it as one. Each phase reads the reason its agent's turn ended off the session log — a provider that refused the request, the phase deadline, a cancel, an answer cut off at the output ceiling — and uses it only when the answer failed to parse, so it explains an absent answer and never contradicts one the model actually gave. A review whose turn ended that way is recorded as a review that **did not complete**, with the reason and no findings: it judged nothing, so calling it an approval would report an unreviewed change as a clean one, and inventing a finding would send a coding pass off to fix a defect nobody found. The surface and the pull-request body both say which reviews did not complete.
+
+Phase agents run under `agentMaxTokens` (default 16384) per message rather than the provider's own ceiling, which is the model's full output capacity. A gateway that bills per request reserves that whole capacity against the account balance while a request is in flight, so an unstated ceiling makes every phase reserve headroom it will never use — and requests get refused for funds that were only committed, not spent.
+
 ## Clarification rounds
 
 A question carries the control the model chose for it, and a surface renders exactly that: `single` is a radio group, `multiple` a checkbox group, and `text` a free-text input. `allowCustom` adds an "Other" field beside the choices where an answer outside them is plausible; it is always false for a `text` control, whose whole answer is already free text.

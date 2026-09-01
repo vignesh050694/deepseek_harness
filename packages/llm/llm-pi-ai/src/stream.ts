@@ -38,7 +38,21 @@ export function mapUsage(usage: PiUsage): TokenUsage {
 // us capture the cause ourselves), classify on `code`/`cause` instead of text.
 function classifyPiAiError(message: string): string {
   if (/\b(?:401|403)\b/.test(message)) return 'AUTH'
+  // A gateway that bills per request reserves the whole cost a request COULD
+  // incur — prompt plus `max_tokens` — against the balance while it is in
+  // flight, and refuses one whose reservation does not fit what is currently
+  // free (OpenRouter: 402 `in_flight_budget_exhausted`, with a `Retry-After`).
+  // Nothing has been spent; the funds are committed to requests already
+  // running and come back as they settle. That is a throttle, so it belongs
+  // beside 429 in the retryable set rather than failing the turn outright.
+  // Placed above the quota test because the wording ("would exceed your
+  // available credits") is one sentence away from a balance that is genuinely
+  // empty, which is the case below and is NOT retryable.
+  if (/\bin_flight_budget_exhausted\b|would exceed your available credits\b/i.test(message)) return 'RATE_LIMIT'
   if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
+  // Any other 402: the account cannot pay for this request. Waiting adds no
+  // money, so it is reported as an exhausted quota rather than retried.
+  if (/\b402\b|payment required/i.test(message)) return QUOTA_EXCEEDED_CODE
   if (/\b429\b|rate.?limit/i.test(message)) return 'RATE_LIMIT'
   if (/\b400\b|invalid.?request/i.test(message)) return 'INVALID_REQUEST'
   if (/\b5\d\d\b/.test(message)) return 'SERVER'

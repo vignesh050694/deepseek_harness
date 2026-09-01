@@ -781,6 +781,27 @@ describe('mapStopReason / mapUsage', () => {
     }))).toMatchObject({ kind: 'error', failure: { code: 'INVALID_REQUEST' } })
   })
 
+  it('separates a reserved-budget refusal from a spent balance', () => {
+    // OpenRouter reserves prompt + `max_tokens` against the balance for as
+    // long as a request is in flight and refuses one whose reservation does
+    // not fit what is free — with a `Retry-After`, because the funds come back
+    // as the requests already running settle. Retryable; the account is fine.
+    expect(mapStopReason(assistant({
+      stopReason: 'error',
+      errorMessage: '402: {"message":"This request would exceed your available credits given your current'
+        + ' in-flight requests. Retry after in-flight requests settle, or add credits.","code":402,'
+        + '"metadata":{"reason":"in_flight_budget_exhausted","limit_source":"openrouter_in_flight_budget",'
+        + '"headers":{"Retry-After":"120"}}}',
+    }))).toMatchObject({ kind: 'error', failure: { code: 'RATE_LIMIT' } })
+    // A 402 that is not that one cannot be waited out: no retry adds money.
+    expect(mapStopReason(assistant({
+      stopReason: 'error',
+      errorMessage: '402: {"message":"Insufficient credits. Add more using the settings page.","code":402}',
+    }))).toMatchObject({ kind: 'error', failure: { code: 'QUOTA' } })
+    expect(mapStopReason(assistant({ stopReason: 'error', errorMessage: 'HTTP 402: Payment Required' })))
+      .toMatchObject({ kind: 'error', failure: { code: 'QUOTA' } })
+  })
+
   it.each([
     'other side closed',
     'HTTP2 request did not get a response',

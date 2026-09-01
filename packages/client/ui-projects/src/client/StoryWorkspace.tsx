@@ -74,6 +74,57 @@ function pillFor(run: StoryRun): string {
   return isAwaitingAnswers(run) ? 'awaiting answers' : PHASE_LABELS[run.phase]
 }
 
+/** The opening of a requirement, for the collapsed header line. */
+function peekOf(description: string): string {
+  const [first = ''] = description.split('\n')
+  return first.length > 120 ? `${first.slice(0, 120)}…` : first
+}
+
+/**
+ * What the requester actually asked for, verbatim.
+ *
+ * Kept in the header rather than on one tab because it is the thing every
+ * other tab is judged against: a plan, a diff, and a review each only mean
+ * something beside the requirement they came from. It is the one text on this
+ * page a person wrote themselves, and until now it was the one text the page
+ * never showed back.
+ *
+ * Collapsible and height-bounded, so a specification pasted in full scrolls
+ * inside its own panel instead of pushing the run off the screen.
+ * @param props.story - the story whose description is shown.
+ * @returns the panel, which states an absent description rather than hiding.
+ */
+function StoryRequirement({ story }: { story: ProjectStory }) {
+  const [open, setOpen] = useState(true)
+  const description = story.description?.trim() ?? ''
+
+  return (
+    <section className={css.reqPanel}>
+      <button
+        type="button"
+        className={css.reqHead}
+        aria-expanded={open}
+        onClick={() => { setOpen(current => !current) }}
+      >
+        <span className={css.reqChevron}>{open ? '▾' : '▸'}</span>
+        <span className={css.reqLabel}>Requirement</span>
+        {!open && (
+          <span className={css.reqPeek}>
+            {description.length === 0 ? 'none given' : peekOf(description)}
+          </span>
+        )}
+      </button>
+      {open && (description.length === 0
+        ? (
+          <p className={css.reqEmpty}>
+            This story carries no description, so every phase worked from its title alone.
+          </p>
+        )
+        : <p className={css.reqText}>{description}</p>)}
+    </section>
+  )
+}
+
 /**
  * The story workspace.
  * @param props - the story, its run, and the verbs a person owns.
@@ -177,6 +228,8 @@ export function StoryWorkspace({
             </span>
           )}
         </div>
+
+        <StoryRequirement story={story} />
 
         <nav className={css.tabBar}>
           {tabs.map((tab) => {

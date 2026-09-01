@@ -411,6 +411,33 @@ describe('provider profile lifecycle', () => {
     expect(typeof info.context?.contextWindow).toBe('number')
   })
 
+  it('reports the catalog price for a route it prices, and none for one it does not', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, { providers: { openai: {} } })
+    const priced = await ctx.llm.resolveModelInfo('openai', 'gpt-4.1')
+    // Per MILLION tokens, exactly as the installed catalog publishes them —
+    // this is what makes a spend figure the real one rather than a guess.
+    expect(priced.rates?.input).toBeGreaterThan(0)
+    expect(priced.rates?.output).toBeGreaterThan(0)
+
+    // A route the catalog does not describe gets pi-ai's all-zero cost
+    // placeholder. Reporting those zeros would turn "nobody knows" into a
+    // confident $0.00 on a cost page, so the route reads as unpriced instead.
+    const declared = new Context()
+    await declared.plugin(LlmRuntime)
+    await declared.plugin(LlmPiAi, {
+      providers: {
+        'acme-gateway': {
+          baseURL: 'https://acme.example/v1',
+          api: 'openai-completions',
+          models: [{ id: 'acme-large', name: 'Acme Large' }],
+        },
+      },
+    })
+    expect((await declared.llm.resolveModelInfo('acme-gateway', 'acme-large')).rates).toBeUndefined()
+  })
+
   it('exposes pi-ai model thinking levels verbatim without inventing a provider default', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)

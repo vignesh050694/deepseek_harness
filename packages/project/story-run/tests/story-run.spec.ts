@@ -16,7 +16,7 @@ import {
 } from '../src/prompts.ts'
 import { joinRemote, parentOf, pathSegment, provisionScript } from '../src/sandbox.ts'
 import { SANDBOX_BASH_NAME, createSandboxBashTool } from '../src/tool.ts'
-import { normalizeFinding, normalizeQuestion, storyStatusFor, validateAnswers } from '../src/pipeline.ts'
+import { normalizeFinding, normalizeQuestion, storyStatusFor, turnFailure, validateAnswers } from '../src/pipeline.ts'
 import type { ClarificationRound, StoryRunListValue } from '../src/types.ts'
 
 class MockDomainHandle {
@@ -39,6 +39,8 @@ interface HarnessScript {
   hosts?: readonly { id: string; name: string }[]
   /** Leave provisioning hanging, so a test can act on a run that is genuinely live. */
   hangProvisioning?: boolean
+  /** What the provider catalogue publishes per model, for the pricing surface. */
+  catalogueRates?: Readonly<Record<string, { input: number; output: number; cacheRead?: number }>>
 }
 
 /** A context carrying just enough of each injected service for the Remote surface. */
@@ -70,7 +72,14 @@ function harness(script: HarnessScript = {}) {
       : async () => { throw new Error('not reached') },
   })
   ctx.provide('agents', { create: async () => { throw new Error('not reached') } })
-  ctx.provide('llm', { stream: () => { throw new Error('not reached') } })
+  ctx.provide('llm', {
+    stream: () => { throw new Error('not reached') },
+    resolveModelInfo: async (provider: string, model: string) => {
+      const rates = script.catalogueRates?.[model]
+      if (rates === undefined) throw new Error(`no such model "${model}" on "${provider}"`)
+      return { provider, id: model, name: model, rates }
+    },
+  })
   ctx.provide('agentDefaultModel', {
     currentSelection: () => ({ provider: 'openrouter', model: 'stealth/ox-alpha' }),
   })
@@ -499,5 +508,88 @@ describe('resuming after a restart', () => {
 
     const listed = await instance.list({})
     expect(listed.runs[0]?.phase).toBe('clarifying')
+  })
+})
+
+describe('how one phase agent turn ended', () => {
+  /** One `turn/end` event carrying the reason under test. */
+  const ended = (reason: unknown) =>
+    [{ type: 'turn/end', seq: 1, time: 0, data: { turn: 1, reason } }] as never
+
+  it('lets a completed turn speak for itself', () => {
+    expect(turnFailure(ended({ kind: 'completed' }))).toBeUndefined()
+  })
+
+  it('names the provider failure a phase would otherwise report as bad formatting', () => {
+    // The failure this pipeline used to record as "did not answer with the
+    // agreed JSON": the request never ran, so the model never had a chance to
+    // answer in any format at all.
+    const failure = turnFailure(ended({
+      kind: 'error',
+      error: { code: 'RATE_LIMIT', message: '402: in_flight_budget_exhausted' },
+    }))
+    expect(failure).toContain('RATE_LIMIT')
+    expect(failure).toContain('in_flight_budget_exhausted')
+  })
+
+  it('distinguishes a truncated answer, a cancelled turn, and a turn never opened', () => {
+    expect(turnFailure(ended({ kind: 'max-tokens' }))).toContain('output-token ceiling')
+    // The phase deadline cancels through this path, and the sentence it wrote
+    // when it fired is the one a reader gets back.
+    expect(turnFailure(ended({
+      kind: 'aborted',
+      reason: { kind: 'hook', reason: 'story-run: the 2700000ms phase deadline passed' },
+    }))).toContain('2700000ms phase deadline passed')
+    expect(turnFailure(ended({ kind: 'aborted', reason: { kind: 'user' } }))).toContain('cancelled (user)')
+    expect(turnFailure(ended({ kind: 'blocked' }))).toContain('blocked')
+    expect(turnFailure([])).toContain('never opened a turn')
+  })
+})
+
+describe('what usage is priced at', () => {
+  /** A service whose store already holds one run that spent on `model`. */
+  async function priced(
+    config: ConstructorParameters<typeof StoryRunService>[1],
+    model: string,
+    catalogueRates: NonNullable<HarnessScript['catalogueRates']>,
+  ) {
+    const { ctx, handle } = harness({ stories: [STORY], hosts: [HOST], catalogueRates })
+    await handle.global.set({
+      runs: [{
+        id: 'spent', projectId: 'proj-1', storyId: 'story-1', phase: 'done',
+        clarifications: [], reviews: [], fixes: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+        usage: [{ role: 'code', provider: 'openrouter', model, inputTokens: 10, outputTokens: 5, at: 0 }],
+      }],
+    } as never)
+    const instance = new StoryRunService(ctx, config)
+    const init = (instance as unknown as Record<symbol, () => Promise<void>>)[Service.init]
+    await init?.call(instance)
+    return instance
+  }
+
+  it('prices a run from the provider catalogue, with no rate table to maintain', async () => {
+    const instance = await priced({}, 'anthropic/claude-sonnet-4.5', {
+      'anthropic/claude-sonnet-4.5': { input: 3, output: 15, cacheRead: 0.3 },
+    })
+    const { pricing } = await instance.pricing()
+    expect(pricing['anthropic/claude-sonnet-4.5'])
+      .toEqual({ input: 3, output: 15, cacheRead: 0.3, source: 'catalogue' })
+  })
+
+  it('lets a deployment override the catalogue, because a negotiated rate is only theirs to know', async () => {
+    const instance = await priced(
+      { modelPricing: { 'anthropic/claude-sonnet-4.5': { input: 1.5, output: 7.5 } } },
+      'anthropic/claude-sonnet-4.5',
+      { 'anthropic/claude-sonnet-4.5': { input: 3, output: 15 } },
+    )
+    const { pricing } = await instance.pricing()
+    expect(pricing['anthropic/claude-sonnet-4.5'])
+      .toEqual({ input: 1.5, output: 7.5, source: 'configured' })
+  })
+
+  it('leaves a model nobody prices out, rather than giving it a guessed rate', async () => {
+    const instance = await priced({}, 'stealth/ox-alpha', {})
+    const { pricing } = await instance.pricing()
+    expect(pricing['stealth/ox-alpha']).toBeUndefined()
   })
 })

@@ -243,6 +243,9 @@ describe('ProjectsPage', () => {
     expect(screen.getByText('Terminal')).toBeDefined()
     expect(screen.getByText('Diff')).toBeDefined()
     expect(screen.getByText('Back to Board')).toBeDefined()
+    // The requirement the person typed, shown back to them: every other tab is
+    // judged against it, and it is the one text on this page they wrote.
+    expect(screen.getByText('Add JWT verification and auth middleware')).toBeDefined()
   })
 
   it('renders empty state when no projects exist', () => {

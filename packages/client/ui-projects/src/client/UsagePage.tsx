@@ -2,8 +2,11 @@
  * UsagePage: what the story pipeline has actually spent, in tokens and USD.
  *
  * Every number here comes from usage a run recorded from its adapter's own
- * reports — nothing is estimated from story counts. A model with no configured
- * rate contributes its tokens and no cost, and the page says so, because a
+ * reports — nothing is estimated from story counts. The rates come from the
+ * provider's own catalogue, so the cost is the real one for the model that
+ * ran; a deployment's `modelPricing` entry overrides it where a negotiated
+ * price differs. A model neither the catalogue nor the operator prices
+ * contributes its tokens and no cost, and says so in its own row, because a
  * plausible invented figure is worse than an admitted gap.
  *
  * @module @deepseek-ai/dsh-client-ui-projects/UsagePage
@@ -12,13 +15,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import clsx from 'clsx'
 import type { Project } from '@deepseek-ai/dsh-project-management/client'
-import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
+import type { ModelRate, StoryRun } from '@deepseek-ai/dsh-story-run/client'
 import type { StoryRunView } from './slots.ts'
 import {
   breakdown,
   entriesOf,
+  formatRate,
   formatTokens,
   formatUsd,
+  rateOf,
   todayOf,
   totalOf,
 } from './usage-model.ts'
@@ -29,7 +34,7 @@ import css from './UsagePage.module.css'
 export interface UsagePageProps {
   /** Every project, for names and story titles. */
   projects: readonly Project[]
-  /** The run listing, carrying recorded usage and the configured rates. */
+  /** The run listing, carrying recorded usage and the rates it is priced at. */
   runView: StoryRunView
   /** Points the run controller at every project when the page opens. */
   onLoadRuns: () => void
@@ -44,9 +49,31 @@ const DIMENSIONS: readonly { id: UsageDimension; label: string }[] = [
 ]
 
 /**
+ * One row's rate cell: the price the row was actually billed at.
+ * @param props.rate - the rate, absent when the row mixes models or has none.
+ * @param props.models - the distinct models the row covers.
+ * @returns input and output prices per million, or why one cannot be quoted.
+ */
+function RateCell({ rate, models }: { rate: ModelRate | undefined; models: readonly string[] }) {
+  if (rate === undefined) {
+    return models.length > 1
+      ? <span className={css.rateMixed}>{`${String(models.length)} models`}</span>
+      : <span className={css.rateMissing}>unpriced</span>
+  }
+  return (
+    <span className={css.rate}>
+      <span className={css.rateIn}>{formatRate(rate.input)}</span>
+      <span className={css.rateArrow}>→</span>
+      <span className={css.rateOut}>{formatRate(rate.output)}</span>
+      {rate.source === 'configured' && <span className={css.rateTag}>set</span>}
+    </span>
+  )
+}
+
+/**
  * The token consumption page.
  * @param props - the projects, the run listing, and the loader.
- * @returns the totals, the filters, and the breakdown.
+ * @returns the totals, the filters, and the priced breakdown.
  */
 export function UsagePage({ projects, runView, onLoadRuns }: UsagePageProps) {
   const [dimension, setDimension] = useState<UsageDimension>('project')
@@ -81,6 +108,18 @@ export function UsagePage({ projects, runView, onLoadRuns }: UsagePageProps) {
     () => breakdown(scoped, dimension, runView.pricing, projectName, storyTitle),
     [scoped, dimension, runView.pricing, projectName, storyTitle],
   )
+  // What the cached share saved, against what the same tokens would have cost
+  // at the fresh-input rate. The reason a run's bill is a fraction of its token
+  // count, and invisible unless it is stated.
+  const cacheSaving = useMemo(() => {
+    let saved = 0
+    for (const entry of scoped) {
+      const rate = runView.pricing[entry.usage.model]
+      if (rate?.cacheRead === undefined) continue
+      saved += ((entry.usage.cacheReadTokens ?? 0) / 1_000_000) * (rate.input - rate.cacheRead)
+    }
+    return saved
+  }, [scoped, runView.pricing])
 
   return (
     <div className={css.page}>
@@ -88,24 +127,24 @@ export function UsagePage({ projects, runView, onLoadRuns }: UsagePageProps) {
         <header className={css.header}>
           <h1 className={css.title}>Token consumption</h1>
           <p className={css.subtitle}>
-            Measured from what each run&rsquo;s model calls reported, priced at this
-            deployment&rsquo;s configured rates.
+            Measured from what each run&rsquo;s model calls reported, priced at the rates the
+            provider publishes for the model that ran.
           </p>
         </header>
 
         <div className={css.statsRow}>
           <div className={css.statCard}>
-            <span className={css.statLabel}>Today</span>
-            <span className={css.statValue}>{formatTokens(today.totalTokens)}</span>
+            <span className={css.statLabel}>Spent today</span>
+            <span className={css.statValue}>{formatUsd(today.costUsd)}</span>
             <span className={css.statHint}>
-              {`${formatUsd(today.costUsd)}${today.costIncomplete ? ' + unpriced' : ''}`}
+              {`${formatTokens(today.totalTokens)} tokens${today.costIncomplete ? ' · some unpriced' : ''}`}
             </span>
           </div>
           <div className={css.statCard}>
-            <span className={css.statLabel}>Total</span>
-            <span className={css.statValue}>{formatTokens(total.totalTokens)}</span>
+            <span className={css.statLabel}>Spent in total</span>
+            <span className={css.statValue}>{formatUsd(total.costUsd)}</span>
             <span className={css.statHint}>
-              {`${formatUsd(total.costUsd)}${total.costIncomplete ? ' + unpriced' : ''}`}
+              {`${formatTokens(total.totalTokens)} tokens${total.costIncomplete ? ' · some unpriced' : ''}`}
             </span>
           </div>
           <div className={css.statCard}>
@@ -115,7 +154,8 @@ export function UsagePage({ projects, runView, onLoadRuns }: UsagePageProps) {
             </span>
             <span className={css.statHint}>
               {total.cacheReadTokens > 0
-                ? `${formatTokens(total.cacheReadTokens)} served from cache`
+                ? `${formatTokens(total.cacheReadTokens)} from cache`
+                + (cacheSaving > 0 ? `, saving ${formatUsd(cacheSaving)}` : '')
                 : 'no cached input reported'}
             </span>
           </div>
@@ -161,40 +201,61 @@ export function UsagePage({ projects, runView, onLoadRuns }: UsagePageProps) {
             )
             : (
               <table className={css.usageTable}>
+                <colgroup>
+                  <col className={css.colLabel} />
+                  <col className={css.colRate} />
+                  <col className={css.colNum} />
+                  <col className={css.colNum} />
+                  <col className={css.colNum} />
+                  <col className={css.colNum} />
+                  <col className={css.colNum} />
+                </colgroup>
                 <thead>
                   <tr>
-                    <th>{DIMENSIONS.find(entry => entry.id === dimension)?.label.replace('By ', '') ?? ''}</th>
-                    <th className={css.num}>Calls</th>
-                    <th className={css.num}>Input</th>
-                    <th className={css.num}>Output</th>
-                    <th className={css.num}>Total</th>
-                    <th className={css.num}>Cost</th>
+                    <th scope="col">
+                      {DIMENSIONS.find(entry => entry.id === dimension)?.label.replace('By ', '') ?? ''}
+                    </th>
+                    <th scope="col" className={css.rateHead}>
+                      Rate <span className={css.headUnit}>in → out / M</span>
+                    </th>
+                    <th scope="col" className={css.num}>Calls</th>
+                    <th scope="col" className={css.num}>Input</th>
+                    <th scope="col" className={css.num}>Output</th>
+                    <th scope="col" className={css.num}>Tokens</th>
+                    <th scope="col" className={css.num}>Cost</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map(row => (
                     <tr key={row.key}>
                       <td className={css.rowLabel}>{row.label}</td>
+                      <td className={css.rateCell}>
+                        <RateCell rate={rateOf(row.models, runView.pricing)} models={row.models} />
+                      </td>
                       <td className={css.num}>{row.calls}</td>
                       <td className={css.num}>{formatTokens(row.inputTokens)}</td>
                       <td className={css.num}>{formatTokens(row.outputTokens)}</td>
-                      <td className={clsx(css.num, css.strong)}>{formatTokens(row.totalTokens)}</td>
+                      <td className={css.num}>{formatTokens(row.totalTokens)}</td>
                       <td className={clsx(css.num, css.strong)}>
                         {row.costIncomplete && row.costUsd === 0 ? '—' : formatUsd(row.costUsd)}
                       </td>
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr>
+                    <td className={css.rowLabel}>All {rows.length === 1 ? 'row' : `${String(rows.length)} rows`}</td>
+                    <td />
+                    <td className={css.num}>{scoped.length}</td>
+                    <td className={css.num}>{formatTokens(total.inputTokens)}</td>
+                    <td className={css.num}>{formatTokens(total.outputTokens)}</td>
+                    <td className={css.num}>{formatTokens(total.totalTokens)}</td>
+                    <td className={clsx(css.num, css.strong)}>{formatUsd(total.costUsd)}</td>
+                  </tr>
+                </tfoot>
               </table>
             )}
         </section>
-
-        {total.costIncomplete && (
-          <p className={css.note}>
-            Some calls used a model with no configured rate, so their tokens are counted but their
-            cost is not. Add the model to <code>modelPricing</code> to include it.
-          </p>
-        )}
       </div>
     </div>
   )

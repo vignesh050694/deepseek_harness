@@ -62,6 +62,7 @@ import type {
   StoryRunListValue,
   StoryRunPhase,
   ModelPricingResult,
+  ModelRate,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -170,6 +171,22 @@ export interface Config {
   adversarialBrief?: string
   /** Maximum output tokens for the clarification request. */
   clarifyMaxTokens?: number
+  /**
+   * Maximum output tokens one phase agent may spend on a single message
+   * (default 16384).
+   *
+   * Stated rather than left to the provider, which otherwise sizes every
+   * request at the model's full output capacity. A gateway that bills per
+   * request reserves that whole capacity against the account balance for as
+   * long as the request is in flight, so an unstated ceiling makes each phase
+   * reserve tens of dollars' worth of headroom it will never use and can have
+   * its requests refused for funds that were only ever committed, not spent.
+   * The ceiling applies per message, not per phase: an agent still takes as
+   * many steps as the work needs. Raise it for a deployment whose agents write
+   * very large files in one step; a message that reaches the ceiling ends its
+   * turn, and the run says so.
+   */
+  agentMaxTokens?: number
   /** Deadline for one clarification request. */
   clarifyTimeoutMs?: number
   /** Deadline for the clone that provisions a checkout. */
@@ -187,12 +204,25 @@ export interface Config {
   /** Ceiling on the output tail stored beside one command line. */
   maxCommandOutputBytes?: number
   /**
-   * USD per MILLION tokens for each model a run may go out on, keyed by model
-   * id. Read by surfaces that price recorded usage; a model absent from it
-   * shows tokens and no cost rather than a guessed one, because an invented
-   * price is worse than a missing one.
+   * USD per MILLION tokens, keyed by model id, OVERRIDING what the provider's
+   * own catalogue publishes for that model.
+   *
+   * Rates are read from the adapter by default, so this is for the cases the
+   * catalogue cannot know: a negotiated price, a gateway markup, or a model the
+   * catalogue does not price at all. A model neither priced here nor by its
+   * adapter shows its tokens and no cost, because an invented price is worse
+   * than a missing one.
    */
-  modelPricing?: Record<string, { input: number; output: number }>
+  modelPricing?: Record<string, {
+    /** USD per million uncached input tokens. */
+    input: number
+    /** USD per million output tokens, reasoning tokens included at the same rate. */
+    output: number
+    /** USD per million cached input tokens; omitted bills them at `input`. */
+    cacheRead?: number
+    /** USD per million tokens written to the cache; omitted bills them at `input`. */
+    cacheWrite?: number
+  }>
 }
 
 /** Schemastery validator for {@link Config}. */
@@ -215,6 +245,7 @@ export const Config: z<Config> = z.object({
   reviewBrief: z.string().default(DEFAULT_REVIEW_BRIEF),
   adversarialBrief: z.string().default(DEFAULT_ADVERSARIAL_BRIEF),
   clarifyMaxTokens: z.number().step(1).min(256).default(8192),
+  agentMaxTokens: z.number().step(1).min(256).default(16_384),
   clarifyTimeoutMs: z.number().step(1).min(1000).default(180_000),
   cloneTimeoutMs: z.number().step(1).min(1000).default(180_000),
   commandTimeoutMs: z.number().step(1).min(1000).default(60_000),
@@ -223,7 +254,12 @@ export const Config: z<Config> = z.object({
   maxDiffBytes: z.number().step(1).min(1024).default(262_144),
   maxEvents: z.number().step(1).min(1).default(500),
   maxCommandOutputBytes: z.number().step(1).min(0).default(4096),
-  modelPricing: z.dict(z.object({ input: z.number(), output: z.number() })).default({}),
+  modelPricing: z.dict(z.object({
+    input: z.number(),
+    output: z.number(),
+    cacheRead: z.number(),
+    cacheWrite: z.number(),
+  })).default({}),
 })
 
 /** One live run's cancellation handle. */
@@ -367,15 +403,57 @@ export class StoryRunService extends TypertRemoteService {
   }
 
   /**
-   * The deployment's USD-per-million-token rates, so a surface can price the
-   * usage a run recorded. Served rather than folded into each usage entry
-   * because a rate is not a fact about the run: it changes when the operator
-   * changes it, and yesterday's runs reprice with it.
-   * @returns the configured rates, keyed by model id; empty when none are set.
+   * USD-per-million-token rates for every model this deployment's runs have
+   * actually spent on, so a surface can price the usage they recorded.
+   *
+   * Served rather than folded into each usage entry because a rate is not a
+   * fact about the run: it changes when the provider's price list or the
+   * operator's override changes, and yesterday's runs reprice with it.
+   *
+   * The provider's own catalogue is the default source — asking the adapter
+   * what a model costs is what makes the figure REAL, where a hand-maintained
+   * table is a copy that silently goes stale. `modelPricing` still wins where a
+   * deployment states one, because a negotiated rate is a fact only the
+   * operator has.
+   * @returns the rates, keyed by model id; a model neither priced by its
+   * adapter nor configured is absent, and its tokens stay unpriced rather than
+   * being given a guessed cost.
    */
   @Remote('pricing')
-  pricing(): Promise<ModelPricingResult> {
-    return Promise.resolve(Object.freeze({ pricing: { ...this.resolved.modelPricing } }))
+  async pricing(): Promise<ModelPricingResult> {
+    const configured = this.resolved.modelPricing
+    const pricing: Record<string, ModelRate> = {}
+    for (const [model, rate] of Object.entries(configured)) {
+      pricing[model] = { ...rate, source: 'configured' }
+    }
+    // Only the routes usage was actually recorded on: the catalogue holds
+    // hundreds of models, and a page that shows what was spent needs the price
+    // of what ran, not a price list.
+    const routes = new Map<string, { provider: string; model: string }>()
+    for (const run of this.requireStore().get().runs) {
+      for (const entry of run.usage) {
+        if (pricing[entry.model] !== undefined) continue
+        routes.set(entry.model, { provider: entry.provider, model: entry.model })
+      }
+    }
+    await Promise.all([...routes.values()].map(async (route) => {
+      try {
+        const info = await this.ctx.llm.resolveModelInfo(route.provider, route.model)
+        if (info.rates === undefined) return
+        pricing[route.model] = {
+          input: info.rates.input,
+          output: info.rates.output,
+          ...info.rates.cacheRead === undefined ? {} : { cacheRead: info.rates.cacheRead },
+          ...info.rates.cacheWrite === undefined ? {} : { cacheWrite: info.rates.cacheWrite },
+          source: 'catalogue',
+        }
+      } catch {
+        // A route whose provider is no longer registered, or whose model left
+        // the catalogue, simply has no rate today. The run that spent on it
+        // still shows its tokens; only the cost column admits the gap.
+      }
+    }))
+    return Object.freeze({ pricing })
   }
 
   /**
@@ -607,6 +685,7 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
     reviewBrief: config.reviewBrief ?? DEFAULT_REVIEW_BRIEF,
     adversarialBrief: config.adversarialBrief ?? DEFAULT_ADVERSARIAL_BRIEF,
     clarifyMaxTokens: config.clarifyMaxTokens ?? 8192,
+    agentMaxTokens: config.agentMaxTokens ?? 16_384,
     clarifyTimeoutMs: config.clarifyTimeoutMs ?? 180_000,
     cloneTimeoutMs: config.cloneTimeoutMs ?? 180_000,
     commandTimeoutMs: config.commandTimeoutMs ?? 60_000,

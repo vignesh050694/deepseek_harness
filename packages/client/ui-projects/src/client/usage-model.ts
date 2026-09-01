@@ -31,8 +31,15 @@ export interface UsageTotals {
    * with it rather than being inferred from a zero.
    */
   readonly costUsd: number
-  /** True when at least one entry's model had no configured rate. */
+  /** True when at least one entry's model had no known rate. */
   readonly costIncomplete: boolean
+  /**
+   * Distinct model ids these totals cover, in first-seen order. Carried so a
+   * row can show the rate it was priced at — which is only a single figure
+   * when the row ran on a single model, and a row that mixes several must say
+   * so rather than quote one of them.
+   */
+  readonly models: readonly string[]
 }
 
 /** One grouped row for the breakdown table. */
@@ -62,6 +69,7 @@ function zero(): UsageTotals {
     totalTokens: 0,
     costUsd: 0,
     costIncomplete: false,
+    models: [],
   }
 }
 
@@ -79,12 +87,17 @@ function add(
 ): UsageTotals {
   const cacheRead = entry.cacheReadTokens ?? 0
   const cacheWrite = entry.cacheWriteTokens ?? 0
-  // Cached input is billed as input by every provider that reports it
-  // separately, so it is priced at the input rate rather than dropped.
   const billedInput = entry.inputTokens + cacheRead + cacheWrite
+  // Cached input is billed, but rarely at the fresh-input rate: a cache read
+  // typically costs a tenth of it and a cache write a quarter more. Priced at
+  // the rates the provider actually publishes where it publishes them, and at
+  // the input rate only where it prices them the same.
   const cost = rate === undefined
     ? 0
-    : (billedInput / 1_000_000) * rate.input + (entry.outputTokens / 1_000_000) * rate.output
+    : (entry.inputTokens / 1_000_000) * rate.input
+      + (cacheRead / 1_000_000) * (rate.cacheRead ?? rate.input)
+      + (cacheWrite / 1_000_000) * (rate.cacheWrite ?? rate.input)
+      + (entry.outputTokens / 1_000_000) * rate.output
   return {
     inputTokens: into.inputTokens + entry.inputTokens,
     outputTokens: into.outputTokens + entry.outputTokens,
@@ -92,6 +105,7 @@ function add(
     totalTokens: into.totalTokens + billedInput + entry.outputTokens,
     costUsd: into.costUsd + cost,
     costIncomplete: into.costIncomplete || rate === undefined,
+    models: into.models.includes(entry.model) ? into.models : [...into.models, entry.model],
   }
 }
 
@@ -208,4 +222,32 @@ export function formatTokens(tokens: number): string {
 export function formatUsd(usd: number): string {
   if (usd === 0) return '$0.00'
   return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`
+}
+
+/**
+ * Format one per-million rate as it is quoted: `$3` and `$0.30`, not `$3.0000`.
+ * @param usd - dollars per million tokens.
+ * @returns the rate, trailing zeros trimmed.
+ */
+export function formatRate(usd: number): string {
+  if (usd === 0) return '$0'
+  const fixed = usd < 1 ? usd.toFixed(2) : usd.toFixed(2).replace(/\.00$/, '')
+  return `$${fixed}`
+}
+
+/**
+ * The rate a group of usage was priced at, when one figure can honestly stand
+ * for it.
+ * @param models - the distinct model ids the group covers.
+ * @param pricing - the known rates, keyed by model id.
+ * @returns the single model's rate, or undefined when the group mixes models
+ * or its one model has no known rate — a row that quotes one of several rates
+ * reads as the price of the whole row, which it is not.
+ */
+export function rateOf(
+  models: readonly string[],
+  pricing: Readonly<Record<string, ModelRate>>,
+): ModelRate | undefined {
+  const only = models.length === 1 ? models[0] : undefined
+  return only === undefined ? undefined : pricing[only]
 }

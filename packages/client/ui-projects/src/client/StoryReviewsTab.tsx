@@ -74,6 +74,7 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
 
   const total = reviews.flatMap(review => review.findings).length
   const addressed = run.fixes.flatMap(pass => pass.fixed).length
+  const incomplete = reviews.filter(review => review.incomplete !== undefined).length
 
   return (
     <div className={css.tabContent}>
@@ -82,9 +83,17 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
       <div className={css.plStepsHead}>
         <h3 className={css.plStepsTitle}>Reviews</h3>
         <span className={css.plStepsCount}>
-          {total === 0
-            ? 'nothing found'
-            : `${String(total)} finding${total === 1 ? '' : 's'} · ${String(addressed)} addressed`}
+          {[
+            total === 0
+              ? 'nothing found'
+              : `${String(total)} finding${total === 1 ? '' : 's'} · ${String(addressed)} addressed`,
+            // Counted separately from findings: a review that did not run
+            // found nothing BECAUSE it never looked, and a header that folds
+            // the two together would report an unreviewed change as a clean one.
+            ...incomplete === 0
+              ? []
+              : [`${String(incomplete)} review${incomplete === 1 ? '' : 's'} did not complete`],
+          ].join(' · ')}
         </span>
       </div>
 
@@ -95,15 +104,27 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
             <span
               className={clsx(
                 css.phaseStatusBadge,
-                review.verdict === 'approved' ? css.badgeDone : css.badgeActive,
+                review.incomplete !== undefined
+                  ? css.badgeModified
+                  : review.verdict === 'approved' ? css.badgeDone : css.badgeActive,
               )}
             >
-              {review.verdict === 'approved' ? 'approved' : 'changes requested'}
+              {review.incomplete !== undefined
+                ? 'did not complete'
+                : review.verdict === 'approved' ? 'approved' : 'changes requested'}
             </span>
           </div>
 
+          {/* A review that never reached a verdict carries no findings, and so
+              lands in the same branch as one that found nothing — but it says
+              why in its own words instead. Rendering it as "nothing found"
+              would present an unreviewed change as a clean one. */}
           {review.findings.length === 0
-            ? <p className={css.sectionText}>Nothing found.</p>
+            ? (
+              <p className={review.incomplete === undefined ? css.sectionText : css.reviewIncomplete}>
+                {review.incomplete ?? 'Nothing found.'}
+              </p>
+            )
             : (
               <ul className={css.checklist}>
                 {review.findings.map((finding) => {

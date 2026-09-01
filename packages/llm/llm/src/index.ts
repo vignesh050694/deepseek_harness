@@ -15,6 +15,7 @@ import type {
   LlmModelContext,
   LlmModelDiscoveryRequest,
   LlmModelInfo,
+  LlmModelRates,
   LlmResolvedModelInfo,
   LlmProviderInfo,
   ModelModality,
@@ -663,6 +664,15 @@ export class LlmRuntime extends Service {
         'INVALID_MODEL_MAX_TOKENS',
       )
     }
+    const rates = validRates(resolved.rates)
+      ? resolved.rates
+      : undefined
+    if (resolved.rates !== undefined && rates === undefined) {
+      throw new LlmError(
+        `adapter returned invalid rate metadata for provider "${provider}" model "${model}"`,
+        'INVALID_MODEL_RATES',
+      )
+    }
     const info: LlmResolvedModelInfo = {
       provider,
       id: model,
@@ -671,6 +681,14 @@ export class LlmRuntime extends Service {
       ...inputModalities === undefined ? {} : { inputModalities },
       ...context === undefined ? {} : { context: { contextWindow: context.contextWindow } },
       ...defaultMaxTokens === undefined ? {} : { defaultMaxTokens },
+      ...rates === undefined ? {} : {
+        rates: {
+          input: rates.input,
+          output: rates.output,
+          ...rates.cacheRead === undefined ? {} : { cacheRead: rates.cacheRead },
+          ...rates.cacheWrite === undefined ? {} : { cacheWrite: rates.cacheWrite },
+        },
+      },
     }
     const reasoning = resolved.reasoning
     if (reasoning === undefined) return info
@@ -925,6 +943,23 @@ export class LlmRuntime extends Service {
       () => this.adapterStream(options, prepared),
     )
   }
+}
+
+/**
+ * Whether an adapter's reported rates are usable as money.
+ *
+ * A price is refused rather than repaired: a negative or non-finite rate would
+ * become a spend figure somebody bills against, and there is no safe guess at
+ * what it was meant to be. Zero passes — a genuinely free route exists — and an
+ * adapter with nothing to say omits the field entirely instead.
+ * @param rates - what the adapter reported, if anything.
+ * @returns true when every stated price is a finite, non-negative number.
+ */
+function validRates(rates: LlmModelRates | undefined): rates is LlmModelRates {
+  if (rates === undefined) return false
+  const stated = [rates.input, rates.output, rates.cacheRead, rates.cacheWrite]
+  return stated.every(rate => rate === undefined || (Number.isFinite(rate) && rate >= 0))
+    && Number.isFinite(rates.input) && Number.isFinite(rates.output)
 }
 
 /** Convert one adapter throw into the stream protocol's terminal outcome. */

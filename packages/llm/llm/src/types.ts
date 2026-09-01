@@ -270,6 +270,26 @@ export interface LlmModelReasoningInfo {
   defaultEffort?: ReasoningEffortId
 }
 
+/**
+ * Provider-published USD price per MILLION tokens for one exact model route.
+ *
+ * Reported, never derived: an adapter states only what its own catalog
+ * discloses, and omits the field entirely for a route it cannot price. A
+ * surface that shows spend needs the difference between "this cost nothing"
+ * and "nobody knows what this cost", and a plausible invented rate is the one
+ * outcome worse than an admitted gap.
+ */
+export interface LlmModelRates {
+  /** Price per million uncached input tokens. */
+  input: number
+  /** Price per million generated tokens. */
+  output: number
+  /** Price per million input tokens served from the provider's cache, when it prices them apart. */
+  cacheRead?: number
+  /** Price per million input tokens written to that cache, when it prices them apart. */
+  cacheWrite?: number
+}
+
 /** Exact-route model metadata resolved by its owning adapter. */
 export interface LlmResolvedModelInfo extends LlmModelInfo {
   /** Provider-owned context capacity when known. */
@@ -278,6 +298,8 @@ export interface LlmResolvedModelInfo extends LlmModelInfo {
   defaultMaxTokens?: number
   /** Adapter-owned selectable reasoning levels when exposed. */
   reasoning?: LlmModelReasoningInfo
+  /** Provider-published rates for this route, absent when the adapter cannot price it. */
+  rates?: LlmModelRates
 }
 
 /**

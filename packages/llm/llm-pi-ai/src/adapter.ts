@@ -173,6 +173,30 @@ function reasoningInfo(
   }
 }
 
+/**
+ * The catalog's published price for one model, as the harness reports rates.
+ *
+ * pi-ai gives every model a `cost` record and fills an undescribed one with
+ * zeros, so an all-zero record is "the catalog knows nothing about this route",
+ * not "this route is free". Reporting those zeros would turn an unknown spend
+ * into a confident $0.00 on somebody's cost page, so they are omitted and the
+ * route reads as unpriced instead.
+ * @param model - the resolved catalog model.
+ * @returns the `rates` field, or an empty object for a route the catalog does not price.
+ */
+function rateInfo(model: Model<Api>): Pick<LlmResolvedModelInfo, 'rates'> | Record<string, never> {
+  const { input, output, cacheRead, cacheWrite } = model.cost
+  if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) return {}
+  return {
+    rates: {
+      input,
+      output,
+      ...cacheRead === 0 ? {} : { cacheRead },
+      ...cacheWrite === 0 ? {} : { cacheWrite },
+    },
+  }
+}
+
 /** Merge deployment headers while removing case-insensitive attribution collisions. */
 function requestHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> {
   const attribution = attributionHeaders()
@@ -274,6 +298,7 @@ export class PiAiAdapter extends LlmAdapter {
         context: { contextWindow: resolvedModel.contextWindow },
         ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
         ...reasoningInfo(resolvedModel, defaultLevel),
+        ...rateInfo(resolvedModel),
       }
     })
   }

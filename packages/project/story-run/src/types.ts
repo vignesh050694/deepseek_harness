@@ -247,6 +247,17 @@ export interface StoryReview {
   readonly findings: readonly StoryReviewFinding[]
   /** Its verdict on the change as a whole. */
   readonly verdict: 'approved' | 'changes-requested'
+  /**
+   * Why this review never reached a verdict, absent when it did.
+   *
+   * A reviewer whose request the provider refused, whose deadline passed, or
+   * whose answer was cut off at the output ceiling judged nothing. It is
+   * recorded with the reason and no findings rather than as an approval (it
+   * approved nothing) or as a defect (it found nothing): the change is
+   * unreviewed by this pass, and a reader is owed that fact plainly instead of
+   * a fabricated finding for a fix pass to chase.
+   */
+  readonly incomplete?: string
   /** Epoch milliseconds the review was recorded. */
   readonly completedAt: number
 }
@@ -384,10 +395,24 @@ export interface StartStoryRunResult {
 
 /** USD per million tokens for one model. */
 export interface ModelRate {
-  /** Rate for input tokens, per million. */
+  /** Rate for uncached input tokens, per million. */
   readonly input: number
   /** Rate for generated tokens, per million. */
   readonly output: number
+  /**
+   * Rate for input served from the provider's cache, per million. Absent
+   * where the provider does not price cached input apart from fresh input,
+   * which is then what it is billed at.
+   */
+  readonly cacheRead?: number
+  /** Rate for input written to that cache, per million; absent means the input rate. */
+  readonly cacheWrite?: number
+  /**
+   * Where the rate came from: the provider's own catalogue, or a
+   * `modelPricing` entry this deployment stated. A reader who sees a figure
+   * they did not expect needs to know which of the two to go and change.
+   */
+  readonly source: 'catalogue' | 'configured'
 }
 
 /** Response payload carrying the deployment's configured rates. */

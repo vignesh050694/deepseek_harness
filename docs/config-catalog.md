@@ -2324,6 +2324,19 @@ export interface Config {
   maxQuestionsPerRound?: number
   /** Ceiling on coding passes, counting the first. */
   maxCodingPasses?: number
+  /**
+   * The lowest finding severity that sends work back for another coding pass.
+   * `blocker` fixes only what makes the change wrong; `minor` fixes everything
+   * the reviews raise, bounded by `maxCodingPasses`.
+   */
+  fixSeverity?: 'blocker' | 'major' | 'minor'
+  /**
+   * Whether a finished run pushes its branch and opens a pull request. Off by
+   * default: pushing is the one step that leaves the sandbox and becomes
+   * visible to everyone with access to the repository, so a deployment says so
+   * explicitly.
+   */
+  openPullRequest?: boolean
   /** Absolute directory on every sandbox that run checkouts are created under. */
   sandboxRoot?: string
   /** Directory on the harness machine each run's agents are given as their cwd. */
@@ -2356,6 +2369,24 @@ export interface Config {
   adversarialBrief?: string
   /** Maximum output tokens for the clarification request. */
   clarifyMaxTokens?: number
+  /**
+   * Maximum output tokens one phase agent may spend on a single message
+   * (default 16384).
+   *
+   * Stated rather than left to the provider, which otherwise sizes every
+   * request at the model's full output capacity. A gateway that bills per
+   * request reserves that whole capacity against the account balance for as
+   * long as the request is in flight, so an unstated ceiling makes each phase
+   * reserve tens of dollars' worth of headroom it will never use and can have
+   * its requests refused for funds that were only ever committed, not spent.
+   * The ceiling applies per message, not per phase: an agent still takes as
+   * many steps as the work needs. Raise it for a deployment whose agents write
+   * very large files in one step; a message that reaches the ceiling ends its
+   * turn, and the run says so.
+   */
+  agentMaxTokens?: number
+  /** Deadline for one clarification request. */
+  clarifyTimeoutMs?: number
   /** Deadline for the clone that provisions a checkout. */
   cloneTimeoutMs?: number
   /** Deadline for one ordinary sandbox command. */
@@ -2368,10 +2399,32 @@ export interface Config {
   maxDiffBytes?: number
   /** Ceiling on a run's own activity log. */
   maxEvents?: number
+  /** Ceiling on the output tail stored beside one command line. */
+  maxCommandOutputBytes?: number
+  /**
+   * USD per MILLION tokens, keyed by model id, OVERRIDING what the provider's
+   * own catalogue publishes for that model.
+   *
+   * Rates are read from the adapter by default, so this is for the cases the
+   * catalogue cannot know: a negotiated price, a gateway markup, or a model the
+   * catalogue does not price at all. A model neither priced here nor by its
+   * adapter shows its tokens and no cost, because an invented price is worse
+   * than a missing one.
+   */
+  modelPricing?: Record<string, {
+    /** USD per million uncached input tokens. */
+    input: number
+    /** USD per million output tokens, reasoning tokens included at the same rate. */
+    output: number
+    /** USD per million cached input tokens; omitted bills them at `input`. */
+    cacheRead?: number
+    /** USD per million tokens written to the cache; omitted bills them at `input`. */
+    cacheWrite?: number
+  }>
 }
 ```
 
-Source: [`packages/project/story-run/src/index.ts:120`](../packages/project/story-run/src/index.ts)
+Source: [`packages/project/story-run/src/index.ts:122`](../packages/project/story-run/src/index.ts)
 
 <a id="deepseek-aidsh-subagent-acp"></a>
 
