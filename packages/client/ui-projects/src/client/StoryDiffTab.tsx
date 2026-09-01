@@ -30,7 +30,7 @@ export function StoryDiffTab({ run }: StoryDiffTabProps) {
   if (files.length === 0) {
     return (
       <div className={css.tabContent}>
-        <WorkingStrip run={run} label="Writing the code" />
+        <WorkingStrip run={run} />
         <div className={css.emptyDiff}>
           {run === undefined
             ? 'This story has no run yet.'

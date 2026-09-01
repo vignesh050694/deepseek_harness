@@ -115,7 +115,7 @@ export function StoryClarifyTab({ run, onAnswer }: StoryClarifyTabProps) {
 
   return (
     <div className={css.tabContent}>
-      <WorkingStrip run={run} label="Deciding what to ask" />
+      <WorkingStrip run={run} />
 
       {open !== undefined && (
         <>

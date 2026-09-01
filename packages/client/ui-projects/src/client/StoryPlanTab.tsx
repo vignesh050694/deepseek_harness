@@ -43,7 +43,7 @@ export function StoryPlanTab({ run }: StoryPlanTabProps) {
   if (plan === undefined) {
     return (
       <div className={css.tabContent}>
-        <WorkingStrip run={run} label="Planning against the repository" />
+        <WorkingStrip run={run} />
         <p className={css.sectionText}>{waitingText(run)}</p>
       </div>
     )

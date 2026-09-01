@@ -102,6 +102,12 @@ export function StoryTerminalTab({ run }: StoryTerminalTabProps) {
                     {`[exit code: ${String(event.exitCode)}]`}
                   </div>
                 )}
+                {event.kind === 'command' && event.exitCode === undefined && (
+                  <div className={css.tmExit}>
+                    <span className={css.tmLiveDot} />
+                    {' running…'}
+                  </div>
+                )}
               </div>
             ))}
           {live && (

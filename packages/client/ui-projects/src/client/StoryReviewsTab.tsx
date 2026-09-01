@@ -32,7 +32,7 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
   if (reviews.length === 0) {
     return (
       <div className={css.tabContent}>
-        <WorkingStrip run={run} label="Reviewing the change" />
+        <WorkingStrip run={run} />
         <p className={css.sectionText}>
           {run === undefined
             ? 'This story has no run yet.'
@@ -46,7 +46,7 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
 
   return (
     <div className={css.tabContent}>
-      <WorkingStrip run={run} label="Reviewing the change" />
+      <WorkingStrip run={run} />
       {reviews.map(review => (
         <section key={`${review.kind}-${String(review.pass)}`} className={css.phaseCard}>
           <div className={css.phaseCardHeader}>

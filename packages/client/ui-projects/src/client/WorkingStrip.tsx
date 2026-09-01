@@ -17,16 +17,19 @@ import css from './StoryWorkspace.module.css'
 export interface WorkingStripProps {
   /** The run being watched, absent before one is started. */
   run: StoryRun | undefined
-  /** What this tab says the phase is doing, when it wants to be specific. */
-  label?: string
 }
 
 /**
  * The live-work strip, or nothing when no phase is in flight.
- * @param props - the run and an optional tab-specific label.
+ *
+ * It names the phase the run is actually in, never the tab it is rendered in.
+ * A per-tab label was worse than no label: the Reviews tab announced
+ * "Reviewing the change" while the run was still coding, which is not a
+ * cosmetic slip but a false statement about what the machine is doing.
+ * @param props - the run to report on.
  * @returns the strip, or null when the run is at rest.
  */
-export function WorkingStrip({ run, label }: WorkingStripProps) {
+export function WorkingStrip({ run }: WorkingStripProps) {
   const working = isWorking(run)
   const startedAt = run === undefined ? 0 : phaseStartedAt(run)
   const [now, setNow] = useState(() => Date.now())
@@ -44,7 +47,7 @@ export function WorkingStrip({ run, label }: WorkingStripProps) {
   return (
     <div className={css.workingStrip}>
       <span className={css.workingDot} />
-      <span className={css.workingLabel}>{label ?? PHASE_NAME[run.phase]}</span>
+      <span className={css.workingLabel}>{PHASE_NAME[run.phase]}</span>
       <span>— running now</span>
       <span className={css.workingElapsed}>{humanElapsed(now - startedAt)}</span>
     </div>

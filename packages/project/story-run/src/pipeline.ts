@@ -734,9 +734,17 @@ export class StoryRunPipeline {
             // for the minutes an agent spends in the checkout. The write is
             // deliberately not awaited: a tool call must not wait on the run's
             // durable store, and a lost line costs a log entry, not the work.
-            (command, exitCode, output) => {
-              void this.record(run.id, 'command', command, exitCode, tail(output, this.config.maxCommandOutputBytes))
-                .catch(() => undefined)
+            (command) => {
+              // Appended immediately so the Terminal shows the command while it
+              // runs; the seq it lands on is what the completion fills in.
+              const appended = this.record(run.id, 'command', command).catch(() => undefined)
+              return (exitCode, output) => {
+                void appended
+                  .then(seq => seq === undefined
+                    ? undefined
+                    : this.settleCommand(run.id, seq, exitCode, tail(output, this.config.maxCommandOutputBytes)))
+                  .catch(() => undefined)
+              }
             },
           ))
         },
@@ -885,6 +893,28 @@ export class StoryRunPipeline {
   }
 
   /**
+   * Fill in how an already-appended command ended.
+   * @param runId - the run holding the line.
+   * @param seq - the line to complete, as {@link record} returned it.
+   * @param exitCode - the command's exit status.
+   * @param output - the bounded tail of what it printed.
+   * @returns after the update is durable.
+   */
+  private async settleCommand(
+    runId: StoryRunId,
+    seq: number,
+    exitCode: number,
+    output: string,
+  ): Promise<void> {
+    await this.store.mutate(runId, current => ({
+      ...current,
+      events: current.events.map(event => event.seq === seq
+        ? { ...event, exitCode, ...output.length === 0 ? {} : { output } }
+        : event),
+    }))
+  }
+
+  /**
    * Append one line, optionally carrying a command's exit status and the tail
    * of what it printed.
    * @param runId - the run to append to.
@@ -892,7 +922,7 @@ export class StoryRunPipeline {
    * @param text - the line itself.
    * @param exitCode - exit status, for a `command` line.
    * @param output - bounded combined output, for a `command` line.
-   * @returns after the append is durable.
+   * @returns the seq the line landed on, so a later call can complete it.
    */
   private async record(
     runId: StoryRunId,
@@ -900,7 +930,8 @@ export class StoryRunPipeline {
     text: string,
     exitCode?: number,
     output?: string,
-  ): Promise<void> {
+  ): Promise<number> {
+    let appended = 0
     await this.store.mutate(runId, (current) => {
       const event: StoryRunEvent = {
         seq: (current.events.at(-1)?.seq ?? 0) + 1,
@@ -911,6 +942,7 @@ export class StoryRunPipeline {
         ...exitCode === undefined ? {} : { exitCode },
         ...output === undefined || output.length === 0 ? {} : { output },
       }
+      appended = event.seq
       const events = [...current.events, event]
       return {
         ...current,
@@ -919,6 +951,7 @@ export class StoryRunPipeline {
           : events,
       }
     })
+    return appended
   }
 
   /**

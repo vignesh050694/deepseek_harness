@@ -68,7 +68,15 @@ interface CommandValue {
  * The agent's own session log already holds every call, but that log is not
  * what a story surface reads — the run's activity is.
  */
-export type SandboxCommandReporter = (command: string, exitCode: number, output: string) => void
+export type SandboxCommandReporter = (command: string) => SandboxCommandSettled
+
+/**
+ * Told how one reported command ended. Split from the start so a surface can
+ * show a command WHILE it runs: a long one that only appeared on completion is
+ * indistinguishable from a stalled agent, which is exactly what a reader
+ * watching a slow coding phase concludes.
+ */
+export type SandboxCommandSettled = (exitCode: number, output: string) => void
 
 /**
  * Build the run-scoped shell tool for one phase agent.
@@ -76,7 +84,7 @@ export type SandboxCommandReporter = (command: string, exitCode: number, output:
  * @param repository - `owner/name` of the checkout, for the model-facing description.
  * @param workBranch - the branch the run works on, for the same description.
  * @param budget - capture and deadline budgets for one command.
- * @param report - told about each completed command; failures inside it are the caller's.
+ * @param report - told when each command starts, and answers with a callback told how it ended.
  * @returns the tool definition to register on the agent's scoped catalog.
  */
 export function createSandboxBashTool(
@@ -135,6 +143,7 @@ export function createSandboxBashTool(
         )
       }
       const { connection } = await ctx.remoteHosts.connect(target)
+      const settled = report?.(args.command)
       const outcome = await runSandboxCommand(
         connection,
         args.command,
@@ -148,8 +157,7 @@ export function createSandboxBashTool(
         },
       )
       const exitCode = outcome.exitCode ?? -1
-      report?.(
-        args.command,
+      settled?.(
         exitCode,
         [outcome.stdout, outcome.stderr].filter(part => part.trim().length > 0).join('\n'),
       )
