@@ -10,7 +10,7 @@ import { IconFolderOpen16, IconPlusOutline16 } from '@deepseek-ai/dsh-client-ui-
 import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { Project } from '@deepseek-ai/dsh-project-management/client'
 import type { createProjectsPageStore, ProjectsPageState } from './page-store.ts'
-import type { ProjectsPageInjected, ProjectView } from './slots.ts'
+import type { ProjectsPageInjected, ProjectView, StoryRunView } from './slots.ts'
 import { ProjectCard } from './ProjectCard.tsx'
 import { CreateProjectModal } from './CreateProjectModal.tsx'
 import { ProjectStoryBoard } from './ProjectStoryBoard.tsx'
@@ -31,6 +31,7 @@ export type ProjectsPageProps =
   & PropsLocale<'projects'>
   & {
     useProjects: <T>(selector: (view: ProjectView) => T) => T
+    useStoryRuns: <T>(selector: (view: StoryRunView) => T) => T
   }
 
 export function ProjectsPage({
@@ -39,7 +40,6 @@ export function ProjectsPage({
   onCreate,
   onDelete,
   onCreateStory,
-  onUpdateStoryStatus,
   onDeleteStory,
   onLoad,
   onGithubStatus,
@@ -49,8 +49,12 @@ export function ProjectsPage({
   onGithubStartDeviceFlow,
   onGithubPollDeviceFlow,
   onGithubDisconnect,
-  onGithubCreatePullRequest,
+  onStartStoryRun,
+  onAnswerClarification,
+  onCancelStoryRun,
+  onOpenStoryRuns,
   useProjects,
+  useStoryRuns,
   t,
 }: ProjectsPageProps) {
   const modalOpen = useStore((s: ProjectsPageState) => s.modalOpen)
@@ -60,11 +64,19 @@ export function ProjectsPage({
   const createStoryModalOpen = useStore((s: ProjectsPageState) => s.createStoryModalOpen)
   const activeTab = useStore((s: ProjectsPageState) => s.activeTab)
   const view = useProjects(v => v)
+  const runView = useStoryRuns(v => v)
 
   // Seed list on mount
   useEffect(() => {
     onLoad()
   }, [onLoad])
+
+  // Follow the open project's runs. The controller polls only while a run is
+  // advancing, so pointing it at a project is not a standing cost.
+  useEffect(() => {
+    if (activeProjectId === null) return
+    onOpenStoryRuns(activeProjectId)
+  }, [activeProjectId, onOpenStoryRuns])
 
   // Route other Cadence Factory sections
   if (activeTab === 'agents') {
@@ -100,12 +112,19 @@ export function ProjectsPage({
       <StoryWorkspace
         project={activeProject}
         story={activeStory}
+        run={runView.runs[activeStory.id]}
         activeTab={activeStoryTab}
         onSelectTab={(tab) => { actions.setActiveStoryTab(tab) }}
         onBack={() => { actions.selectStory(null) }}
-        onUpdateStoryStatus={onUpdateStoryStatus}
-        {...onGithubConnectToken !== undefined ? { onGithubConnectToken } : {}}
-        onGithubCreatePullRequest={onGithubCreatePullRequest}
+        onStartRun={async () => await onStartStoryRun(activeProject.id, activeStory.id)}
+        onCancelRun={async runId => await onCancelStoryRun(runId)}
+        onAnswer={async (round, answers) => {
+          const run = runView.runs[activeStory.id]
+          if (run === undefined) {
+            return { ok: false, error: { code: 'NO_RUN', message: 'This story has no run to answer' } }
+          }
+          return await onAnswerClarification({ runId: run.id, round, answers })
+        }}
       />
     )
   }
@@ -121,10 +140,10 @@ export function ProjectsPage({
         onOpenModal={() => { actions.openCreateStoryModal() }}
         onCloseModal={() => { actions.closeCreateStoryModal() }}
         onCreateStory={onCreateStory}
-        onUpdateStoryStatus={onUpdateStoryStatus}
         onDeleteStory={onDeleteStory}
         onGithubBranches={onGithubBranches}
-        onGithubCreatePullRequest={onGithubCreatePullRequest}
+        runs={runView.runs}
+        onStartRun={async storyId => await onStartStoryRun(activeProject.id, storyId)}
         t={t}
       />
     )

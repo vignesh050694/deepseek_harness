@@ -684,7 +684,7 @@ export interface GithubEndpoints {
 }
 ```
 
-Source: [`packages/github/github/src/index.ts:84`](../packages/github/github/src/index.ts)
+Source: [`packages/github/github/src/index.ts:108`](../packages/github/github/src/index.ts)
 
 <a id="deepseek-aidsh-goal"></a>
 
@@ -1484,6 +1484,19 @@ export interface Config {
 ```
 
 Source: [`packages/workspace/project-info/src/index.ts:48`](../packages/workspace/project-info/src/index.ts)
+
+<a id="deepseek-aidsh-project-management"></a>
+
+## `@deepseek-ai/dsh-project-management`
+
+Requires: `storageDomain`
+
+```ts config-catalog
+/** Deployment configuration for project management. */
+export interface Config {}
+```
+
+Source: [`packages/project/project-management/src/index.ts:46`](../packages/project/project-management/src/index.ts)
 
 <a id="deepseek-aidsh-project-memory-llm"></a>
 
@@ -2290,6 +2303,69 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 ```
 
 Source: [`packages/storage/storage-sqlite/src/index.ts:24`](../packages/storage/storage-sqlite/src/index.ts)
+
+<a id="deepseek-aidsh-story-run"></a>
+
+## `@deepseek-ai/dsh-story-run`
+
+Requires: `storageDomain` · `projects` · `github` · `remoteHosts` · `agents` · `llm`
+
+```ts config-catalog
+/**
+ * Deployment configuration for the story-run pipeline. Every field is a
+ * deployment's choice: how many times a model may come back with questions,
+ * which machine directory runs are created under, which route the phases use,
+ * and what each phase is asked to weigh.
+ */
+export interface Config {
+  /** Ceiling on clarification exchanges before planning begins regardless. */
+  maxClarificationRounds?: number
+  /** Ceiling on questions one round may ask. */
+  maxQuestionsPerRound?: number
+  /** Ceiling on coding passes, counting the first. */
+  maxCodingPasses?: number
+  /** Absolute directory on every sandbox that run checkouts are created under. */
+  sandboxRoot?: string
+  /** Directory on the harness machine each run's agents are given as their cwd. */
+  localScratchRoot?: string
+  /** Agent preset every phase agent mounts. */
+  agentPreset?: string
+  /** LLM provider route for the phase agents and the clarification request. */
+  provider: string
+  /** Model on that provider. */
+  model: string
+  /** `user.name` stamped on a run's commits. */
+  committerName?: string
+  /** `user.email` stamped on a run's commits. */
+  committerEmail?: string
+  /** Brief for the clarification request. */
+  clarifyBrief?: string
+  /** Brief for the planning agent. */
+  planBrief?: string
+  /** Brief for the coding agent. */
+  codeBrief?: string
+  /** Brief for the correctness review. */
+  reviewBrief?: string
+  /** Brief for the adversarial review. */
+  adversarialBrief?: string
+  /** Maximum output tokens for the clarification request. */
+  clarifyMaxTokens?: number
+  /** Deadline for the clone that provisions a checkout. */
+  cloneTimeoutMs?: number
+  /** Deadline for one ordinary sandbox command. */
+  commandTimeoutMs?: number
+  /** Deadline for one phase agent's whole turn. */
+  agentTimeoutMs?: number
+  /** Per-stream capture budget for one sandbox command. */
+  maxOutputBytes?: number
+  /** Ceiling on the stored diff. */
+  maxDiffBytes?: number
+  /** Ceiling on a run's own activity log. */
+  maxEvents?: number
+}
+```
+
+Source: [`packages/project/story-run/src/index.ts:119`](../packages/project/story-run/src/index.ts)
 
 <a id="deepseek-aidsh-subagent-acp"></a>
 
@@ -3337,6 +3413,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-model-selection` ([`packages/client/ui-model-selection/src/index.ts`](../packages/client/ui-model-selection/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-permission-presets` ([`packages/client/ui-permission-presets/src/index.ts`](../packages/client/ui-permission-presets/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-plan` ([`packages/client/ui-plan/src/index.ts`](../packages/client/ui-plan/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-projects` ([`packages/client/ui-projects/src/index.ts`](../packages/client/ui-projects/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-remote-host` ([`packages/client/ui-remote-host/src/index.ts`](../packages/client/ui-remote-host/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings` ([`packages/client/ui-settings/src/index.ts`](../packages/client/ui-settings/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-settings-general` ([`packages/client/ui-settings-general/src/index.ts`](../packages/client/ui-settings-general/src/index.ts))

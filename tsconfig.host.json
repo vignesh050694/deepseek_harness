@@ -178,6 +178,7 @@
     { "path": "./packages/goal/command-goal" },
     { "path": "./packages/user-story/user-story" },
     { "path": "./packages/project/project-management" },
+    { "path": "./packages/project/story-run" },
     { "path": "./packages/github/github" },
     { "path": "./packages/remote-host/remote-host" },
     { "path": "./packages/remote-host/bash-remote" },

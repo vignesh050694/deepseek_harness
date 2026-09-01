@@ -1,11 +1,17 @@
 /**
- * ProjectStoryBoard component: full Kanban Story Board with Module filtering,
- * advanced 4-way dependency precedence engine (FS, SS Hand-in-Hand, FF, SF),
- * and autonomous execution pipeline.
+ * ProjectStoryBoard: the Kanban story board, with module filtering and the
+ * 4-way dependency precedence engine (FS, SS Hand-in-Hand, FF, SF) that
+ * decides which stories are eligible to run.
+ *
+ * The board does not advance a story. A story moves because the host's
+ * pipeline advanced its run and mirrored the phase onto the card, so the one
+ * pipeline verb here is starting a run for a story whose prerequisites are
+ * satisfied.
+ *
  * @module @deepseek-ai/dsh-client-ui-projects/ProjectStoryBoard
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import clsx from 'clsx'
 import {
   IconBranchOutline16, IconChevronLeftOutline14, IconFolderOpen16,
@@ -14,18 +20,11 @@ import {
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   CreateStoryRequest, DeleteStoryRequest, DependencyType, Project, ProjectStory, StoryStatus,
-  UpdateStoryStatusRequest,
 } from '@deepseek-ai/dsh-project-management/client'
-import type { AddStoryResult, RemoveStoryResult, UpdateStoryResult } from './slots.ts'
+import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
+import type { AddStoryResult, RemoveStoryResult, StoryRunActionResult } from './slots.ts'
 import type { ProjectsKey } from './locales.ts'
 import { CreateStoryModal } from './CreateStoryModal.tsx'
-import {
-  buildDynamicDiff,
-  buildDynamicPlan,
-  extractStoryCode,
-  type DiffFile,
-  type DiffLine,
-} from './story-execution-engine.ts'
 import css from './ProjectStoryBoard.module.css'
 
 export interface ProjectStoryBoardProps {
@@ -36,17 +35,12 @@ export interface ProjectStoryBoardProps {
   onOpenModal: () => void
   onCloseModal: () => void
   onCreateStory: (request: CreateStoryRequest) => Promise<AddStoryResult>
-  onUpdateStoryStatus: (request: UpdateStoryStatusRequest) => Promise<UpdateStoryResult>
   onDeleteStory: (request: DeleteStoryRequest) => Promise<RemoveStoryResult>
   onGithubBranches: (fullName: string) => Promise<RemoteResult<{ branches: readonly string[] }>>
-  onGithubCreatePullRequest?: (request: {
-    fullName: string
-    title: string
-    body?: string
-    branch: string
-    baseBranch?: string
-    files?: readonly { path: string; content: string }[]
-  }) => Promise<RemoteResult<{ ok: boolean; prUrl?: string; prNumber?: number; message?: string }>>
+  /** The newest run of each story, keyed by story id. */
+  runs: Readonly<Record<string, StoryRun>>
+  /** Starts a run for one story. */
+  onStartRun: (storyId: string) => Promise<StoryRunActionResult>
   t: (key: ProjectsKey, params?: Record<string, string | number>) => string
 }
 
@@ -64,6 +58,38 @@ const COLUMNS: ColumnDef[] = [
   { key: 'deploying', labelKey: 'board.col.deploying', color: '#22d3ee' },
   { key: 'done', labelKey: 'board.col.done', color: '#34d399' },
 ]
+
+/** What a card says it is doing, read from the run rather than from the column. */
+function describeStoryState(
+  story: ProjectStory,
+  run: StoryRun | undefined,
+  depCheck: DependencyCheckResult,
+): string {
+  if (depCheck.blocked) {
+    return depCheck.type === 'start_to_start'
+      ? 'Hand-in-Hand (waiting for start)'
+      : 'Paused (waiting for prerequisite)'
+  }
+  if (run === undefined) return story.status === 'done' ? 'Completed' : 'Not started'
+  switch (run.phase) {
+    case 'provisioning':
+      return 'Cloning into sandbox'
+    case 'clarifying':
+      return 'Waiting on your answers'
+    case 'planning':
+      return 'Planning against the repository'
+    case 'coding':
+      return 'Writing code in the sandbox'
+    case 'reviewing':
+      return 'Under review'
+    case 'done':
+      return 'Completed'
+    case 'failed':
+      return `Stopped — ${run.failure?.message ?? 'no reason recorded'}`
+    default:
+      return story.status
+  }
+}
 
 interface DependencyCheckResult {
   blocked: boolean
@@ -83,10 +109,10 @@ export function ProjectStoryBoard({
   onOpenModal,
   onCloseModal,
   onCreateStory,
-  onUpdateStoryStatus,
   onDeleteStory,
   onGithubBranches,
-  onGithubCreatePullRequest,
+  runs,
+  onStartRun,
   t,
 }: ProjectStoryBoardProps) {
   const stories = project.stories ?? []
@@ -188,8 +214,9 @@ export function ProjectStoryBoard({
         }
       }
 
-      if (type === 'start_to_finish') {
-        // Trigger Handoff: Cannot finish until prereq starts
+      // Trigger Handoff, the one relationship left after the three above
+      // returned: cannot finish until the prerequisite starts.
+      {
         if ((story.status === 'testing' || story.status === 'deploying') && prereq.status === 'backlog') {
           return {
             blocked: true,
@@ -215,61 +242,19 @@ export function ProjectStoryBoard({
     return { blocked: false, type }
   }
 
-  // Autonomous execution pipeline with 4-way dependency checking
-  useEffect(() => {
-    const activeStories = stories.filter(s => s.status !== 'done')
-    if (activeStories.length === 0) return
+  // Starting a run is the board's only pipeline verb: the host advances a run
+  // and mirrors each phase onto the card, so nothing here moves a story.
+  const [starting, setStarting] = useState<string | undefined>(undefined)
+  const [runError, setRunError] = useState<string | undefined>(undefined)
 
-    const timers: ReturnType<typeof setTimeout>[] = []
-    for (const story of activeStories) {
-      const depCheck = checkStoryDependency(story)
-      if (depCheck.blocked) {
-        // Story waits until its precedence condition is satisfied
-        continue
-      }
+  const handleStartRun = async (storyId: string) => {
+    setStarting(storyId)
+    setRunError(undefined)
+    const result = await onStartRun(storyId)
+    setStarting(undefined)
+    if (!result.ok) setRunError(result.error.message)
+  }
 
-      if (story.status === 'backlog') {
-        timers.push(setTimeout(() => {
-          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'planning' })
-        }, 1200))
-      } else if (story.status === 'planning') {
-        timers.push(setTimeout(() => {
-          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'coding' })
-        }, 1800))
-      } else if (story.status === 'coding') {
-        timers.push(setTimeout(() => {
-          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'testing' })
-        }, 2200))
-      } else if (story.status === 'testing') {
-        timers.push(setTimeout(() => {
-          if (onGithubCreatePullRequest && story.repository && story.branch) {
-            const plan = buildDynamicPlan(story)
-            const diffs = buildDynamicDiff(story, plan)
-            const files = diffs.map((f: DiffFile) => ({
-              path: f.path,
-              content: f.diffLines.map((l: DiffLine) => l.content).join('\n'),
-            }))
-            void onGithubCreatePullRequest({
-              fullName: story.repository,
-              title: story.title,
-              branch: story.branch,
-              baseBranch: story.baseBranch || 'main',
-              files,
-            })
-          }
-          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'deploying' })
-        }, 2200))
-      } else if (story.status === 'deploying') {
-        timers.push(setTimeout(() => {
-          void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'done' })
-        }, 1800))
-      }
-    }
-
-    return () => {
-      for (const timer of timers) clearTimeout(timer)
-    }
-  }, [stories, project.id, onUpdateStoryStatus, onGithubCreatePullRequest])
 
   const byColumn = useMemo(() => {
     const map: Record<StoryStatus, ProjectStory[]> = {
@@ -349,7 +334,7 @@ export function ProjectStoryBoard({
           </span>
           <button
             type="button"
-            onClick={() => setSelectedModuleFilter('all')}
+            onClick={() => { setSelectedModuleFilter('all') }}
             style={{
               background: selectedModuleFilter === 'all' ? '#2563eb' : '#1e222e',
               color: selectedModuleFilter === 'all' ? '#ffffff' : '#cbd5e1',
@@ -370,7 +355,7 @@ export function ProjectStoryBoard({
               <button
                 key={modName}
                 type="button"
-                onClick={() => setSelectedModuleFilter(modName)}
+                onClick={() => { setSelectedModuleFilter(modName) }}
                 style={{
                   background: isSelected ? '#2563eb' : '#1e222e',
                   color: isSelected ? '#ffffff' : '#cbd5e1',
@@ -408,6 +393,10 @@ export function ProjectStoryBoard({
       </div>
 
       {/* Kanban Board Columns */}
+      {runError !== undefined && (
+        <div className={css.runErrorBanner}>{runError}</div>
+      )}
+
       <div className={css.columnsScroll}>
         <div className={css.columnsGrid}>
           {COLUMNS.map((col) => {
@@ -427,7 +416,8 @@ export function ProjectStoryBoard({
                     <div className={css.emptyColumn}>{t('board.noStories')}</div>
                   ) : (
                     colStories.map((story) => {
-                      const storyCode = extractStoryCode(story.title, story.id)
+                      const run = runs[story.id]
+                      const storyCode = `ST-${story.id.slice(0, 6).toUpperCase()}`
                       const displayTitle = story.title.replace(/^\[ST-\d+\]\s*/i, '')
                       const depCheck = checkStoryDependency(story)
 
@@ -513,11 +503,25 @@ export function ProjectStoryBoard({
                                 }}
                               />
                               <span className={css.stageIndicatorText}>
-                                {depCheck.blocked
-                                  ? (depCheck.type === 'start_to_start' ? 'Hand-in-Hand (Waiting for Start)' : 'Paused (Waiting for Prerequisite)')
-                                  : (story.status === 'done' ? 'Completed' : `Executing: ${story.status}`)}
+                                {describeStoryState(story, run, depCheck)}
                               </span>
                             </div>
+
+                            {run === undefined || run.phase === 'done' || run.phase === 'failed'
+                              ? (
+                                <button
+                                  type="button"
+                                  className={css.deleteBtn}
+                                  disabled={depCheck.blocked || starting === story.id}
+                                  onClick={() => { void handleStartRun(story.id) }}
+                                  title={depCheck.blocked
+                                    ? 'Waiting on a prerequisite story'
+                                    : run === undefined ? 'Start a run for this story' : 'Run this story again'}
+                                >
+                                  {starting === story.id ? '…' : '▶'}
+                                </button>
+                              )
+                              : null}
 
                             <button
                               type="button"

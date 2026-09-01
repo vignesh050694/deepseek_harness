@@ -389,3 +389,14 @@
   color: #f87171;
   background: rgba(239, 68, 68, 0.1);
 }
+
+/* A refused run start, shown above the columns where the operator is looking. */
+.runErrorBanner {
+  margin: 0 20px 12px;
+  padding: 10px 14px;
+  border: 1px solid rgba(239, 83, 80, 0.35);
+  border-radius: 8px;
+  background: rgba(239, 83, 80, 0.08);
+  font-size: 13px;
+  color: #ef9a9a;
+}

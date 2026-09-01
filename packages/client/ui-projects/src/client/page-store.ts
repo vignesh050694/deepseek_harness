@@ -15,9 +15,9 @@ export type CadenceTab =
 
 export type StoryTab =
   | 'timeline'
-  | 'chat'
+  | 'clarify'
   | 'plan'
-  | 'subtasks'
+  | 'reviews'
   | 'terminal'
   | 'diff'
 

@@ -339,9 +339,26 @@ The Remote surface is session-less — the configurations are a deployment's, no
 @Remote('test') async test(request: TestRemoteHostRequest): Promise<TestRemoteHostResult>
 
 /**
- * Where one session's shell commands execute. The workspace registry owns
- * the durable answer, so a deployment that composes no registry — every
- * non-web profile — runs everything locally by construction.
+ * Route one session's shell commands to a sandbox directory for as long as
+ * the caller holds the returned disposer. A binding takes precedence over
+ * the session's workspace, which is what lets a caller that owns a checkout
+ * on the machine — a story run's per-story clone — put its own agents there
+ * without a workspace record for a directory this machine does not have.
+ *
+ * Binding the same session again replaces the previous target; the disposer
+ * of a replaced binding no longer removes anything, so a caller that rebinds
+ * keeps only the newest disposer.
+ * @param sessionId - the session whose commands route to this directory.
+ * @param ref - the sandbox and the absolute directory on it.
+ * @returns the disposer that unbinds the session.
+ */
+bindSession(sessionId: SessionId, ref: RemoteExecutionRef): () => void
+
+/**
+ * Where one session's shell commands execute: an explicit binding when the
+ * session has one, otherwise the workspace registry's durable answer. A
+ * deployment that composes no registry and binds nothing — every non-web
+ * profile — runs everything locally by construction.
  * @param session - the calling session, absent for a direct non-agent call.
  * @returns the sandbox to route to, or `undefined` for local execution.
  */
@@ -357,7 +374,7 @@ resolveForSession(session: Session | undefined): RemoteExecutionRef | undefined
 async connect(ref: RemoteExecutionAddress): Promise<{ host: RemoteHost; connection: SshConnection }>
 ```
 
-Types: [Session](session.md)
+Types: [Session](session.md) · [SessionId](core.md)
 
-Source: [`packages/remote-host/remote-host/src/index.ts:304`](../../packages/remote-host/remote-host/src/index.ts)
+Source: [`packages/remote-host/remote-host/src/index.ts:316`](../../packages/remote-host/remote-host/src/index.ts)
 <!-- END GENERATED cordis-surface -->

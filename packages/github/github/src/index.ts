@@ -65,6 +65,25 @@ export type { DeviceFlowFacts, DeviceFlowHandle } from './device.ts'
 export { GithubError } from './runtime.ts'
 export type { GithubErrorCode } from './runtime.ts'
 
+/**
+ * What {@link GithubService.checkoutCredentials} answers with: one
+ * repository's remote facts plus the connected token that reaches it.
+ *
+ * Host-only by construction. It is declared here rather than in `./types`
+ * because that module is the browser's too, and no wire type of this domain
+ * may have a field a token could travel in.
+ */
+export interface GithubCheckoutCredentials {
+  /** The connected access token. */
+  readonly token: string
+  /** `owner/name` identity as GitHub reports it. */
+  readonly fullName: string
+  /** Plain HTTPS clone URL, never token-bearing. */
+  readonly remoteUrl: string
+  /** Default branch as GitHub reports it. */
+  readonly defaultBranch: string
+}
+
 /** Credential reference the connected GitHub token is stored under. */
 export const GITHUB_TOKEN_REF = credentialRef('GITHUB_TOKEN')
 /** OAuth scope default: full repo read/write, enabling private clones. */
@@ -584,6 +603,31 @@ export class GithubService extends TypertRemoteService {
       timeoutMs: this.cloneTimeoutMs,
     })
     return { fullName, path: request.path, branch: repo.defaultBranch }
+  }
+
+  /**
+   * The credential and remote facts a host consumer needs to clone one
+   * repository on a machine THIS process does not own — a sandbox checkout,
+   * where `provision` cannot help because it clones locally.
+   *
+   * Deliberately not a Remote. The result carries the connected token, and the
+   * rule this domain keeps is that the token never leaves the host: a browser
+   * caller gets `provision`, which hands back a path and no credential.
+   * @param fullName - the `owner/name` repository to read.
+   * @returns the token plus that repository's plain remote and default branch.
+   * @throws {@link GithubError} `GITHUB_MISSING_TOKEN` when no account is
+   * connected, or `GITHUB_REPO_NOT_FOUND` when the repository is out of reach.
+   */
+  async checkoutCredentials(fullName: string): Promise<GithubCheckoutCredentials> {
+    const validated = this.validateFullName(fullName)
+    const token = await this.requireToken()
+    const repo = await fetchRepo(token, validated, this.endpoints, this.httpTimeoutMs)
+    return {
+      token,
+      fullName: repo.fullName,
+      remoteUrl: repo.cloneUrl,
+      defaultBranch: repo.defaultBranch,
+    }
   }
 
   /**

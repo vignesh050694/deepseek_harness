@@ -14,9 +14,11 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   GithubDeviceFlowStart, GithubDevicePollResult, GithubDisconnectResult,
 } from '@deepseek-ai/dsh-github/client'
+import type { AnswerClarificationRequest } from '@deepseek-ai/dsh-story-run/client'
 import { ProjectController } from './controller.ts'
+import { StoryRunController } from './story-run-controller.ts'
 import { createProjectsPageStore } from './page-store.ts'
-import type { ProjectRemote, ProjectsInjected, ProjectsPageInjected } from './slots.ts'
+import type { ProjectRemote, ProjectsInjected, ProjectsPageInjected, StoryRunRemote } from './slots.ts'
 import { ProjectsAction } from './ProjectsAction.tsx'
 import { ProjectsPage } from './ProjectsPage.tsx'
 import { en, NS, type ProjectsKey } from './locales.ts'
@@ -24,7 +26,12 @@ import { en, NS, type ProjectsKey } from './locales.ts'
 type PageActions = BoundActions<ReturnType<typeof createProjectsPageStore>>
 
 export { ProjectController } from './controller.ts'
-export type { ProjectsInjected, ProjectsPageInjected, ProjectRemote, ProjectView } from './slots.ts'
+export { StoryRunController, isAdvancing } from './story-run-controller.ts'
+export type { StoryRunView } from './story-run-controller.ts'
+export type {
+  ProjectsInjected, ProjectsPageInjected, ProjectRemote, ProjectView,
+  StoryRunActionResult, StoryRunRemote,
+} from './slots.ts'
 export { ProjectsAction } from './ProjectsAction.tsx'
 export { ProjectsPage } from './ProjectsPage.tsx'
 
@@ -41,8 +48,16 @@ export function apply(ctx: ClientContext): void {
 
   const remoteProjects = (ctx.remote as unknown as { projects?: ProjectRemote }).projects
   const controller = new ProjectController(remoteProjects)
+  // The pipeline is an optional composition: a deployment may serve the
+  // Projects board without it, and every run verb then refuses with NO_REMOTE
+  // rather than the surface failing to mount.
+  const remoteStoryRuns = (ctx.remote as unknown as { storyRuns?: StoryRunRemote }).storyRuns
+  const storyRuns = new StoryRunController(remoteStoryRuns)
   const pageStore = createProjectsPageStore()
-  ctx.effect(() => () => { controller.dispose() }, 'ui-projects: controller')
+  ctx.effect(() => () => {
+    controller.dispose()
+    storyRuns.dispose()
+  }, 'ui-projects: controllers')
 
   const githubStatus = async () => await ctx.remote.github.status()
   const githubRepos = async () => await ctx.remote.github.listRepos()
@@ -81,25 +96,6 @@ export function apply(ctx: ClientContext): void {
     return await gh.disconnect()
   }
 
-  const githubCreatePullRequest = async (request: {
-    fullName: string
-    title: string
-    body?: string
-    branch: string
-    baseBranch?: string
-    files?: readonly { path: string; content: string }[]
-  }) => {
-    const gh = ctx.remote.github as unknown as {
-      createPullRequest: (req: typeof request) => Promise<RemoteResult<{
-        ok: boolean
-        prUrl?: string
-        prNumber?: number
-        message?: string
-      }>>
-    }
-    return await gh.createPullRequest(request)
-  }
-
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action',
     id: 'projects',
@@ -110,7 +106,6 @@ export function apply(ctx: ClientContext): void {
       onCreate: async request => await controller.create(request),
       onDelete: async id => await controller.delete(id),
       onCreateStory: async request => await controller.createStory(request),
-      onUpdateStoryStatus: async request => await controller.updateStoryStatus(request),
       onDeleteStory: async request => await controller.deleteStory(request),
       onLoad: () => { void controller.ensure() },
       onGithubStatus: githubStatus,
@@ -120,8 +115,13 @@ export function apply(ctx: ClientContext): void {
       onGithubStartDeviceFlow: githubStartDeviceFlow,
       onGithubPollDeviceFlow: githubPollDeviceFlow,
       onGithubDisconnect: githubDisconnect,
-      onGithubCreatePullRequest: githubCreatePullRequest,
-      hooks: { projects: controller },
+      onStartStoryRun: async (projectId, storyId, sandboxId) =>
+        await storyRuns.start(projectId, storyId, sandboxId),
+      onAnswerClarification: async (request: AnswerClarificationRequest) =>
+        await storyRuns.answer(request),
+      onCancelStoryRun: async runId => await storyRuns.cancel(runId),
+      onOpenStoryRuns: (projectId: string) => { storyRuns.open(projectId) },
+      hooks: { projects: controller, storyRuns },
     }),
   }, ProjectsAction))
 
@@ -135,7 +135,6 @@ export function apply(ctx: ClientContext): void {
       onCreate: async request => await controller.create(request),
       onDelete: async id => await controller.delete(id),
       onCreateStory: async request => await controller.createStory(request),
-      onUpdateStoryStatus: async request => await controller.updateStoryStatus(request),
       onDeleteStory: async request => await controller.deleteStory(request),
       onLoad: () => { void controller.ensure() },
       onGithubStatus: githubStatus,
@@ -145,8 +144,13 @@ export function apply(ctx: ClientContext): void {
       onGithubStartDeviceFlow: githubStartDeviceFlow,
       onGithubPollDeviceFlow: githubPollDeviceFlow,
       onGithubDisconnect: githubDisconnect,
-      onGithubCreatePullRequest: githubCreatePullRequest,
-      hooks: { projects: controller },
+      onStartStoryRun: async (projectId, storyId, sandboxId) =>
+        await storyRuns.start(projectId, storyId, sandboxId),
+      onAnswerClarification: async (request: AnswerClarificationRequest) =>
+        await storyRuns.answer(request),
+      onCancelStoryRun: async runId => await storyRuns.cancel(runId),
+      onOpenStoryRuns: (projectId: string) => { storyRuns.open(projectId) },
+      hooks: { projects: controller, storyRuns },
     }),
   }, ProjectsPage))
 }

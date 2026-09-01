@@ -1,220 +1,119 @@
 /**
- * StoryTimelineTab: Visual chronological lifecycle graph showing stage progress.
+ * StoryTimelineTab: where a run is, and every line it recorded getting there.
  * @module @deepseek-ai/dsh-client-ui-projects/StoryTimelineTab
  */
 
-import { useMemo } from 'react'
 import clsx from 'clsx'
-import type { ProjectStory, StoryStatus } from '@deepseek-ai/dsh-project-management/client'
-import { buildDynamicPlan } from './story-execution-engine.ts'
+import type { StoryRun, StoryRunPhase } from '@deepseek-ai/dsh-story-run/client'
 import css from './StoryWorkspace.module.css'
 
-interface StoryTimelineTabProps {
-  story: ProjectStory
-  onPromoteStage?: (nextStatus: StoryStatus) => void
+/** Props of the timeline surface. */
+export interface StoryTimelineTabProps {
+  /** The run being followed, absent before one is started. */
+  run: StoryRun | undefined
 }
 
-interface PhaseStep {
-  title: string
-  desc: string
-  status: 'done' | 'active' | 'pending'
+/** The phases in the order a run passes through them. */
+const ORDER: readonly StoryRunPhase[] = [
+  'provisioning',
+  'clarifying',
+  'planning',
+  'coding',
+  'reviewing',
+  'done',
+]
+
+/** What each phase is called on this surface. */
+const LABELS: Readonly<Record<StoryRunPhase, string>> = {
+  provisioning: 'Clone into sandbox',
+  clarifying: 'Clarify the requirement',
+  planning: 'Plan against the repository',
+  coding: 'Write the code',
+  reviewing: 'Review and adversarial review',
+  done: 'Done',
+  failed: 'Stopped',
 }
 
-interface Phase {
-  key: string
-  name: string
-  stage: StoryStatus
-  steps: PhaseStep[]
+/** How far along a run is, for the phase rail. */
+function progressOf(run: StoryRun | undefined): number {
+  if (run === undefined) return -1
+  if (run.phase === 'failed') {
+    const last = run.events.at(-1)?.phase
+    return last === undefined ? 0 : ORDER.indexOf(last)
+  }
+  return ORDER.indexOf(run.phase)
 }
 
-export function StoryTimelineTab({ story }: StoryTimelineTabProps) {
-  const currentStatus = story.status
-  const plan = useMemo(() => buildDynamicPlan(story), [story])
-
-  const phases: Phase[] = useMemo(() => {
-    const mainFile = plan.targetFiles[0]?.path ?? 'main.py'
-    const testFile = plan.targetFiles[1]?.path ?? 'test_main.py'
-
-    return [
-      {
-        key: 'planning',
-        name: `Phase 1: Architecture & Planning (${plan.language})`,
-        stage: 'planning',
-        steps: [
-          {
-            title: 'Repository Structure Indexing',
-            desc: `Scanned target repository for ${plan.language} runtime configurations.`,
-            status: getStepStatus('planning', currentStatus),
-          },
-          {
-            title: 'Implementation Plan Generation',
-            desc: `Drafted architecture for "${mainFile}" and "${testFile}".`,
-            status: getStepStatus('planning', currentStatus),
-          },
-        ],
-      },
-      {
-        key: 'coding',
-        name: 'Phase 2: Code Implementation',
-        stage: 'coding',
-        steps: [
-          {
-            title: 'Branch Checkout & Workspace Staging',
-            desc: `Prepared branch ${plan.branchName} from ${plan.targetBaseBranch} inside sandbox.`,
-            status: getStepStatus('coding', currentStatus),
-          },
-          {
-            title: `Source Code Synthesis: ${mainFile}`,
-            desc: `Implemented logic for: "${story.title}".`,
-            status: getStepStatus('coding', currentStatus),
-          },
-        ],
-      },
-      {
-        key: 'testing',
-        name: 'Phase 3: Testing & Quality Assurance',
-        stage: 'testing',
-        steps: [
-          {
-            title: `Automated Test Execution: ${testFile}`,
-            desc: 'Ran unit test suite validating user inputs and assertions.',
-            status: getStepStatus('testing', currentStatus),
-          },
-          {
-            title: 'Self-Healing & Diagnostic Verification',
-            desc: 'Verified 0 runtime errors and passed acceptance criteria.',
-            status: getStepStatus('testing', currentStatus),
-          },
-        ],
-      },
-      {
-        key: 'deploying',
-        name: 'Phase 4: Release & Deployment',
-        stage: 'deploying',
-        steps: [
-          {
-            title: 'Git Commit & Push to Remote',
-            desc: `Committed changes to GitHub ${story.repository ? `(${story.repository})` : ''}.`,
-            status: getStepStatus('deploying', currentStatus),
-          },
-          {
-            title: 'Pull Request & Pipeline Staging',
-            desc: `Opened Pull Request: ${plan.branchName} → ${plan.targetBaseBranch}.`,
-            status: currentStatus === 'done' ? 'done' : currentStatus === 'deploying' ? 'active' : 'pending',
-          },
-        ],
-      },
-    ]
-  }, [plan, story, currentStatus])
+/**
+ * The timeline tab.
+ * @param props - the run to follow.
+ * @returns the phase rail and the run's activity log.
+ */
+export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
+  const reached = progressOf(run)
 
   return (
     <div className={css.tabContent}>
       <div className={css.timelineHeader}>
-        <div>
-          <h3 className={css.timelineTitle}>Execution Timeline</h3>
-          <p className={css.timelineSubtitle}>
-            Track autonomous agent decisions, lifecycle phases, and sandbox operations.
-          </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
-          {currentStatus === 'done' ? (
-            <span style={{ color: '#34d399', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>✓</span> All Phases Completed
-            </span>
-          ) : (
-            <span style={{ color: '#60a5fa', fontWeight: 600, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>●</span> Auto-Executing: {currentStatus.toUpperCase()}
-            </span>
-          )}
-        </div>
+        <h3 className={css.timelineTitle}>Pipeline</h3>
+        <p className={css.timelineSubtitle}>
+          {run === undefined
+            ? 'No run has been started for this story.'
+            : run.sandbox !== undefined && run.sandbox.workdir.length > 0
+              ? `${run.sandbox.repository} on ${run.sandbox.sandboxName}:${run.sandbox.workdir}`
+              : 'Preparing the sandbox checkout.'}
+        </p>
       </div>
 
-      <div className={css.timelineList}>
-        {phases.map((phase, idx) => {
-          const isPhaseDone = isStagePast(phase.stage, currentStatus)
-          const isPhaseActive = phase.stage === currentStatus
+      <ul className={css.timelineList}>
+        {ORDER.map((phase, index) => (
+          <li key={phase} className={css.timelinePhase}>
+            <span
+              className={clsx(
+                css.phaseDot,
+                index < reached && css.phaseDotDone,
+                index === reached && css.phaseDotActive,
+              )}
+            />
+            <span className={clsx(css.phaseLine, index < reached && css.phaseLineDone)} />
+            <span className={css.phaseName}>{LABELS[phase]}</span>
+          </li>
+        ))}
+      </ul>
 
-          return (
-            <div key={phase.key} className={css.timelinePhase}>
-              <div className={css.phaseIndicator}>
-                <div
+      {run?.failure !== undefined && (
+        <p className={clsx(css.runNotice, css.runFailure)}>
+          {`${LABELS[run.failure.phase]} failed — ${run.failure.message}`}
+        </p>
+      )}
+
+      {run !== undefined && run.events.length > 0 && (
+        <section className={css.planSection}>
+          <div className={css.planHeader}>
+            <h3 className={css.planTitle}>Activity</h3>
+          </div>
+          <ul className={css.stepList}>
+            {[...run.events].reverse().map(event => (
+              <li key={event.seq} className={css.stepItem}>
+                <span
                   className={clsx(
-                    css.phaseDot,
-                    isPhaseDone && css.phaseDotDone,
-                    isPhaseActive && css.phaseDotActive,
+                    css.stepDot,
+                    event.kind === 'phase' && css.stepDotActive,
+                    event.kind === 'error' && css.stepDotDone,
                   )}
-                >
-                  {isPhaseDone ? '✓' : idx + 1}
+                />
+                <div>
+                  <p className={css.stepTitle}>{event.text}</p>
+                  <p className={css.stepTime}>
+                    {`${LABELS[event.phase]} · ${new Date(event.at).toLocaleTimeString()}`}
+                    {event.exitCode === undefined ? '' : ` · exit ${String(event.exitCode)}`}
+                  </p>
                 </div>
-                {idx < phases.length - 1 && (
-                  <div
-                    className={clsx(
-                      css.phaseLine,
-                      isPhaseDone && css.phaseLineDone,
-                    )}
-                  />
-                )}
-              </div>
-
-              <div className={css.phaseCard}>
-                <div className={css.phaseCardHeader}>
-                  <h4 className={css.phaseName}>{phase.name}</h4>
-                  <span
-                    className={clsx(
-                      css.phaseStatusBadge,
-                      isPhaseDone && css.badgeDone,
-                      isPhaseActive && css.badgeActive,
-                    )}
-                  >
-                    {isPhaseDone ? 'Completed' : isPhaseActive ? 'In Progress' : 'Pending'}
-                  </span>
-                </div>
-
-                <div className={css.stepList}>
-                  {phase.steps.map(step => (
-                    <div key={step.title} className={css.stepItem}>
-                      <span
-                        className={clsx(
-                          css.stepDot,
-                          step.status === 'done' && css.stepDotDone,
-                          step.status === 'active' && css.stepDotActive,
-                        )}
-                      />
-                      <div>
-                        <div className={css.stepTitle}>{step.title}</div>
-                        <div className={css.stepDesc}>{step.desc}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )
-        })}
-      </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   )
-}
-
-function stageRank(s: StoryStatus): number {
-  switch (s) {
-    case 'backlog': return 0
-    case 'planning': return 1
-    case 'coding': return 2
-    case 'testing': return 3
-    case 'deploying': return 4
-    case 'done': return 5
-  }
-}
-
-function isStagePast(phaseStage: StoryStatus, current: StoryStatus): boolean {
-  return stageRank(current) > stageRank(phaseStage)
-}
-
-function getStepStatus(phaseStage: StoryStatus, current: StoryStatus): 'done' | 'active' | 'pending' {
-  const pRank = stageRank(phaseStage)
-  const cRank = stageRank(current)
-  if (cRank > pRank) return 'done'
-  if (cRank === pRank) return 'active'
-  return 'pending'
 }

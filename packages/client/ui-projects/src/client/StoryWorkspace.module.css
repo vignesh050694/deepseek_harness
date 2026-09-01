@@ -903,3 +903,114 @@
   color: #64748b;
   font-size: 13px;
 }
+
+/* ── clarification round ───────────────────────────────────────────────── */
+
+.clarifyList {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.clarifyCard {
+  background: #141518;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.clarifyPrompt {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #e8eaed;
+  line-height: 1.5;
+}
+
+.clarifyRationale {
+  margin: 0;
+  font-size: 12px;
+  color: #8b8f96;
+  line-height: 1.5;
+}
+
+.clarifyOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.clarifyOption {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.clarifyOption:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.clarifyOption input {
+  margin-top: 2px;
+  accent-color: #4c8bf5;
+  flex-shrink: 0;
+}
+
+.clarifyOptionLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  color: #d6d9de;
+  line-height: 1.45;
+}
+
+.clarifyOptionDetail {
+  font-size: 12px;
+  color: #8b8f96;
+}
+
+.clarifyError {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(239, 83, 80, 0.35);
+  border-radius: 8px;
+  background: rgba(239, 83, 80, 0.08);
+  font-size: 13px;
+  color: #ef9a9a;
+}
+
+/* ── run status strip ──────────────────────────────────────────────────── */
+
+.runNotice {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: #141518;
+  font-size: 13px;
+  color: #b7bcc4;
+  line-height: 1.5;
+}
+
+.runFailure {
+  border-color: rgba(239, 83, 80, 0.35);
+  background: rgba(239, 83, 80, 0.08);
+  color: #ef9a9a;
+}
+
+.runActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}

@@ -1,9 +1,15 @@
 /**
- * StoryWorkspace: Main multi-tab workspace for a development story in Cadence Factory.
+ * StoryWorkspace: the multi-tab view of one story's run.
+ *
+ * It renders the run and nothing else. The pipeline that advances a run lives
+ * on the host, so this surface has no lifecycle of its own — no timers, no
+ * synthesized phases — and the two verbs it offers are the two decisions a
+ * person owns: start a run, and stop one.
+ *
  * @module @deepseek-ai/dsh-client-ui-projects/StoryWorkspace
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import clsx from 'clsx'
 import {
   IconAgentPresetOutline16,
@@ -14,130 +20,118 @@ import {
   IconNewChatOutline16,
   IconSearchOutline16,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type {
-  Project,
-  ProjectStory,
-  StoryStatus,
-  UpdateStoryStatusRequest,
-} from '@deepseek-ai/dsh-project-management/client'
-import type { UpdateStoryResult } from './slots.ts'
+import type { Project, ProjectStory } from '@deepseek-ai/dsh-project-management/client'
+import type { StoryAnswer, StoryRun, StoryRunPhase } from '@deepseek-ai/dsh-story-run/client'
+import type { StoryRunActionResult } from './slots.ts'
 import type { StoryTab } from './page-store.ts'
 import { StoryTimelineTab } from './StoryTimelineTab.tsx'
-import { StoryChatTab } from './StoryChatTab.tsx'
+import { StoryClarifyTab } from './StoryClarifyTab.tsx'
 import { StoryPlanTab } from './StoryPlanTab.tsx'
-import { StorySubtasksTab } from './StorySubtasksTab.tsx'
+import { StoryReviewsTab } from './StoryReviewsTab.tsx'
 import { StoryTerminalTab } from './StoryTerminalTab.tsx'
 import { StoryDiffTab } from './StoryDiffTab.tsx'
-import { buildDynamicDiff, buildDynamicPlan, extractStoryCode, type DiffFile, type DiffLine } from './story-execution-engine.ts'
 import css from './StoryWorkspace.module.css'
 
+/** Props of the story workspace. */
 export interface StoryWorkspaceProps {
+  /** The project the story belongs to. */
   project: Project
+  /** The story being worked. */
   story: ProjectStory
+  /** The newest run of this story, absent when none was ever started. */
+  run: StoryRun | undefined
+  /** The open tab. */
   activeTab: StoryTab
+  /** Selects a tab. */
   onSelectTab: (tab: StoryTab) => void
+  /** Returns to the board. */
   onBack: () => void
-  onUpdateStoryStatus: (request: UpdateStoryStatusRequest) => Promise<UpdateStoryResult>
-  onGithubConnectToken?: (token: string) => Promise<RemoteResult<unknown>>
-  onGithubCreatePullRequest?: (request: {
-    fullName: string
-    title: string
-    body?: string
-    branch: string
-    baseBranch?: string
-    files?: readonly { path: string; content: string }[]
-  }) => Promise<RemoteResult<{ ok: boolean; prUrl?: string; prNumber?: number; message?: string }>>
+  /** Starts a run for this story. */
+  onStartRun: () => Promise<StoryRunActionResult>
+  /** Stops the running run. */
+  onCancelRun: (runId: string) => Promise<StoryRunActionResult>
+  /** Submits the answers to the open clarification round. */
+  onAnswer: (round: number, answers: readonly StoryAnswer[]) => Promise<StoryRunActionResult>
 }
 
+/** What each phase is called in the header pill. */
+const PHASE_LABELS: Readonly<Record<StoryRunPhase, string>> = {
+  provisioning: 'cloning',
+  clarifying: 'awaiting answers',
+  planning: 'planning',
+  coding: 'coding',
+  reviewing: 'reviewing',
+  done: 'done',
+  failed: 'stopped',
+}
+
+/** The one-line status the workspace opens with. */
+function noticeFor(run: StoryRun | undefined): { text: string; failed: boolean } {
+  if (run === undefined) {
+    return {
+      text: 'No run yet. Starting one clones the repository into your sandbox, then the agent reads '
+        + 'the requirement and asks what it needs before planning.',
+      failed: false,
+    }
+  }
+  if (run.phase === 'failed') {
+    return { text: run.failure?.message ?? 'The run stopped.', failed: true }
+  }
+  if (run.phase === 'clarifying') {
+    return { text: 'The agent is waiting on your answers in the Clarify tab.', failed: false }
+  }
+  if (run.phase === 'done') {
+    const blockers = run.reviews.flatMap(review =>
+      review.findings.filter(finding => finding.severity === 'blocker'))
+    return {
+      text: blockers.length === 0
+        ? 'Both reviews passed. The work is on the run branch in the sandbox; nothing was deployed.'
+        : `Finished with ${String(blockers.length)} blocking finding(s) recorded in Reviews.`,
+      failed: false,
+    }
+  }
+  return { text: `The pipeline is working: ${PHASE_LABELS[run.phase]}.`, failed: false }
+}
+
+/**
+ * The story workspace.
+ * @param props - the story, its run, and the verbs a person owns.
+ * @returns the header, the tab bar, and the active tab.
+ */
 export function StoryWorkspace({
   project,
   story,
+  run,
   activeTab,
   onSelectTab,
   onBack,
-  onUpdateStoryStatus,
-  onGithubConnectToken,
-  onGithubCreatePullRequest,
+  onStartRun,
+  onCancelRun,
+  onAnswer,
 }: StoryWorkspaceProps) {
-  const [userRefinements, setUserRefinements] = useState<string>('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
 
-  const effectiveStory = useMemo<ProjectStory>(() => {
-    if (!userRefinements) return story
-    return {
-      ...story,
-      description: story.description ? `${story.description} ${userRefinements}` : userRefinements,
-    }
-  }, [story, userRefinements])
-
-  // Auto-advance lifecycle inside workspace
-  useEffect(() => {
-    if (story.status === 'done') return
-
-    let timer: ReturnType<typeof setTimeout> | null = null
-    if (story.status === 'backlog') {
-      timer = setTimeout(() => {
-        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'planning' })
-      }, 1200)
-    } else if (story.status === 'planning') {
-      timer = setTimeout(() => {
-        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'coding' })
-      }, 1800)
-    } else if (story.status === 'coding') {
-      timer = setTimeout(() => {
-        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'testing' })
-      }, 2200)
-    } else if (story.status === 'testing') {
-      timer = setTimeout(() => {
-        if (onGithubCreatePullRequest && effectiveStory.repository && effectiveStory.branch) {
-          const plan = buildDynamicPlan(effectiveStory)
-          const diffs = buildDynamicDiff(effectiveStory, plan)
-          const files = diffs.map((f: DiffFile) => ({
-            path: f.path,
-            content: f.diffLines.map((l: DiffLine) => l.content).join('\n'),
-          }))
-          void onGithubCreatePullRequest({
-            fullName: effectiveStory.repository,
-            title: effectiveStory.title,
-            branch: effectiveStory.branch,
-            baseBranch: effectiveStory.baseBranch || 'main',
-            files,
-          })
-        }
-        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'deploying' })
-      }, 2200)
-    } else {
-      timer = setTimeout(() => {
-        void onUpdateStoryStatus({ projectId: project.id, storyId: story.id, status: 'done' })
-      }, 1800)
-    }
-
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [story, effectiveStory, project.id, onUpdateStoryStatus, onGithubCreatePullRequest])
-
-  const handlePromoteStage = async (nextStatus: StoryStatus) => {
-    await onUpdateStoryStatus({
-      projectId: project.id,
-      storyId: story.id,
-      status: nextStatus,
-    })
+  const act = async (operation: () => Promise<StoryRunActionResult>): Promise<void> => {
+    setBusy(true)
+    setError(undefined)
+    const result = await operation()
+    setBusy(false)
+    if (!result.ok) setError(result.error.message)
   }
 
-  const tabs: Array<{ key: StoryTab; label: string; icon: typeof IconBranchOutline16 }> = [
+  const tabs: { key: StoryTab; label: string; icon: typeof IconBranchOutline16 }[] = [
     { key: 'timeline', label: 'Timeline', icon: IconBrowseOutline16 },
-    { key: 'chat', label: 'Chat', icon: IconNewChatOutline16 },
+    { key: 'clarify', label: 'Clarify', icon: IconNewChatOutline16 },
     { key: 'plan', label: 'Plan', icon: IconAgentPresetOutline16 },
-    { key: 'subtasks', label: 'Subtasks', icon: IconAgentPresetOutline16 },
+    { key: 'reviews', label: 'Reviews', icon: IconAgentPresetOutline16 },
     { key: 'terminal', label: 'Terminal', icon: IconSearchOutline16 },
     { key: 'diff', label: 'Diff', icon: IconBranchOutline16 },
   ]
 
-  const storyCode = extractStoryCode(story.title, story.id)
-  const displayTitle = story.title.replace(/^\[ST-\d+\]\s*/i, '')
-  const repoName = story.repository ?? project.repositories[0]?.fullName
-  const prUrl = repoName ? `https://github.com/${repoName}/pulls` : undefined
+  const notice = noticeFor(run)
+  const running = run !== undefined && run.phase !== 'done' && run.phase !== 'failed'
+  const openRound = run?.clarifications.find(round => round.answers === undefined)
 
   return (
     <div className={css.workspace}>
@@ -148,22 +142,36 @@ export function StoryWorkspace({
               <IconChevronLeftOutline14 size={14} />
               <span>Back to Board</span>
             </button>
-            <span className={css.storyIdBadge}>{storyCode}</span>
-            <h1 className={css.storyTitle}>{displayTitle}</h1>
+            <h1 className={css.storyTitle}>{story.title}</h1>
           </div>
 
           <div className={css.topRight}>
-            {prUrl && (
-              <a
-                href={prUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={css.prLinkBtn}
-              >
-                <span>GitHub PRs ↗</span>
-              </a>
-            )}
-            <span className={css.stagePill}>{story.status}</span>
+            <div className={css.runActions}>
+              {run === undefined || !running
+                ? (
+                  <button
+                    type="button"
+                    className={css.approvedBtn}
+                    disabled={busy}
+                    onClick={() => { void act(onStartRun) }}
+                  >
+                    {busy ? 'Starting…' : run === undefined ? 'Start run' : 'Run again'}
+                  </button>
+                )
+                : (
+                  <button
+                    type="button"
+                    className={css.actionBtn}
+                    disabled={busy}
+                    onClick={() => { void act(async () => await onCancelRun(run.id)) }}
+                  >
+                    {busy ? 'Stopping…' : 'Stop run'}
+                  </button>
+                )}
+            </div>
+            <span className={css.stagePill}>
+              {run === undefined ? 'not started' : PHASE_LABELS[run.phase]}
+            </span>
           </div>
         </div>
 
@@ -172,15 +180,20 @@ export function StoryWorkspace({
             <IconFolderOpen16 size={12} />
             <span>{project.name}</span>
           </span>
-          {story.repository && (
+          {story.repository !== undefined && (
             <span className={css.metaBadge}>
               <IconBranchOutline16 size={12} />
               <span>{story.repository}</span>
             </span>
           )}
-          {story.branch && (
+          {run?.sandbox !== undefined && run.sandbox.workBranch.length > 0 && (
             <span className={css.metaBadge}>
-              <span>{story.baseBranch ? `${story.baseBranch} ➔ ` : ''}{story.branch} ➔ main</span>
+              <span>{`${run.sandbox.baseBranch} → ${run.sandbox.workBranch}`}</span>
+            </span>
+          )}
+          {openRound !== undefined && (
+            <span className={css.metaBadge}>
+              <span>{`${String(openRound.questions.length)} question(s) waiting`}</span>
             </span>
           )}
         </div>
@@ -204,37 +217,15 @@ export function StoryWorkspace({
       </header>
 
       <main className={css.mainArea}>
-        {activeTab === 'timeline' && (
-          <StoryTimelineTab
-            story={effectiveStory}
-            onPromoteStage={(next) => { void handlePromoteStage(next) }}
-          />
-        )}
-        {activeTab === 'chat' && (
-          <StoryChatTab
-            story={story}
-            onSendMessage={msg => setUserRefinements(prev => prev ? `${prev} ${msg}` : msg)}
-          />
-        )}
-        {activeTab === 'plan' && (
-          <StoryPlanTab
-            story={effectiveStory}
-            onApprovePlan={(next) => { void handlePromoteStage(next) }}
-          />
-        )}
-        {activeTab === 'subtasks' && (
-          <StorySubtasksTab story={effectiveStory} />
-        )}
-        {activeTab === 'terminal' && (
-          <StoryTerminalTab
-            story={effectiveStory}
-            {...onGithubConnectToken !== undefined ? { onGithubConnectToken } : {}}
-            {...onGithubCreatePullRequest !== undefined ? { onGithubCreatePullRequest } : {}}
-          />
-        )}
-        {activeTab === 'diff' && (
-          <StoryDiffTab project={project} story={effectiveStory} />
-        )}
+        <p className={clsx(css.runNotice, notice.failed && css.runFailure)}>{notice.text}</p>
+        {error !== undefined && <p className={clsx(css.runNotice, css.runFailure)}>{error}</p>}
+
+        {activeTab === 'timeline' && <StoryTimelineTab run={run} />}
+        {activeTab === 'clarify' && <StoryClarifyTab run={run} onAnswer={onAnswer} />}
+        {activeTab === 'plan' && <StoryPlanTab run={run} />}
+        {activeTab === 'reviews' && <StoryReviewsTab run={run} />}
+        {activeTab === 'terminal' && <StoryTerminalTab run={run} />}
+        {activeTab === 'diff' && <StoryDiffTab run={run} />}
       </main>
     </div>
   )

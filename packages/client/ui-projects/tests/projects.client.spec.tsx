@@ -10,7 +10,7 @@ import { ProjectCard } from '../src/client/ProjectCard.tsx'
 import { ProjectsAction } from '../src/client/ProjectsAction.tsx'
 import { ProjectsPage } from '../src/client/ProjectsPage.tsx'
 import type { ProjectsPageState } from '../src/client/page-store.ts'
-import type { ProjectView } from '../src/client/slots.ts'
+import type { ProjectView, StoryRunView } from '../src/client/slots.ts'
 
 afterEach(cleanup)
 
@@ -105,6 +105,11 @@ describe('ProjectsAction (Sidebar trigger)', () => {
     const useStore = mockStore({ open: false })
     const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [sampleProject] })
+    const useStoryRuns = (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {} })
+    const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
+    const onAnswerClarification = vi.fn(async () => ({ ok: true as const }))
+    const onCancelStoryRun = vi.fn(async () => ({ ok: true as const }))
+    const onOpenStoryRuns = vi.fn()
 
     render(
       <ProjectsAction
@@ -113,6 +118,11 @@ describe('ProjectsAction (Sidebar trigger)', () => {
           useStore,
           actions,
           useProjects,
+          useStoryRuns,
+          onStartStoryRun,
+          onAnswerClarification,
+          onCancelStoryRun,
+          onOpenStoryRuns,
           t,
         } as unknown as ComponentProps<typeof ProjectsAction>)}
       />,
@@ -136,11 +146,15 @@ describe('ProjectsPage', () => {
     const useStore = mockStore({ open: true })
     const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [sampleProject] })
+    const useStoryRuns = (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {} })
+    const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
+    const onAnswerClarification = vi.fn(async () => ({ ok: true as const }))
+    const onCancelStoryRun = vi.fn(async () => ({ ok: true as const }))
+    const onOpenStoryRuns = vi.fn()
 
     const onCreate = vi.fn(async () => ({ ok: true as const, value: { project: sampleProject } }))
     const onDelete = vi.fn(async () => ({ ok: true as const }))
     const onCreateStory = vi.fn()
-    const onUpdateStoryStatus = vi.fn()
     const onDeleteStory = vi.fn()
     const onLoad = vi.fn()
     const onGithubStatus = vi.fn(async () => ({
@@ -158,13 +172,17 @@ describe('ProjectsPage', () => {
           onCreate,
           onDelete,
           onCreateStory,
-          onUpdateStoryStatus,
           onDeleteStory,
           onLoad,
           onGithubStatus,
           onGithubRepos,
           onGithubBranches,
           useProjects,
+          useStoryRuns,
+          onStartStoryRun,
+          onAnswerClarification,
+          onCancelStoryRun,
+          onOpenStoryRuns,
           t,
         } as unknown as ComponentProps<typeof ProjectsPage>)}
       />,
@@ -179,11 +197,15 @@ describe('ProjectsPage', () => {
     const useStore = mockStore({ open: true, activeProjectId: 'proj-1', activeStoryId: 'story-1', activeStoryTab: 'timeline' })
     const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [sampleProject] })
+    const useStoryRuns = (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {} })
+    const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
+    const onAnswerClarification = vi.fn(async () => ({ ok: true as const }))
+    const onCancelStoryRun = vi.fn(async () => ({ ok: true as const }))
+    const onOpenStoryRuns = vi.fn()
 
     const onCreate = vi.fn()
     const onDelete = vi.fn()
     const onCreateStory = vi.fn()
-    const onUpdateStoryStatus = vi.fn()
     const onDeleteStory = vi.fn()
     const onLoad = vi.fn()
     const onGithubStatus = vi.fn()
@@ -198,13 +220,17 @@ describe('ProjectsPage', () => {
           onCreate,
           onDelete,
           onCreateStory,
-          onUpdateStoryStatus,
           onDeleteStory,
           onLoad,
           onGithubStatus,
           onGithubRepos,
           onGithubBranches,
           useProjects,
+          useStoryRuns,
+          onStartStoryRun,
+          onAnswerClarification,
+          onCancelStoryRun,
+          onOpenStoryRuns,
           t,
         } as unknown as ComponentProps<typeof ProjectsPage>)}
       />,
@@ -212,7 +238,7 @@ describe('ProjectsPage', () => {
 
     expect(screen.getByText('Implement Auth Flow')).toBeDefined()
     expect(screen.getByText('Timeline')).toBeDefined()
-    expect(screen.getByText('Chat')).toBeDefined()
+    expect(screen.getByText('Clarify')).toBeDefined()
     expect(screen.getByText('Plan')).toBeDefined()
     expect(screen.getByText('Terminal')).toBeDefined()
     expect(screen.getByText('Diff')).toBeDefined()
@@ -223,11 +249,15 @@ describe('ProjectsPage', () => {
     const useStore = mockStore({ open: true })
     const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [] })
+    const useStoryRuns = (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {} })
+    const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
+    const onAnswerClarification = vi.fn(async () => ({ ok: true as const }))
+    const onCancelStoryRun = vi.fn(async () => ({ ok: true as const }))
+    const onOpenStoryRuns = vi.fn()
 
     const onCreate = vi.fn(async () => ({ ok: true as const, value: { project: sampleProject } }))
     const onDelete = vi.fn(async () => ({ ok: true as const }))
     const onCreateStory = vi.fn()
-    const onUpdateStoryStatus = vi.fn()
     const onDeleteStory = vi.fn()
     const onLoad = vi.fn()
     const onGithubStatus = vi.fn(async () => ({
@@ -245,13 +275,17 @@ describe('ProjectsPage', () => {
           onCreate,
           onDelete,
           onCreateStory,
-          onUpdateStoryStatus,
           onDeleteStory,
           onLoad,
           onGithubStatus,
           onGithubRepos,
           onGithubBranches,
           useProjects,
+          useStoryRuns,
+          onStartStoryRun,
+          onAnswerClarification,
+          onCancelStoryRun,
+          onOpenStoryRuns,
           t,
         } as unknown as ComponentProps<typeof ProjectsPage>)}
       />,

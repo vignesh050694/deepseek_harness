@@ -81,6 +81,23 @@
     - id: project-management
       name: '@deepseek-ai/dsh-project-management'
 
+    # The autonomous story pipeline over the project list: clarification
+    # rounds, repository-derived planning, sandbox coding, and the two reviews.
+    # It runs every phase on a machine from the remote-host domain, so it is
+    # mounted beside that row rather than in the base layer.
+    #
+    # The route names itself rather than inheriting the session default, for
+    # the reason `project-memory-llm` does: these are unattended multi-step
+    # runs, and a deployment may want a different model for them than the one
+    # it converses with. Retargeting the product means moving this row.
+    - id: story-run
+      name: '@deepseek-ai/dsh-story-run'
+      config:
+        provider: openrouter
+        model: deepseek/deepseek-v4-flash
+        agentPreset: story
+        sandboxRoot: !!js process.env.SWFT_STORY_RUN_ROOT ?? '/tmp/cadence-runs'
+
     # GitHub connection and repo provisioning behind the Settings surface and
     # the story Develop flow — both web-only consumers.
     # The client id is the feature's opt-in: unset, the Settings section

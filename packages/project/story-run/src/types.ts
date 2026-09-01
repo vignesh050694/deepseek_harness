@@ -1,0 +1,347 @@
+/**
+ * Pure payload vocabulary of the story-run domain: one autonomous run of a
+ * project story, from the clarification questions the model asks through the
+ * plan it derives from the checked-out repository, the code it writes in the
+ * sandbox, and the two reviews that judge the result.
+ *
+ * Free of this package's host-side imports (cordis services, storage-domain,
+ * ssh2), so the same declarations serve the host through `./types` and the
+ * browser through `./client`.
+ *
+ * Nothing here describes WHAT a run produces. Questions, plan steps, file
+ * lists, and findings are all model output recorded verbatim; this module only
+ * states the shape that output is stored and rendered in.
+ *
+ * @module @deepseek-ai/dsh-story-run/types
+ */
+
+import type { Branded } from '@deepseek-ai/dsh-brand'
+
+/**
+ * Identifies one run of one story. Minted per run rather than derived from the
+ * story: a story re-run after a failure gets a second record, and the first
+ * stays readable.
+ */
+export type StoryRunId = Branded<'StoryRunId'>
+
+/**
+ * Where a run currently is.
+ *
+ * `provisioning` clones the repository into the sandbox; `clarifying` is the
+ * only phase that waits on a person; `planning`, `coding`, and `reviewing`
+ * each drive one or more agents against that checkout. `done` and `failed`
+ * are terminal — this pipeline never deploys.
+ */
+export type StoryRunPhase =
+  | 'provisioning'
+  | 'clarifying'
+  | 'planning'
+  | 'coding'
+  | 'reviewing'
+  | 'done'
+  | 'failed'
+
+/** One choice offered for a clarification question. */
+export interface StoryQuestionOption {
+  /** Stable id echoed in the answer; never the label, which the model may reword between rounds. */
+  readonly id: string
+  /** The choice as the person reads it. */
+  readonly label: string
+  /** Extra context for the choice, absent when the label says everything. */
+  readonly detail?: string
+}
+
+/**
+ * How one question is answered, and therefore how it renders: `single` is a
+ * radio group, `multiple` a checkbox group, and `text` a free-text input. The
+ * model picks the control per question, so a question whose answers are
+ * genuinely exclusive never renders as checkboxes.
+ */
+export type StoryQuestionControl =
+  | {
+    readonly kind: 'single'
+    /** The mutually exclusive choices. */
+    readonly options: readonly StoryQuestionOption[]
+  }
+  | {
+    readonly kind: 'multiple'
+    /** The choices, any number of which may be selected. */
+    readonly options: readonly StoryQuestionOption[]
+  }
+  | {
+    readonly kind: 'text'
+    /** Hint rendered inside the empty input, absent when the prompt says enough. */
+    readonly placeholder?: string
+  }
+
+/** One thing the model needs to know before it can plan. */
+export interface StoryQuestion {
+  /** Stable id echoed in the answer. */
+  readonly id: string
+  /** The question as the person reads it. */
+  readonly prompt: string
+  /** Why the answer changes the work, absent when the question is self-explanatory. */
+  readonly rationale?: string
+  /** How the question is answered. */
+  readonly control: StoryQuestionControl
+  /**
+   * Whether a free-text alternative accompanies the choices. Always false for
+   * a `text` control, whose whole answer is already free text.
+   */
+  readonly allowCustom: boolean
+}
+
+/** One person's answer to one question. */
+export interface StoryAnswer {
+  /** The answered question. */
+  readonly questionId: string
+  /** Chosen option ids; empty for a `text` control or an answer given only as custom text. */
+  readonly selected: readonly string[]
+  /** Free text, present for a `text` control and for a custom answer beside the choices. */
+  readonly text?: string
+}
+
+/**
+ * One clarification exchange. A run holds at most the configured number of
+ * these, so a model that keeps asking runs out of rounds rather than the
+ * person running out of patience.
+ */
+export interface ClarificationRound {
+  /** 1-based round number. */
+  readonly round: number
+  /** What the model asked, in the order it asked. */
+  readonly questions: readonly StoryQuestion[]
+  /** What the person answered, absent while the round is still open. */
+  readonly answers?: readonly StoryAnswer[]
+  /** Epoch milliseconds the questions were recorded. */
+  readonly askedAt: number
+  /** Epoch milliseconds the answers were recorded, absent while the round is open. */
+  readonly answeredAt?: number
+}
+
+/** One step of the plan the model derived from the checked-out repository. */
+export interface StoryPlanStep {
+  /** Stable id, referenced by the coding phase's progress notes. */
+  readonly id: string
+  /** What this step does. */
+  readonly title: string
+  /** How it does it, in the model's own words. */
+  readonly detail: string
+  /** Repository-relative paths the step expects to touch. */
+  readonly files: readonly string[]
+}
+
+/** The plan produced from the real repository, before any code is written. */
+export interface StoryPlan {
+  /** One-paragraph statement of the approach. */
+  readonly summary: string
+  /** The ordered steps. */
+  readonly steps: readonly StoryPlanStep[]
+  /** The plan document the planning agent wrote, kept verbatim for the Plan tab. */
+  readonly markdown: string
+  /** Epoch milliseconds the plan was recorded. */
+  readonly producedAt: number
+}
+
+/** Which of the two reviews produced a set of findings. */
+export type StoryReviewKind = 'code-review' | 'adversarial'
+
+/** How much a finding matters. */
+export type StoryFindingSeverity = 'blocker' | 'major' | 'minor'
+
+/** One thing a review objected to. */
+export interface StoryReviewFinding {
+  /** Stable id within its review. */
+  readonly id: string
+  /** How much it matters; only `blocker` forces another coding pass. */
+  readonly severity: StoryFindingSeverity
+  /** Repository-relative path, absent for a finding about the change as a whole. */
+  readonly file?: string
+  /** 1-based line in that file, absent when the finding is not line-anchored. */
+  readonly line?: number
+  /** One sentence naming the defect. */
+  readonly summary: string
+  /** The reasoning and the concrete failure it predicts. */
+  readonly detail: string
+}
+
+/** One completed review pass. */
+export interface StoryReview {
+  /** Which review this was. */
+  readonly kind: StoryReviewKind
+  /** 1-based pass number; a later pass exists only when an earlier one requested changes. */
+  readonly pass: number
+  /** What it found, empty when it found nothing. */
+  readonly findings: readonly StoryReviewFinding[]
+  /** Its verdict on the change as a whole. */
+  readonly verdict: 'approved' | 'changes-requested'
+  /** Epoch milliseconds the review was recorded. */
+  readonly completedAt: number
+}
+
+/**
+ * The checkout one run owns on a sandbox machine. Every field is stamped when
+ * the clone succeeds and never rewritten: a run's work must stay findable at
+ * the path it was written to even after the sandbox configuration is renamed.
+ */
+export interface StoryRunSandbox {
+  /** The remote-host configuration this run's commands route to. */
+  readonly sandboxId: string
+  /** Display label recorded at provisioning time. */
+  readonly sandboxName: string
+  /** Absolute path of the checkout on that machine. */
+  readonly workdir: string
+  /** `owner/name` identity of the cloned repository. */
+  readonly repository: string
+  /** Plain HTTPS remote the working copy was cloned from (never token-bearing). */
+  readonly remoteUrl: string
+  /** Branch the clone started from. */
+  readonly baseBranch: string
+  /** Branch this run's commits land on. */
+  readonly workBranch: string
+}
+
+/** One line of a run's own activity log, distinct from the agents' session logs. */
+export interface StoryRunEvent {
+  /** Monotonic position within the run, from 1. */
+  readonly seq: number
+  /** Epoch milliseconds. */
+  readonly at: number
+  /** The phase in force when it was recorded. */
+  readonly phase: StoryRunPhase
+  /** What kind of line this is; `command` carries an exit code. */
+  readonly kind: 'phase' | 'command' | 'note' | 'error'
+  /** The line itself. */
+  readonly text: string
+  /** Exit status, present only on a `command` line. */
+  readonly exitCode?: number
+}
+
+/** Why a run stopped without finishing. */
+export interface StoryRunFailure {
+  /** Stable classification of the failure. */
+  readonly code: string
+  /** What went wrong, as the operator reads it. */
+  readonly message: string
+  /** The phase in force when it failed. */
+  readonly phase: StoryRunPhase
+  /** Epoch milliseconds. */
+  readonly at: number
+}
+
+/** The sessions a run drove, so a UI can open the real transcript for each phase. */
+export interface StoryRunSessions {
+  /** The planning agent's session. */
+  readonly plan?: string
+  /** The coding agent's session. */
+  readonly code?: string
+  /** The reviewing agent's session. */
+  readonly review?: string
+}
+
+/** Full durable state of one run. */
+export interface StoryRun {
+  /** Stable identity. */
+  readonly id: StoryRunId
+  /** The project the story belongs to. */
+  readonly projectId: string
+  /** The story being run. */
+  readonly storyId: string
+  /** Where the run currently is. */
+  readonly phase: StoryRunPhase
+  /** The checkout this run owns, absent until provisioning succeeds. */
+  readonly sandbox?: StoryRunSandbox
+  /** Every clarification exchange so far, in order. */
+  readonly clarifications: readonly ClarificationRound[]
+  /** The plan, absent until the planning phase completes. */
+  readonly plan?: StoryPlan
+  /** Every completed review, in order. */
+  readonly reviews: readonly StoryReview[]
+  /** Unified diff of the work branch against its base, refreshed as the run progresses. */
+  readonly diff?: string
+  /** The run's own activity log, oldest first and bounded by configuration. */
+  readonly events: readonly StoryRunEvent[]
+  /** The sessions this run drove. */
+  readonly sessions: StoryRunSessions
+  /** Why it stopped, present only in the `failed` phase. */
+  readonly failure?: StoryRunFailure
+  /** Epoch milliseconds the run was created. */
+  readonly startedAt: number
+  /** Epoch milliseconds of the last durable mutation. */
+  readonly updatedAt: number
+}
+
+/** The whole root-scoped run list, in creation order. */
+export interface StoryRunListValue {
+  /** Every run recorded so far, in creation order. */
+  readonly runs: readonly StoryRun[]
+}
+
+/** Request payload to begin a run for one story. */
+export interface StartStoryRunRequest {
+  /** The project the story belongs to. */
+  readonly projectId: string
+  /** The story to run. */
+  readonly storyId: string
+  /**
+   * The sandbox to run in. Omitted uses the deployment's only configured
+   * sandbox, and fails when it has none or more than one — a run must never
+   * silently pick a machine.
+   */
+  readonly sandboxId?: string
+}
+
+/** Response payload from beginning a run. */
+export interface StartStoryRunResult {
+  /** The run as it stands immediately after creation. */
+  readonly run: StoryRun
+}
+
+/** Request payload to read the runs of one project, or every run. */
+export interface ListStoryRunsRequest {
+  /** Restrict to one project; omitted lists every run. */
+  readonly projectId?: string
+}
+
+/** Response payload of a run listing. */
+export type ListStoryRunsResult = StoryRunListValue
+
+/** Request payload to read one run. */
+export interface GetStoryRunRequest {
+  /** The run to read. */
+  readonly runId: string
+}
+
+/** Response payload of a single-run read. */
+export interface GetStoryRunResult {
+  /** The run, absent when no run carries that id. */
+  readonly run?: StoryRun
+}
+
+/** Request payload answering one open clarification round. */
+export interface AnswerClarificationRequest {
+  /** The run whose round is being answered. */
+  readonly runId: string
+  /** The round being answered; a stale number is refused rather than applied to the open round. */
+  readonly round: number
+  /** One answer per question the round asked. */
+  readonly answers: readonly StoryAnswer[]
+}
+
+/** Response payload from answering a round. */
+export interface AnswerClarificationResult {
+  /** The run after the answers were recorded and the pipeline resumed. */
+  readonly run: StoryRun
+}
+
+/** Request payload to stop a run. */
+export interface CancelStoryRunRequest {
+  /** The run to stop. */
+  readonly runId: string
+}
+
+/** Response payload from stopping a run. */
+export interface CancelStoryRunResult {
+  /** The run in its terminal state. */
+  readonly run: StoryRun
+}

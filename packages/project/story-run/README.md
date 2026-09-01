@@ -1,0 +1,71 @@
+# @deepseek-ai/dsh-story-run
+
+The autonomous pipeline behind a project story: one durable run that asks the clarification questions a model decided it needs, derives a plan from the repository it has actually checked out, writes the code in a sandbox, and submits the result to a correctness review and an adversarial review before the story is done. It never deploys.
+
+`ctx.storyRuns` owns the run store and the Remote surface over it (`start`, `list`, `get`, `answer`, `cancel`). The phase machine lives in `StoryRunPipeline`, the sandbox commands in `./src/sandbox.ts`, and each phase's brief in `./src/prompts.ts`.
+
+## Where a run executes
+
+Every run works on a machine configured in the [remote-host domain](../../remote-host/remote-host/README.md), never on the machine hosting the harness. Provisioning clones the story's repository into a directory of the run's own under `sandboxRoot`, and each phase agent's session is bound to that directory through `ctx.remoteHosts.bindSession()` before the agent is created, so the agent's very first command already runs in the checkout. A deployment with no configured sandbox cannot start a run: `start` fails with `STORY_RUN_NO_SANDBOX` rather than falling back to local execution.
+
+Phase agents do not use `ctx.shell`. The pipeline registers their only shell itself — `bash`, built by `createSandboxBashTool()` and mounted on each phase agent's own scoped catalog through `CreateAgentOptions.setup`. It resolves the session's binding and refuses when there is none (`STORY_RUN_SHELL_NOT_ROUTED`), so it has no local arm to fall back to. That is what makes the pipeline correct on every host platform: the shipped Web composition mounts the routing `bash-remote` executor only on Linux and macOS and a LOCAL PowerShell executor in its place on Windows, and a phase agent given the seam's `tool-bash` there would run the run's commands on the operator's own machine.
+
+The same choice removes the file tools question: the agent reads with `cat`/`grep` and writes with a heredoc, because `ctx.fs` resolves on the harness machine and there is no routed filesystem provider yet.
+
+The GitHub token reaches the clone over that connection's stdin and is read into a shell variable. It is never an argument, never written into `.git/config`, and never part of a stored record — `GithubService.checkoutCredentials()`, the host-only accessor this package clones with, is deliberately not a Remote.
+
+## The phases
+
+| Phase | What runs | What ends it |
+| --- | --- | --- |
+| `provisioning` | `git clone` of the base branch into the run's directory, then the work branch | the checkout exists |
+| `clarifying` | one auxiliary model request per round, given the story and the checkout's own tree, README, and recent commits | the model asks nothing, the answers arrive, or `maxClarificationRounds` is spent |
+| `planning` | one agent reading the repository | a plan whose JSON parses |
+| `coding` | one agent implementing the plan, then a commit and a diff read back over SSH | the diff is recorded |
+| `reviewing` | one correctness-review agent and one adversarial-review agent over that diff | no blocking finding, or `maxCodingPasses` is spent |
+| `done` / `failed` | nothing | terminal |
+
+A blocking finding sends the run back to `coding` with the findings as its task, up to `maxCodingPasses`. Findings that survive the last pass are recorded on the run rather than retried.
+
+`clarifying` is the only phase that waits on a person, which is why the machine is re-entrant: `advance()` reads the stored phase and drives forward from it, so a run resumes from its record rather than from a live closure.
+
+## Configuration
+
+`provider` and `model` are required — the route a run's phases take is a deployment's choice, and there is no defensible default. Everything else defaults: `maxClarificationRounds` (2), `maxQuestionsPerRound` (5), `maxCodingPasses` (2), `sandboxRoot` (`/tmp/cadence-runs`), `localScratchRoot` (this machine's temp area), `agentPreset` (`standard`), the committer identity, the five briefs, and the deadline and size budgets.
+
+## Model Experience
+
+### The clarification request
+
+#### What the model sees
+
+`clarifyBrief` (default: {@link DEFAULT_CLARIFY_BRIEF}), the round budget, the story title, requirement, and repository identity, the checkout's own top-level listing, the opening 4000 bytes of its README, and its ten most recent commit subjects — then any earlier round's questions with the answers a person gave them, and finally the JSON contract this package parses.
+
+#### Token effect
+
+One auxiliary request per round, capped at `clarifyMaxTokens` output. Input grows with the checkout's listing and README opening, both read fresh per round, plus the accumulated answers. A model that asks nothing spends one round's request and no more.
+
+#### KV Cache effect
+
+Independent: each round is a fresh single-message request on a route named by `provider`/`model`, sharing no prefix with the phase agents' sessions.
+
+### A phase agent's task
+
+#### What the model sees
+
+The phase's brief (`planBrief`, `codeBrief`, `reviewBrief`, or `adversarialBrief`), the same story block, every answered clarification round, and then what that phase alone needs: nothing further for planning, the approved plan for coding, and the plan summary plus the unified diff for either review. A coding pass that follows a review sees the blocking findings instead of the plan. Repository facts reach the model only through the commands it runs in the checkout: no brief names a language, framework, test runner, or file layout.
+
+#### Token effect
+
+One agent session per phase, each an ordinary multi-step turn whose cost is dominated by the shell output the model reads. A run that goes back for a fix pass pays for the coding phase and both reviews again, bounded by `maxCodingPasses`. The diff both reviews read is capped at `maxDiffBytes` and truncated with a marker past it.
+
+#### KV Cache effect
+
+Append-only within one phase session and independent across phases: each phase creates its own session, so no prefix is shared between planning, coding, and the reviews.
+
+## Known Limitations and Deferred Work
+
+- **No file-editing tool in the checkout.** `ctx.fs` resolves on the harness machine, so a phase agent does every file operation through `bash` — heredocs and `sed` rather than a real editor, which measurably costs code quality on large edits. A routed filesystem provider (an SFTP-backed `FileSystem` over the same SSH pool, mirroring `bash-remote`) is the fix; the `story` preset gains `tool-fs` when it exists.
+- **The browser polls.** `story-run/advanced` is emitted at each phase commit, but it is not yet on the Remote event allowlist, so a surface watching a run re-reads it rather than being pushed to.
+- **A cancelled or failed run leaves its checkout.** `removeCheckout()` exists and nothing calls it: a failed run is usually worth inspecting on the sandbox, and no policy has been decided for when the directory should go.
+- **Acceptance criteria are not carried.** `ProjectStory` has no acceptance-criteria field, so `StoryBrief.acceptanceCriteria` is always empty; the story description is the whole requirement a run sees.

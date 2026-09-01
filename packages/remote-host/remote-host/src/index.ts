@@ -35,7 +35,7 @@ import type {} from '@deepseek-ai/dsh-credentials'
 import type { DomainGlobal } from '@deepseek-ai/dsh-storage-domain'
 // Type-only: resolves ctx.storageDomain for the service inject.
 import type {} from '@deepseek-ai/dsh-storage-domain'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 // Type-only: resolves the optional ctx.workspaceRegistry read below.
 import type {} from '@deepseek-ai/dsh-workspace'
 import { remoteHostDomainSpec } from './spec.ts'
@@ -261,6 +261,18 @@ export interface RemoteExecutionAddress {
   readonly id: string
   /** Display name, for the message a failed routed call reports. */
   readonly name: string
+  /**
+   * Absolute directory on that machine the call starts in, overriding the
+   * configuration's own working directory. Present when the calling session
+   * was bound to a directory of its own through
+   * {@link RemoteHostService.bindSession}; absent inherits the configuration's.
+   *
+   * Spelled with an explicit `undefined` to match the shell seam's own
+   * `ShellRemoteTarget`, which is what a routed call arrives as. That type is
+   * named rather than imported: the two packages keep structurally identical
+   * projections precisely so neither depends on the other.
+   */
+  readonly workdir?: string | undefined
 }
 
 /**
@@ -312,6 +324,7 @@ export class RemoteHostService extends TypertRemoteService {
   private readonly pool: SshConnectionPool
   private readonly connectTimeoutMs: number
   private store?: DomainGlobal<RemoteHostListResult>
+  private readonly boundSessions = new Map<SessionId, RemoteExecutionRef>()
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'remoteHosts')
@@ -504,14 +517,41 @@ export class RemoteHostService extends TypertRemoteService {
   }
 
   /**
-   * Where one session's shell commands execute. The workspace registry owns
-   * the durable answer, so a deployment that composes no registry — every
-   * non-web profile — runs everything locally by construction.
+   * Route one session's shell commands to a sandbox directory for as long as
+   * the caller holds the returned disposer. A binding takes precedence over
+   * the session's workspace, which is what lets a caller that owns a checkout
+   * on the machine — a story run's per-story clone — put its own agents there
+   * without a workspace record for a directory this machine does not have.
+   *
+   * Binding the same session again replaces the previous target; the disposer
+   * of a replaced binding no longer removes anything, so a caller that rebinds
+   * keeps only the newest disposer.
+   * @param sessionId - the session whose commands route to this directory.
+   * @param ref - the sandbox and the absolute directory on it.
+   * @returns the disposer that unbinds the session.
+   */
+  bindSession(sessionId: SessionId, ref: RemoteExecutionRef): () => void {
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; direct return preserves disposer identity
+    return this.ctx.effect(() => {
+      this.boundSessions.set(sessionId, ref)
+      return () => {
+        if (this.boundSessions.get(sessionId) === ref) this.boundSessions.delete(sessionId)
+      }
+    }, 'remoteHosts.bindSession()')
+  }
+
+  /**
+   * Where one session's shell commands execute: an explicit binding when the
+   * session has one, otherwise the workspace registry's durable answer. A
+   * deployment that composes no registry and binds nothing — every non-web
+   * profile — runs everything locally by construction.
    * @param session - the calling session, absent for a direct non-agent call.
    * @returns the sandbox to route to, or `undefined` for local execution.
    */
   resolveForSession(session: Session | undefined): RemoteExecutionRef | undefined {
     if (session === undefined) return undefined
+    const bound = this.boundSessions.get(session.id)
+    if (bound !== undefined) return bound
     const registry = this.ctx.get('workspaceRegistry')
     if (registry === undefined) return undefined
     for (const workspace of registry.list()) {

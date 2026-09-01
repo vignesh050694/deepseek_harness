@@ -1,0 +1,883 @@
+/**
+ * The phase machine one story run advances through.
+ *
+ * It is re-entrant rather than one long function: `advance()` reads the run's
+ * stored phase and drives it forward until the run reaches a phase that waits
+ * on a person (`clarifying`) or a terminal one. That is what lets a run pause
+ * for a clarification round across a process restart and resume from the
+ * durable record instead of a live closure.
+ *
+ * Every phase's content comes from a model reading the real checkout. This
+ * module owns the sequence, the budgets, and the parse; it owns none of the
+ * answers.
+ *
+ * @module @deepseek-ai/dsh-story-run/src/pipeline
+ */
+
+import { mkdir } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import type { Context } from '@deepseek-ai/cordis'
+import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { FinishReason, GenerateOptions } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+// Type-only: resolves ctx.agents, ctx.llm, ctx.github, ctx.remoteHosts, ctx.projects,
+// and the scoped ctx.tools the phase agent's shell registers on.
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-github'
+import type {} from '@deepseek-ai/dsh-remote-host'
+import type {} from '@deepseek-ai/dsh-project-management'
+import type {} from '@deepseek-ai/dsh-tools'
+import type { ProjectStory, StoryStatus } from '@deepseek-ai/dsh-project-management'
+import { RemoteHostId } from '@deepseek-ai/dsh-remote-host'
+import type { RemoteExecutionRef, SshConnection } from '@deepseek-ai/dsh-remote-host'
+import { StoryRunError } from './runtime.ts'
+import {
+  clarificationOutputSchema,
+  planOutputSchema,
+  reviewOutputSchema,
+} from './spec.ts'
+import {
+  blockingFindings,
+  buildClarifyPrompt,
+  buildCodePrompt,
+  buildFixPrompt,
+  buildPlanPrompt,
+  buildReviewPrompt,
+  extractJson,
+} from './prompts.ts'
+import type { RepositoryContext, StoryBrief } from './prompts.ts'
+import {
+  commitWork,
+  joinRemote,
+  pathSegment,
+  provisionCheckout,
+  readDiff,
+  runSandboxCommand,
+} from './sandbox.ts'
+import type { SandboxCommandBudget } from './sandbox.ts'
+import { createSandboxBashTool } from './tool.ts'
+import type {
+  ClarificationRound,
+  StoryFindingSeverity,
+  StoryPlan,
+  StoryQuestion,
+  StoryQuestionControl,
+  StoryQuestionOption,
+  StoryReview,
+  StoryReviewFinding,
+  StoryReviewKind,
+  StoryRun,
+  StoryRunEvent,
+  StoryRunId,
+  StoryRunPhase,
+  StoryRunSandbox,
+} from './types.ts'
+
+/** Every deployment-owned value one run reads, already defaulted. */
+export interface ResolvedStoryRunConfig {
+  /** Ceiling on clarification exchanges before planning begins regardless. */
+  readonly maxClarificationRounds: number
+  /** Ceiling on questions one round may ask. */
+  readonly maxQuestionsPerRound: number
+  /** Ceiling on coding passes, counting the first; further blockers are reported, not retried. */
+  readonly maxCodingPasses: number
+  /** Absolute directory on the sandbox that every run's checkout is created under. */
+  readonly sandboxRoot: string
+  /** Directory on THIS machine each run's agents are given as their cwd. */
+  readonly localScratchRoot: string
+  /** Agent preset every phase agent mounts. */
+  readonly agentPreset: string
+  /** LLM provider route for the phase agents and the clarification request. */
+  readonly provider: string
+  /** Model on that provider. */
+  readonly model: string
+  /** `user.name` stamped on the run's commits. */
+  readonly committerName: string
+  /** `user.email` stamped on the run's commits. */
+  readonly committerEmail: string
+  /** Brief for the clarification request. */
+  readonly clarifyBrief: string
+  /** Brief for the planning agent. */
+  readonly planBrief: string
+  /** Brief for the coding agent. */
+  readonly codeBrief: string
+  /** Brief for the correctness review. */
+  readonly reviewBrief: string
+  /** Brief for the adversarial review. */
+  readonly adversarialBrief: string
+  /** Maximum output tokens for the clarification request. */
+  readonly clarifyMaxTokens: number
+  /** Deadline for the clone that provisions a run's checkout. */
+  readonly cloneTimeoutMs: number
+  /** Deadline for one ordinary sandbox command. */
+  readonly commandTimeoutMs: number
+  /** Deadline for one phase agent's whole turn. */
+  readonly agentTimeoutMs: number
+  /** Per-stream capture budget for one sandbox command. */
+  readonly maxOutputBytes: number
+  /** Ceiling on the stored diff; a larger diff is truncated for the record and the reviews. */
+  readonly maxDiffBytes: number
+  /** Ceiling on a run's own activity log; the oldest lines are dropped past it. */
+  readonly maxEvents: number
+}
+
+/** Durable read/modify access to one run, owned by the service. */
+export interface StoryRunStore {
+  /**
+   * Read one run's current state.
+   * @param runId - the run to read.
+   * @returns the run, or undefined when no run carries that id.
+   */
+  read(runId: StoryRunId): StoryRun | undefined
+  /**
+   * Apply one change to a run and await its durability. Serialized by the
+   * store, so a phase never overwrites a concurrent answer.
+   * @param runId - the run to change.
+   * @param change - pure transformation of the current state.
+   * @returns the stored state after the change.
+   */
+  mutate(runId: StoryRunId, change: (run: StoryRun) => StoryRun): Promise<StoryRun>
+}
+
+/** What the pipeline needs from its host. */
+export interface PipelineDeps {
+  /** Context carrying the agent, llm, github, remote-host, and project services. */
+  readonly ctx: Context
+  /** The deployment's resolved values. */
+  readonly config: ResolvedStoryRunConfig
+  /** Durable access to the run being advanced. */
+  readonly store: StoryRunStore
+}
+
+/**
+ * The board status one run phase puts its story in.
+ * @param phase - the phase the run just reached.
+ * @returns the status to mirror onto the card, or undefined when the phase
+ * leaves the card where the operator last put it.
+ */
+export function storyStatusFor(phase: StoryRunPhase): StoryStatus | undefined {
+  switch (phase) {
+    case 'provisioning':
+    case 'clarifying':
+    case 'planning':
+      return 'planning'
+    case 'coding':
+      return 'coding'
+    case 'reviewing':
+      return 'testing'
+    case 'done':
+      return 'done'
+    case 'failed':
+      // A failed run leaves the card where it was: the run record carries the
+      // failure, and moving the story backwards would erase the operator's own
+      // last placement of it.
+      return undefined
+    default:
+      return undefined
+  }
+}
+
+/** Await the agent's next return to idle, subscribed before the prompt is queued. */
+function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const dispose = ctx.on('agent/status', ({ agent: subject, status }) => {
+      if (subject !== agent || status !== 'idle') return
+      dispose()
+      resolve()
+    })
+  })
+}
+
+/** The text of the last assistant message in a session log. */
+function finalText(events: readonly SessionEvent[]): string {
+  const message = events.findLast(event => event.type === 'assistant/message')
+  if (message?.type !== 'assistant/message') return ''
+  return message.data.message.content
+    .filter(block => block.type === 'text')
+    .map(block => block.text)
+    .join('')
+}
+
+/** Map a terminal finish reason to the error the phase should report. */
+function finishError(finish: FinishReason): Error | undefined {
+  switch (finish.kind) {
+    case 'stop':
+    case 'max-tokens':
+      return undefined
+    case 'error':
+    case 'aborted':
+      return new StoryRunError(finish.failure.message, 'STORY_RUN_AGENT_FAILED')
+    case 'tool-calls':
+      return new StoryRunError(
+        'the clarification request asked for a tool, which this call offers none of',
+        'STORY_RUN_MODEL_OUTPUT_INVALID',
+      )
+    default:
+      return new StoryRunError(
+        `unsupported finish reason "${String((finish as { kind?: unknown }).kind)}"`,
+        'STORY_RUN_AGENT_FAILED',
+      )
+  }
+}
+
+/** The phase machine for one deployment's runs. */
+export class StoryRunPipeline {
+  /**
+   * @param deps - the host services, resolved configuration, and durable store.
+   */
+  constructor(private readonly deps: PipelineDeps) {}
+
+  private get ctx(): Context {
+    return this.deps.ctx
+  }
+
+  private get config(): ResolvedStoryRunConfig {
+    return this.deps.config
+  }
+
+  private get store(): StoryRunStore {
+    return this.deps.store
+  }
+
+  /**
+   * Drive one run forward until it waits on a person or reaches a terminal
+   * phase. Safe to call again on a run already at rest.
+   * @param runId - the run to advance.
+   * @param signal - aborts the run mid-phase; the run is recorded as failed.
+   * @returns after the run reaches a resting phase.
+   */
+  async advance(runId: StoryRunId, signal: AbortSignal): Promise<void> {
+    try {
+      for (;;) {
+        signal.throwIfAborted()
+        const run = this.store.read(runId)
+        if (run === undefined) return
+        if (run.phase === 'done' || run.phase === 'failed') return
+        if (run.phase === 'clarifying' && this.openRound(run) !== undefined) return
+        await this.step(run, signal)
+      }
+    } catch (error) {
+      await this.recordFailure(runId, error)
+    }
+  }
+
+  /** The round still awaiting answers, when one is open. */
+  private openRound(run: StoryRun): ClarificationRound | undefined {
+    return run.clarifications.find(round => round.answers === undefined)
+  }
+
+  /** Run exactly one phase transition. */
+  private async step(run: StoryRun, signal: AbortSignal): Promise<void> {
+    switch (run.phase) {
+      case 'provisioning':
+        await this.provision(run, signal)
+        return
+      case 'clarifying':
+        await this.clarify(run, signal)
+        return
+      case 'planning':
+        await this.plan(run, signal)
+        return
+      case 'coding':
+        await this.code(run, signal)
+        return
+      case 'reviewing':
+        await this.review(run, signal)
+        return
+      case 'done':
+      case 'failed':
+        return
+      default:
+        throw new StoryRunError(`unsupported run phase "${String(run.phase)}"`, 'STORY_RUN_PHASE_CONFLICT')
+    }
+  }
+
+  /** Clone the story's repository into this run's own directory on the sandbox. */
+  private async provision(run: StoryRun, signal: AbortSignal): Promise<void> {
+    const story = await this.requireStory(run)
+    const repository = story.repository
+    if (repository === undefined || repository.length === 0) {
+      throw new StoryRunError(
+        'this story names no repository; choose one on the story before running it',
+        'STORY_RUN_NO_REPOSITORY',
+      )
+    }
+    const sandboxRef = await this.requireSandbox(run)
+    const checkout = await this.ctx.github.checkoutCredentials(repository)
+    const baseBranch = story.baseBranch ?? checkout.defaultBranch
+    const workBranch = story.branch ?? `story/${pathSegment(story.title, run.storyId)}-${run.id.slice(0, 8)}`
+    const workdir = joinRemote(
+      this.config.sandboxRoot,
+      pathSegment(run.projectId, 'project'),
+      `${pathSegment(story.title, 'story')}-${run.id.slice(0, 8)}`,
+    )
+
+    await this.note(run.id, 'phase', `Cloning ${repository}#${baseBranch} into ${sandboxRef.name}:${workdir}`)
+    const { connection } = await this.ctx.remoteHosts.connect(sandboxRef)
+    const head = await provisionCheckout(connection, {
+      workdir,
+      remoteUrl: checkout.remoteUrl,
+      baseBranch,
+      workBranch,
+      token: checkout.token,
+      committerName: this.config.committerName,
+      committerEmail: this.config.committerEmail,
+    }, this.cloneBudget(signal))
+
+    const sandbox: StoryRunSandbox = {
+      sandboxId: sandboxRef.id,
+      sandboxName: sandboxRef.name,
+      workdir,
+      repository,
+      remoteUrl: checkout.remoteUrl,
+      baseBranch,
+      workBranch,
+    }
+    await this.note(run.id, 'note', `Checked out ${workBranch} at ${head}`)
+    await this.store.mutate(run.id, current => ({ ...current, sandbox, phase: 'clarifying' }))
+    await this.publishStatus(run, 'clarifying')
+  }
+
+  /**
+   * Ask one clarification round, or move on. The model decides whether it has
+   * questions at all; an empty answer and an exhausted round budget both go
+   * straight to planning.
+   */
+  private async clarify(run: StoryRun, signal: AbortSignal): Promise<void> {
+    const sandbox = this.requireCheckout(run)
+    if (run.clarifications.length >= this.config.maxClarificationRounds) {
+      await this.enterPlanning(run)
+      return
+    }
+    const story = await this.requireStory(run)
+    const repository = await this.readRepositoryContext(sandbox, signal)
+    const prompt = buildClarifyPrompt(
+      this.config.clarifyBrief,
+      this.briefOf(story, sandbox),
+      repository,
+      run.clarifications,
+      this.config.maxQuestionsPerRound,
+    )
+
+    const questions = await this.askForQuestions(prompt, signal)
+    if (questions.length === 0) {
+      await this.note(run.id, 'note', 'No further clarification needed; planning against the checkout')
+      await this.enterPlanning(run)
+      return
+    }
+
+    const round: ClarificationRound = {
+      round: run.clarifications.length + 1,
+      questions,
+      askedAt: Date.now(),
+    }
+    await this.note(run.id, 'phase', `Clarification round ${String(round.round)}: ${String(questions.length)} question(s)`)
+    await this.store.mutate(run.id, current => ({
+      ...current,
+      phase: 'clarifying',
+      clarifications: [...current.clarifications, round],
+    }))
+  }
+
+  /** One auxiliary model request that returns this round's questions. */
+  private async askForQuestions(prompt: string, signal: AbortSignal): Promise<readonly StoryQuestion[]> {
+    const options: GenerateOptions = {
+      provider: this.config.provider,
+      model: this.config.model,
+      messages: [createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } })],
+      maxTokens: this.config.clarifyMaxTokens,
+      purpose: 'story-clarification',
+      signal,
+    }
+    const assembler = new BlockAssembler()
+    for await (const chunk of this.ctx.llm.stream(options)) {
+      signal.throwIfAborted()
+      assembler.push(chunk)
+    }
+    const terminal = finishError(assembler.finish)
+    if (terminal !== undefined) throw terminal
+    const text = assembler.blocks()
+      .filter(block => block.type === 'text')
+      .map(block => block.text)
+      .join('')
+    const parsed = clarificationOutputSchema.safeParse(extractJson(text))
+    if (!parsed.success) {
+      throw new StoryRunError(
+        `the clarification request did not answer with the agreed JSON: ${parsed.error.message}`,
+        'STORY_RUN_MODEL_OUTPUT_INVALID',
+      )
+    }
+    return parsed.data.questions.map(question => normalizeQuestion(question))
+  }
+
+  /** Derive the plan from the real checkout with one planning agent. */
+  private async plan(run: StoryRun, signal: AbortSignal): Promise<void> {
+    const sandbox = this.requireCheckout(run)
+    const story = await this.requireStory(run)
+    await this.note(run.id, 'phase', 'Planning against the checked-out repository')
+    const prompt = buildPlanPrompt(this.config.planBrief, this.briefOf(story, sandbox), run.clarifications)
+    const outcome = await this.runAgent(run, sandbox, 'plan', prompt, signal)
+    const parsed = planOutputSchema.safeParse(extractJson(outcome.text))
+    if (!parsed.success) {
+      throw new StoryRunError(
+        `the planning agent did not finish with the agreed JSON: ${parsed.error.message}`,
+        'STORY_RUN_MODEL_OUTPUT_INVALID',
+      )
+    }
+    const plan: StoryPlan = {
+      summary: parsed.data.summary,
+      steps: parsed.data.steps,
+      markdown: outcome.text,
+      producedAt: Date.now(),
+    }
+    await this.store.mutate(run.id, current => ({
+      ...current,
+      plan,
+      phase: 'coding',
+      sessions: { ...current.sessions, plan: outcome.sessionId },
+    }))
+    await this.publishStatus(run, 'coding')
+  }
+
+  /** Implement the plan, or fix what the reviews blocked on, then record the diff. */
+  private async code(run: StoryRun, signal: AbortSignal): Promise<void> {
+    const sandbox = this.requireCheckout(run)
+    const story = await this.requireStory(run)
+    const plan = run.plan
+    if (plan === undefined) {
+      throw new StoryRunError('the coding phase was reached with no plan', 'STORY_RUN_PHASE_CONFLICT')
+    }
+    const blockers = blockingFindings(run.reviews)
+    const pass = run.reviews.length === 0 ? 1 : Math.floor(run.reviews.length / 2) + 1
+    const prompt = blockers.length === 0
+      ? buildCodePrompt(this.config.codeBrief, this.briefOf(story, sandbox), run.clarifications, plan)
+      : buildFixPrompt(blockers)
+    await this.note(
+      run.id,
+      'phase',
+      blockers.length === 0
+        ? 'Implementing the plan in the sandbox'
+        : `Fixing ${String(blockers.length)} blocking finding(s), pass ${String(pass)}`,
+    )
+    const outcome = await this.runAgent(run, sandbox, 'code', prompt, signal)
+
+    const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
+    const commit = await commitWork(
+      connection,
+      sandbox.workdir,
+      `${story.title}\n\nStory ${run.storyId}, run ${run.id}.`,
+      this.commandBudget(signal),
+    )
+    await this.record(run.id, 'command', commit.command, commit.exitCode ?? undefined)
+    const diff = await this.readBoundedDiff(connection, sandbox, signal)
+
+    await this.store.mutate(run.id, current => ({
+      ...current,
+      diff,
+      phase: 'reviewing',
+      sessions: { ...current.sessions, code: outcome.sessionId },
+    }))
+    await this.publishStatus(run, 'reviewing')
+  }
+
+  /** Run the correctness review and the adversarial review over the recorded diff. */
+  private async review(run: StoryRun, signal: AbortSignal): Promise<void> {
+    const sandbox = this.requireCheckout(run)
+    const story = await this.requireStory(run)
+    const plan = run.plan
+    if (plan === undefined) {
+      throw new StoryRunError('the review phase was reached with no plan', 'STORY_RUN_PHASE_CONFLICT')
+    }
+    const pass = Math.floor(run.reviews.length / 2) + 1
+    const brief = this.briefOf(story, sandbox)
+    const diff = run.diff ?? ''
+
+    const produced: StoryReview[] = []
+    for (const kind of ['code-review', 'adversarial'] as const) {
+      await this.note(run.id, 'phase', `${kind === 'adversarial' ? 'Adversarial review' : 'Code review'}, pass ${String(pass)}`)
+      const outcome = await this.runAgent(
+        run,
+        sandbox,
+        'review',
+        buildReviewPrompt(this.briefFor(kind), brief, plan, diff),
+        signal,
+      )
+      const parsed = reviewOutputSchema.safeParse(extractJson(outcome.text))
+      if (!parsed.success) {
+        throw new StoryRunError(
+          `the ${kind} agent did not finish with the agreed JSON: ${parsed.error.message}`,
+          'STORY_RUN_MODEL_OUTPUT_INVALID',
+        )
+      }
+      produced.push({
+        kind,
+        pass,
+        findings: parsed.data.findings.map(finding => normalizeFinding(finding)),
+        verdict: parsed.data.verdict,
+        completedAt: Date.now(),
+      })
+    }
+
+    const blockers = produced.flatMap(review => review.findings.filter(finding => finding.severity === 'blocker'))
+    const exhausted = pass >= this.config.maxCodingPasses
+    const nextPhase: StoryRunPhase = blockers.length > 0 && !exhausted ? 'coding' : 'done'
+    if (blockers.length > 0 && exhausted) {
+      await this.note(
+        run.id,
+        'note',
+        `${String(blockers.length)} blocking finding(s) remain after ${String(pass)} pass(es); recorded on the run rather than retried`,
+      )
+    }
+    await this.store.mutate(run.id, current => ({
+      ...current,
+      reviews: [...current.reviews, ...produced],
+      phase: nextPhase,
+    }))
+    await this.publishStatus(run, nextPhase)
+  }
+
+  /** The brief one review kind uses. */
+  private briefFor(kind: StoryReviewKind): string {
+    return kind === 'adversarial' ? this.config.adversarialBrief : this.config.reviewBrief
+  }
+
+  /** Move a run into planning and mirror that onto its story card. */
+  private async enterPlanning(run: StoryRun): Promise<void> {
+    await this.store.mutate(run.id, current => ({ ...current, phase: 'planning' }))
+    await this.publishStatus(run, 'planning')
+  }
+
+  /**
+   * Run one phase agent in the run's sandbox checkout and return its final
+   * answer. The session is bound to the sandbox directory before the agent
+   * exists, so its very first command runs in the checkout rather than in
+   * whatever directory the remote login shell would have chosen.
+   */
+  private async runAgent(
+    run: StoryRun,
+    sandbox: StoryRunSandbox,
+    phase: 'plan' | 'code' | 'review',
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<{ text: string; sessionId: string }> {
+    const sessionId = SessionId(`story-run-${run.id}-${phase}-${randomUUID().slice(0, 8)}`)
+    const cwd = `${this.config.localScratchRoot}/${run.id}`
+    await mkdir(cwd, { recursive: true })
+    const unbind = this.ctx.remoteHosts.bindSession(sessionId, this.address(sandbox))
+    let handle: Awaited<ReturnType<Context['agents']['create']>> | undefined
+    let timer: NodeJS.Timeout | undefined
+    try {
+      handle = await this.ctx.agents.create({
+        sessionId,
+        meta: { cwd, agentPreset: this.config.agentPreset },
+        agentOptions: { provider: this.config.provider, model: this.config.model },
+        signal,
+        // The phase agent's only shell, registered on its own scoped catalog
+        // before the session exists. It reads the binding made above, so the
+        // agent cannot reach anything but this run's checkout — on any host
+        // platform, whatever executor the deployment composed for `ctx.shell`.
+        setup: (agentCtx: Context) => {
+          agentCtx.tools.register(createSandboxBashTool(
+            this.ctx,
+            sandbox.repository,
+            sandbox.workBranch,
+            { maxBytes: this.config.maxOutputBytes, timeoutMs: this.config.commandTimeoutMs },
+          ))
+        },
+      })
+      const agent = handle.agent
+      const idle = waitForIdle(this.ctx, agent)
+      const onAbort = (): void => { agent.cancel({ kind: 'hook', reason: 'story-run: cancelled' }) }
+      signal.addEventListener('abort', onAbort, { once: true })
+      timer = setTimeout(() => {
+        agent.cancel({ kind: 'hook', reason: 'story-run: phase deadline reached' })
+      }, this.config.agentTimeoutMs)
+      timer.unref()
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } }))
+      await idle
+      signal.removeEventListener('abort', onAbort)
+      signal.throwIfAborted()
+      const text = finalText([...agent.session.events])
+      if (text.trim().length === 0) {
+        throw new StoryRunError(`the ${phase} agent produced no answer`, 'STORY_RUN_AGENT_FAILED')
+      }
+      return { text, sessionId }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      await handle?.dispose()
+      unbind()
+    }
+  }
+
+  /** Read what the clarification request is told about the repository. */
+  private async readRepositoryContext(
+    sandbox: StoryRunSandbox,
+    signal: AbortSignal,
+  ): Promise<RepositoryContext> {
+    const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
+    const budget = this.commandBudget(signal)
+    const [tree, readme, commits] = await Promise.all([
+      runSandboxCommand(connection, 'ls -1A', sandbox.workdir, budget),
+      runSandboxCommand(
+        connection,
+        'head -c 4000 README.md 2>/dev/null || head -c 4000 README 2>/dev/null || true',
+        sandbox.workdir,
+        budget,
+      ),
+      runSandboxCommand(connection, 'git log --format=%s -n 10', sandbox.workdir, budget),
+    ])
+    return {
+      tree: tree.exitCode === 0 ? tree.stdout.trim() : '',
+      readme: readme.stdout.trim(),
+      commits: commits.exitCode === 0 ? commits.stdout.trim() : '',
+    }
+  }
+
+  /** Read the run's diff, truncated to the configured budget. */
+  private async readBoundedDiff(
+    connection: SshConnection,
+    sandbox: StoryRunSandbox,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const diff = await readDiff(connection, sandbox.workdir, sandbox.baseBranch, {
+      ...this.commandBudget(signal),
+      maxBytes: this.config.maxDiffBytes,
+    })
+    return diff.length > this.config.maxDiffBytes
+      ? `${diff.slice(0, this.config.maxDiffBytes)}\n… diff truncated at ${String(this.config.maxDiffBytes)} bytes`
+      : diff
+  }
+
+  /** Verify the sandbox is still reachable before a phase commits to it. */
+  private async requireSandbox(run: StoryRun): Promise<{ id: string; name: string }> {
+    const listed = await this.ctx.remoteHosts.list()
+    const stored = run.sandbox
+    if (stored !== undefined) {
+      const match = listed.hosts.find(host => host.id === stored.sandboxId)
+      if (match === undefined) {
+        throw new StoryRunError(
+          `the sandbox "${stored.sandboxName}" this run was started on no longer exists`,
+          'STORY_RUN_NO_SANDBOX',
+        )
+      }
+      return { id: match.id, name: match.name }
+    }
+    throw new StoryRunError('this run has no sandbox recorded', 'STORY_RUN_NO_SANDBOX')
+  }
+
+  /** The routing address for a run's checkout. */
+  private address(sandbox: StoryRunSandbox): RemoteExecutionRef {
+    return {
+      id: RemoteHostId(sandbox.sandboxId),
+      name: sandbox.sandboxName,
+      workdir: sandbox.workdir,
+    }
+  }
+
+  /** The checkout of a run that must already have one. */
+  private requireCheckout(run: StoryRun): StoryRunSandbox {
+    if (run.sandbox === undefined) {
+      throw new StoryRunError('this run has no checkout yet', 'STORY_RUN_PHASE_CONFLICT')
+    }
+    return run.sandbox
+  }
+
+  /** The story a run was started for, read fresh so later edits reach later phases. */
+  private async requireStory(run: StoryRun): Promise<ProjectStory> {
+    const { projects } = await this.ctx.projects.list()
+    const story = projects
+      .find(project => project.id === run.projectId)
+      ?.stories?.find(candidate => candidate.id === run.storyId)
+    if (story === undefined) {
+      throw new StoryRunError(
+        'the story this run was started for no longer exists',
+        'STORY_RUN_STORY_NOT_FOUND',
+      )
+    }
+    return story
+  }
+
+  /** The story fields every phase's prompt opens with. */
+  private briefOf(story: ProjectStory, sandbox: StoryRunSandbox): StoryBrief {
+    return {
+      title: story.title,
+      description: story.description ?? '',
+      acceptanceCriteria: '',
+      repository: sandbox.repository,
+      baseBranch: sandbox.baseBranch,
+    }
+  }
+
+  /** Mirror a run phase onto its story card, ignoring a story that has since gone. */
+  private async publishStatus(run: StoryRun, phase: StoryRunPhase): Promise<void> {
+    const status = storyStatusFor(phase)
+    if (status === undefined) return
+    try {
+      await this.ctx.projects.updateStoryStatus({ projectId: run.projectId, storyId: run.storyId, status })
+    } catch {
+      // The card is a projection of the run, not its authority: a story deleted
+      // mid-run must not fail the run that is still finishing in the sandbox.
+      // Nothing else can reach this catch — updateStoryStatus writes one field.
+    }
+  }
+
+  /** Append one line to a run's activity log. */
+  private async note(runId: StoryRunId, kind: StoryRunEvent['kind'], text: string): Promise<void> {
+    await this.record(runId, kind, text)
+  }
+
+  /** Append one line, optionally carrying a command's exit status. */
+  private async record(
+    runId: StoryRunId,
+    kind: StoryRunEvent['kind'],
+    text: string,
+    exitCode?: number,
+  ): Promise<void> {
+    await this.store.mutate(runId, (current) => {
+      const event: StoryRunEvent = {
+        seq: (current.events.at(-1)?.seq ?? 0) + 1,
+        at: Date.now(),
+        phase: current.phase,
+        kind,
+        text,
+        ...exitCode === undefined ? {} : { exitCode },
+      }
+      const events = [...current.events, event]
+      return {
+        ...current,
+        events: events.length > this.config.maxEvents
+          ? events.slice(events.length - this.config.maxEvents)
+          : events,
+      }
+    })
+  }
+
+  /**
+   * Record why a run stopped and put it in the terminal failed phase. A run
+   * that is ALREADY terminal keeps the cause it has: a cancel records its own
+   * cause and then aborts the driver, so the abort error that arrives after it
+   * must not overwrite the reason a person will read.
+   */
+  private async recordFailure(runId: StoryRunId, error: unknown): Promise<void> {
+    const code = error instanceof StoryRunError ? error.code : 'STORY_RUN_AGENT_FAILED'
+    const message = error instanceof Error ? error.message : String(error)
+    const stored = await this.store.mutate(runId, (current) => {
+      if (current.phase === 'done' || current.phase === 'failed') return current
+      return {
+        ...current,
+        phase: 'failed',
+        failure: { code, message, phase: current.phase, at: Date.now() },
+      }
+    })
+    if (stored.failure?.code === code && stored.failure.message === message) {
+      await this.record(runId, 'error', message)
+    }
+  }
+
+  /** Budget for the clone that provisions a checkout. */
+  private cloneBudget(signal: AbortSignal): SandboxCommandBudget {
+    return { maxBytes: this.config.maxOutputBytes, timeoutMs: this.config.cloneTimeoutMs, signal }
+  }
+
+  /** Budget for one ordinary sandbox command. */
+  private commandBudget(signal: AbortSignal): SandboxCommandBudget {
+    return { maxBytes: this.config.maxOutputBytes, timeoutMs: this.config.commandTimeoutMs, signal }
+  }
+}
+
+/**
+ * One value as JSON parsing produces it: every optional key present and
+ * possibly `undefined`. The stored types omit an absent key instead, which is
+ * what the `normalize*` functions below convert between — the conversion is
+ * real work under `exactOptionalPropertyTypes`, not a cast.
+ */
+type Loose<T> = { [K in keyof T]: T[K] | undefined }
+
+/** Settle one parsed choice into the stored shape. */
+function normalizeOption(option: Loose<StoryQuestionOption>): StoryQuestionOption {
+  return {
+    id: option.id ?? '',
+    label: option.label ?? '',
+    ...option.detail === undefined ? {} : { detail: option.detail },
+  }
+}
+
+/** One answer control as JSON parsing produces it. */
+type LooseControl =
+  | { kind: 'single' | 'multiple'; options: readonly Loose<StoryQuestionOption>[] }
+  | { kind: 'text'; placeholder?: string | undefined }
+
+/** Settle one parsed control into the stored shape. */
+function normalizeControl(control: LooseControl): StoryQuestionControl {
+  if (control.kind === 'text') {
+    return control.placeholder === undefined
+      ? { kind: 'text' }
+      : { kind: 'text', placeholder: control.placeholder }
+  }
+  return { kind: control.kind, options: control.options.map(option => normalizeOption(option)) }
+}
+
+/**
+ * Settle one generated question into the stored shape: absent optional keys are
+ * omitted rather than set to `undefined`, and a `text` control never carries a
+ * custom-answer flag, because its whole answer is already free text.
+ * @param question - the question as parsed from the model's JSON.
+ * @returns the question as it is stored and rendered.
+ */
+export function normalizeQuestion(
+  question: Omit<Loose<StoryQuestion>, 'control'> & { control: LooseControl },
+): StoryQuestion {
+  const control = normalizeControl(question.control)
+  return {
+    id: question.id ?? '',
+    prompt: question.prompt ?? '',
+    control,
+    allowCustom: control.kind === 'text' ? false : question.allowCustom === true,
+    ...question.rationale === undefined ? {} : { rationale: question.rationale },
+  }
+}
+
+/**
+ * Settle one generated finding into the stored shape, for the same reason
+ * {@link normalizeQuestion} exists.
+ * @param finding - the finding as parsed from the model's JSON.
+ * @returns the finding as it is stored and rendered.
+ */
+export function normalizeFinding(finding: Loose<StoryReviewFinding> & {
+  severity: StoryFindingSeverity
+}): StoryReviewFinding {
+  return {
+    id: finding.id ?? '',
+    severity: finding.severity,
+    summary: finding.summary ?? '',
+    detail: finding.detail ?? '',
+    ...finding.file === undefined ? {} : { file: finding.file },
+    ...finding.line === undefined ? {} : { line: finding.line },
+  }
+}
+
+/**
+ * Verify a set of answers covers the round it answers.
+ * @param round - the open round.
+ * @param answers - the submitted answers.
+ * @returns the first problem found, or undefined when the answers are usable.
+ */
+export function validateAnswers(
+  round: ClarificationRound,
+  answers: readonly { questionId: string; selected: readonly string[]; text?: string }[],
+): string | undefined {
+  for (const answer of answers) {
+    const question = round.questions.find(candidate => candidate.id === answer.questionId)
+    if (question === undefined) return `no question "${answer.questionId}" was asked in this round`
+    if (question.control.kind === 'text') continue
+    const ids = new Set(question.control.options.map(option => option.id))
+    const unknown = answer.selected.find(id => !ids.has(id))
+    if (unknown !== undefined) return `"${unknown}" is not an option of question "${question.id}"`
+    if (question.control.kind === 'single' && answer.selected.length > 1) {
+      return `question "${question.id}" accepts one option`
+    }
+  }
+  return undefined
+}
