@@ -7,7 +7,7 @@
    mid-slide. */
 
 .root {
-  --dsh-sidebar-inline-padding: 12px;
+  --dsh-sidebar-inline-padding: 8px;
   display: flex;
   flex-direction: column;
   height: 100%;

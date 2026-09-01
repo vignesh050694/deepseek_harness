@@ -190,7 +190,11 @@ export function AppFrame({
         <CenterColumn>{renderSlot('conversation', {})}</CenterColumn>
         <DetailsColumn>{renderSlot('details', {})}</DetailsColumn>
       </>
-      <div className={css.overlayLayer} data-shell-overlay>
+      <div
+        className={css.overlayLayer}
+        data-shell-overlay
+        style={{ left: `${cols.sidebar}px` }}
+      >
         {renderSlot('shell.overlay', {})}
       </div>
       {/* The collapsed rail is fixed-width: no resize handle while closed. */}

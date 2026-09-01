@@ -1,0 +1,95 @@
+# The `story` agent preset: the composition every phase of an autonomous story
+# run mounts.
+#
+# It is deliberately SMALLER than `standard`, and the omissions are the point.
+#
+# **No filesystem tools.** A story run's repository is checked out on a sandbox
+# machine, and only `ctx.shell` routes there — `ctx.fs` resolves on the machine
+# hosting the harness. Mounting `tool-fs` or `str_replace_editor` here would
+# give the model an editor that silently writes to the WRONG MACHINE. Until a
+# routed filesystem provider exists, every file operation in a run goes through
+# `bash`, which the `bash-remote` executor sends to the run's checkout.
+#
+# **No `agent-instructions`.** It reads workspace instruction files through the
+# same local `ctx.fs`, so behind a routed shell it would describe a directory
+# the model is not working in.
+#
+# **No `ask_user`.** Clarification is owned by the pipeline, which asks its
+# questions between phases and records the answers durably. A tool that blocked
+# mid-phase would wait on a surface that is not watching this session.
+#
+# **No plan mode and no goal tool.** The pipeline owns the sequence: planning is
+# its own phase with its own agent, and the run's objective is the story.
+#
+# What remains is the shell, a todo list for multi-step work, and compaction,
+# which unattended runs need more than conversations do.
+
+# ── identity ────────────────────────────────────────────────────────────────
+
+# `includeRuntimeContext: false` is load-bearing, not tidiness. The harness's
+# runtime-context block states the session's cwd — a scratch directory on the
+# machine hosting the harness, which on Windows reads like
+# `C:/Users/.../Temp/dsh-story-runs/<run>`. A story agent's work is NOT there:
+# it is in a checkout on a Linux sandbox that only `bash` reaches. Left on, the
+# block sends the model chasing a path that does not exist on the machine its
+# commands run on, and it burns the phase on failing `cd`s.
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    includeRuntimeContext: false
+    text: >-
+      You are an autonomous software engineer powered by the {{model}} model, working on one story
+      in a repository checked out on a remote sandbox machine.
+
+      You reach that checkout ONLY through the `bash` tool. Every call starts in the repository
+      root already — do not `cd` to an absolute path from any other context, and ignore any working
+      directory you may have been told about elsewhere; it belongs to a different machine. Run `pwd`
+      and `ls` first if you want to see where you are.
+
+      There is no file-editing tool. Read files with `cat` and `sed -n`, search with `grep`, and
+      write them with a heredoc (`cat > path <<'EOF' … EOF`) or `python3 -`.
+
+      Read the code before you change it, follow the conventions already there, and verify your
+      work with the repository's own build and tests.
+
+# ── shell ───────────────────────────────────────────────────────────────────
+
+# There is deliberately NO shell tool row here, and that is the whole point.
+#
+# A story run's shell is registered by the pipeline itself, per phase agent, on
+# that agent's own scoped catalog: `bash`, bound to the run's checkout on its
+# sandbox. It is not `tool-bash`, because `tool-bash` executes through whatever
+# provider a deployment composed for `ctx.shell` — and only some of those
+# route. The shipped Web composition mounts the routing executor on Linux and
+# macOS and a LOCAL PowerShell executor on Windows, so a story agent given
+# `tool-bash` on a Windows-hosted harness would run the run's commands on the
+# operator's own machine, against a directory that is not the checkout.
+#
+# The pipeline's tool has no local arm to fall back to, so that outcome is not
+# reachable on any platform, and this preset needs no `process.platform` guard.
+
+# ── working memory ──────────────────────────────────────────────────────────
+
+- id: tool-todo
+  name: '@deepseek-ai/dsh-tool-todo'
+
+# ── context ─────────────────────────────────────────────────────────────────
+
+# A coding phase reads a lot of a repository through shell output, so an
+# unattended run reaches the context window sooner than a conversation does.
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    toolResultPruner: true
+  config:
+    - id: compaction-basic
+      name: '@deepseek-ai/dsh-compaction-basic'
+
+    - id: tool-result-pruner
+      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+      config:
+        thresholdChars: 8192
+        headChars: 4096
+        tailChars: 1024

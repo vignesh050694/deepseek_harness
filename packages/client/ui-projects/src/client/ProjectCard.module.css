@@ -1,0 +1,172 @@
+/* ProjectCard Styles */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.card:hover {
+  border-color: var(--dsw-alias-brand-primary, #3964fe);
+  background: var(--dsw-alias-bg-layer-3);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  transform: translateY(-2px);
+}
+
+.topRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.iconWrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-brand-primary, #3964fe);
+  flex-shrink: 0;
+}
+
+.projectIcon {
+  color: var(--dsw-alias-brand-primary, #3964fe);
+}
+
+.titleArea {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.date {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.deleteBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.deleteBtn:hover {
+  background: var(--dsw-alias-state-error-bg, rgba(213, 48, 79, 0.1));
+  color: var(--dsw-alias-state-error-primary, #d5304f);
+}
+
+.deleteConfirmBtn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-state-error-primary, #d5304f);
+  background: var(--dsw-alias-state-error-bg, rgba(213, 48, 79, 0.12));
+  color: var(--dsw-alias-state-error-primary, #d5304f);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.description {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.reposSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.reposHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.reposLabel {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.repoChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.repoChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-3);
+  border: 1px solid var(--dsw-alias-border-l1);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.repoIcon {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.repoText {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.emptyRepos {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+  font-style: italic;
+}

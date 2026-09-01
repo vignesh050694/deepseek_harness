@@ -1,0 +1,3 @@
+name: Story 模式
+description: 自动化 Story 运行所用的 Agent：仅提供路由到沙箱的 Shell、待办清单与上下文压缩，不含本地文件工具。
+order: 5

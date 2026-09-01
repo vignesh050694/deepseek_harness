@@ -25,7 +25,7 @@ import {
   webSnapshotMode,
   type WebScaffold,
 } from './scaffold.ts'
-import { connectFreshWorkspace, conversationContextKey, saveFailureShot } from './support.ts'
+import { connectFreshWorkspace, conversationContextKey, saveFailureShot, seedSessionAuth } from './support.ts'
 
 const MODE = webSnapshotMode()
 const OVERLAY = fileURLToPath(new URL('../../../examples/web-schedule/cordis.yml', import.meta.url))
@@ -234,6 +234,7 @@ describe.skipIf(MODE === 'record')('web e2e: conversational reminders', () => {
       timezoneId: AT_BROWSER_ZONE,
     })
     await page.addInitScript(() => { localStorage.setItem('dsh.locale', 'en') })
+    await seedSessionAuth(page)
     tripwire = watchConsole(page)
     await page.goto(scaffold.baseUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })

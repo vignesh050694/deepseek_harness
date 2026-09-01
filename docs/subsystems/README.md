@@ -14,6 +14,7 @@ One page per subsystem of the DeepSeek Harness: what it is, the data structures 
 | [user-story.md](user-story.md) | the shared user-story list: story records, append-only creation, the storage-domain global, and the client Develop flow |
 | [github.md](github.md) | the GitHub integration: OAuth device-flow connection, the credential-seam token, repo listing, and provisioning a repo as a working copy |
 | [remote-host.md](remote-host.md) | remote sandbox execution: stored SSH configurations, their credentials, the per-session routing decision, and the routed bash executor |
+| [story-run.md](story-run.md) | the Projects surface's two domains: the durable project/story list, and the autonomous run that clarifies, plans, codes in a sandbox, and reviews one story |
 | [commands.md](commands.md) | the human-command registry service: definitions, adapter discovery, direct invocation, results, and parsing views |
 | [session.md](session.md) | the full `SessionEventMap` variant catalog, `TurnTrigger`/`TurnEndReason`, `deriveMessages()`, execution enclosure, and standalone events |
 | [persistence.md](persistence.md) | the durability seam: `SessionPersistence`, JSONL + SQLite backends, `session/flush`, crash recovery, `SessionHeader` |

@@ -21,18 +21,15 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 // Type-only: pulls ctx.locale into this program.
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import { GithubSettingsSection } from './GithubSettingsSection.tsx'
 import { GithubRepoFlow } from './GithubRepoFlow.tsx'
 import { en, NS, type GithubKey } from './locales.ts'
-import type { GithubRepoFlowInjected, GithubSettingsInjected } from './slots.ts'
+import type { GithubRepoFlowInjected } from './slots.ts'
 
-export { GithubSettingsSection } from './GithubSettingsSection.tsx'
-export type { GithubSettingsSectionProps } from './GithubSettingsSection.tsx'
 export { GithubRepoFlow } from './GithubRepoFlow.tsx'
 export type { GithubRepoFlowProps } from './GithubRepoFlow.tsx'
 export { useDeviceFlowPolling } from './device-flow.ts'
 export type { DeviceFlowOutcome, DeviceFlowPolling } from './device-flow.ts'
-export type { GithubRepoFlowInjected, GithubSettingsInjected, GithubRemote } from './slots.ts'
+export type { GithubRepoFlowInjected, GithubRemote } from './slots.ts'
 export { NS } from './locales.ts'
 export type { GithubKey } from './locales.ts'
 
@@ -55,21 +52,8 @@ export function apply(ctx: ClientContext): void {
 
   const t = ctx.locale.bind(NS)
 
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section',
-    id: 'github',
-    order: 60,
-    label: () => t('nav.label'),
-    locale: NS,
-    inject: (): GithubSettingsInjected => ({
-      onStatus: async () => await ctx.remote.github.status(),
-      onStartDeviceFlow: async () => await ctx.remote.github.startDeviceFlow(),
-      onPollDeviceFlow: async () => await ctx.remote.github.pollDeviceFlow(),
-      onConnectToken: async request => await ctx.remote.github.connectToken(request),
-      onDisconnect: async () => await ctx.remote.github.disconnect(),
-      onListRepos: async () => await ctx.remote.github.listRepos(),
-    }),
-  }, GithubSettingsSection))
+  // Settings section removed per UX simplification: authentication and repository selection
+  // are unified directly inside Project creation and sign-in.
 
   const repoFlowInjected = (): GithubRepoFlowInjected => ({
     onStatus: async () => await ctx.remote.github.status(),

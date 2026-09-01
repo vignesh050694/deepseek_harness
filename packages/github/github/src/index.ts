@@ -26,6 +26,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
   DEFAULT_GITHUB_ENDPOINTS,
   fetchAccount,
+  fetchBranches,
   fetchRepo,
   fetchRepos,
   pollAccessToken,
@@ -43,8 +44,12 @@ import type {
   GithubDeviceFlowStart,
   GithubDevicePollResult,
   GithubDisconnectResult,
+  GithubListBranchesRequest,
+  GithubListBranchesResult,
   GithubListReposResult,
   GithubScope,
+  CreateGithubPullRequestRequest,
+  CreateGithubPullRequestResult,
   ProvisionGithubRepoRequest,
   ProvisionGithubRepoResult,
   PullGithubRepoRequest,
@@ -59,6 +64,25 @@ export { DeviceFlowTracker } from './device.ts'
 export type { DeviceFlowFacts, DeviceFlowHandle } from './device.ts'
 export { GithubError } from './runtime.ts'
 export type { GithubErrorCode } from './runtime.ts'
+
+/**
+ * What {@link GithubService.checkoutCredentials} answers with: one
+ * repository's remote facts plus the connected token that reaches it.
+ *
+ * Host-only by construction. It is declared here rather than in `./types`
+ * because that module is the browser's too, and no wire type of this domain
+ * may have a field a token could travel in.
+ */
+export interface GithubCheckoutCredentials {
+  /** The connected access token. */
+  readonly token: string
+  /** `owner/name` identity as GitHub reports it. */
+  readonly fullName: string
+  /** Plain HTTPS clone URL, never token-bearing. */
+  readonly remoteUrl: string
+  /** Default branch as GitHub reports it. */
+  readonly defaultBranch: string
+}
 
 /** Credential reference the connected GitHub token is stored under. */
 export const GITHUB_TOKEN_REF = credentialRef('GITHUB_TOKEN')
@@ -321,6 +345,198 @@ export class GithubService extends TypertRemoteService {
   }
 
   /**
+   * List branches of one repo the connected account can access.
+   * @param request - the repository fullName (e.g. `owner/repo`).
+   * @returns list of branch names.
+   */
+  @Remote('listBranches')
+  async listBranches(request: GithubListBranchesRequest): Promise<GithubListBranchesResult> {
+    const fullName = this.validateFullName(request.fullName)
+    const token = await this.requireToken()
+    const branches = await fetchBranches(token, fullName, this.endpoints, this.httpTimeoutMs)
+    return { branches }
+  }
+
+  /**
+   * Create a Pull Request directly on GitHub, initializing main on empty repos if needed
+   * and committing generated files to the story branch.
+   * @param request - Pull request creation parameters including repo, branches, and files.
+   * @returns Created pull request details with URL and PR number.
+   */
+  @Remote('createPullRequest')
+  async createPullRequest(request: CreateGithubPullRequestRequest): Promise<CreateGithubPullRequestResult> {
+    const fullName = this.validateFullName(request.fullName)
+    const token = await this.requireToken()
+    const baseBranch = request.baseBranch || 'main'
+    const path = fullName.split('/').map(segment => encodeURIComponent(segment)).join('/')
+
+    // 1. Get SHA of base branch. If repo is empty, initialize main with README.md first.
+    let baseSha: string | undefined
+    let authError: string | undefined
+
+    try {
+      const refRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/git/ref/heads/${baseBranch}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+        },
+      })
+      if (refRes.status === 401) {
+        authError = 'GitHub Authentication Error (401 Bad credentials): Your GitHub token has expired or is invalid. Please reconnect your GitHub token in Settings > GitHub integration.'
+      } else if (refRes.status === 403) {
+        authError = `GitHub Permission Error (403 Forbidden): Token does not have write access to ${fullName}. Ensure your token has the "repo" scope.`
+      } else if (refRes.ok) {
+        const refData = (await refRes.json()) as { object?: { sha?: string } }
+        baseSha = refData.object?.sha
+      }
+    } catch {
+      // Ignored, will initialize below
+    }
+
+    if (authError !== undefined) {
+      return { ok: false, message: authError }
+    }
+
+    if (!baseSha) {
+      // Empty repo or baseBranch does not exist: create initial README commit on baseBranch
+      const readmeBase64 = Buffer.from(`# ${fullName.split('/')[1] || 'workspace'}\nRepository initialized by Cadence Factory.\n`).toString('base64')
+      const initRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/contents/README.md`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          message: 'chore: initialize repository with main branch',
+          content: readmeBase64,
+          branch: baseBranch,
+        }),
+      })
+      if (initRes.status === 401) {
+        return { ok: false, message: 'GitHub Authentication Error (401 Bad credentials): Your GitHub token has expired or is invalid. Please reconnect your GitHub token in Settings > GitHub integration.' }
+      }
+      if (initRes.status === 403) {
+        return { ok: false, message: `GitHub Permission Error (403 Forbidden): Token does not have write access to ${fullName}. Ensure your token has the "repo" scope.` }
+      }
+      if (initRes.ok) {
+        const initData = (await initRes.json()) as { commit?: { sha?: string } }
+        baseSha = initData.commit?.sha
+      }
+    }
+
+    if (!baseSha) {
+      return { ok: false, message: `Could not resolve base branch '${baseBranch}'. The repository may be empty or require write permissions to initialize.` }
+    }
+
+    // 2. Create the feature branch if it doesn't exist
+    const branchName = request.branch
+    try {
+      await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/git/refs`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ref: `refs/heads/${branchName}`,
+          sha: baseSha,
+        }),
+      })
+    } catch {
+      // Branch might already exist, continue
+    }
+
+    // 3. Commit any files to the branch
+    if (Array.isArray(request.files) && request.files.length > 0) {
+      const fileList = request.files as readonly { path: string; content: string }[]
+      for (const file of fileList) {
+        let existingFileSha: string | undefined
+        try {
+          const checkRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/contents/${file.path}?ref=${branchName}`, {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/vnd.github+json',
+            },
+          })
+          if (checkRes.ok) {
+            const checkData = (await checkRes.json()) as { sha?: string }
+            existingFileSha = checkData.sha
+          }
+        } catch {
+          // File does not exist yet
+        }
+
+        const fileContentBase64 = Buffer.from(file.content).toString('base64')
+        await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/contents/${file.path}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: `feat(${branchName}): ${request.title}`,
+            content: fileContentBase64,
+            branch: branchName,
+            ...(existingFileSha ? { sha: existingFileSha } : {}),
+          }),
+        })
+      }
+    }
+
+    // 4. Create Pull Request
+    const prRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/pulls`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: request.title,
+        head: branchName,
+        base: baseBranch,
+        body: request.body || `## ${request.title}\n\nAutomated Pull Request generated by Cadence Factory.\n- Feature branch: \`${branchName}\`\n- Merge into: \`${baseBranch}\``,
+      }),
+    })
+
+    if (!prRes.ok) {
+      const errJson = (await prRes.json().catch(() => ({}))) as { message?: string; errors?: readonly { message: string }[] }
+      const errMsg = errJson.errors?.[0]?.message || errJson.message || `HTTP ${prRes.status}`
+      // If PR already exists, try to find it
+      if (errMsg.includes('A pull request already exists') || errMsg.includes('already exists')) {
+        const listPrRes = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/pulls?head=${fullName.split('/')[0]}:${branchName}&state=open`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+        })
+        if (listPrRes.ok) {
+          const listData = (await listPrRes.json()) as readonly { html_url: string; number: number }[]
+          if (listData[0]) {
+            return { ok: true, prUrl: listData[0].html_url, prNumber: listData[0].number }
+          }
+        }
+      }
+      if (errMsg.includes('Resource not accessible by integration')) {
+        return {
+          ok: false,
+          message: 'GitHub Permission Restriction: The current OAuth login does not have write permissions for Pull Requests. Please open Settings > GitHub integration and enter a Personal Access Token (Classic PAT with "repo" scope).',
+        }
+      }
+      return { ok: false, message: `GitHub API error: ${errMsg}` }
+    }
+
+    const prData = (await prRes.json()) as { html_url?: string; number?: number }
+    return {
+      ok: true,
+      ...prData.html_url !== undefined ? { prUrl: prData.html_url } : {},
+      ...prData.number !== undefined ? { prNumber: prData.number } : {},
+    }
+  }
+
+  /**
    * Provision one repo as a local working copy: clone it under the configured
    * clone root and return the absolute path for the client to register as a
    * workspace. An existing checkout of the same repo is reused, so provisioning
@@ -387,6 +603,81 @@ export class GithubService extends TypertRemoteService {
       timeoutMs: this.cloneTimeoutMs,
     })
     return { fullName, path: request.path, branch: repo.defaultBranch }
+  }
+
+  /**
+   * The credential and remote facts a host consumer needs to clone one
+   * repository on a machine THIS process does not own — a sandbox checkout,
+   * where `provision` cannot help because it clones locally.
+   *
+   * Deliberately not a Remote. The result carries the connected token, and the
+   * rule this domain keeps is that the token never leaves the host: a browser
+   * caller gets `provision`, which hands back a path and no credential.
+   * @param fullName - the `owner/name` repository to read.
+   * @returns the token plus that repository's plain remote and default branch.
+   * @throws {@link GithubError} `GITHUB_MISSING_TOKEN` when no account is
+   * connected, or `GITHUB_REPO_NOT_FOUND` when the repository is out of reach.
+   */
+  async checkoutCredentials(fullName: string): Promise<GithubCheckoutCredentials> {
+    const validated = this.validateFullName(fullName)
+    const token = await this.requireToken()
+    const repo = await fetchRepo(token, validated, this.endpoints, this.httpTimeoutMs)
+    return {
+      token,
+      fullName: repo.fullName,
+      remoteUrl: repo.cloneUrl,
+      defaultBranch: repo.defaultBranch,
+    }
+  }
+
+  /**
+   * Open a pull request for a branch that is ALREADY on the remote.
+   *
+   * Distinct from `createPullRequest`, which builds a commit out of file
+   * contents the caller supplies: this one publishes nothing and assumes the
+   * branch and its history are already pushed, which is the case for work done
+   * in a sandbox checkout and pushed from there.
+   * @param request - the repository, the head and base branches, and the PR text.
+   * @returns the opened pull request's number and URL.
+   * @throws {@link GithubError} `GITHUB_API_ERROR` when GitHub refuses, carrying
+   * the reason it named.
+   */
+  async openPullRequestForBranch(request: {
+    fullName: string
+    head: string
+    base: string
+    title: string
+    body: string
+  }): Promise<{ url: string; number: number }> {
+    const fullName = this.validateFullName(request.fullName)
+    const token = await this.requireToken()
+    const path = fullName.split('/').map(segment => encodeURIComponent(segment)).join('/')
+    const response = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/pulls`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Accept': 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: request.title,
+        body: request.body,
+        head: request.head,
+        base: request.base,
+      }),
+    })
+    const text = await response.text()
+    if (!response.ok) {
+      throw new GithubError(
+        `GitHub refused the pull request (${String(response.status)}): ${text.slice(0, 400)}`,
+        'GITHUB_API_ERROR',
+      )
+    }
+    const data = JSON.parse(text) as { html_url?: string; number?: number }
+    if (typeof data.html_url !== 'string' || typeof data.number !== 'number') {
+      throw new GithubError('GitHub accepted the pull request but named neither its URL nor its number', 'GITHUB_API_ERROR')
+    }
+    return { url: data.html_url, number: data.number }
   }
 
   /**

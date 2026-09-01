@@ -195,6 +195,34 @@ export function GithubSettingsSection({
               {t('disconnect.button')}
             </button>
           </div>
+
+          <label className={css.tokenLabel} htmlFor="github-token-update">
+            Update Personal Access Token (PAT):
+          </label>
+          <div className={css.actions}>
+            <input
+              id="github-token-update"
+              className={css.tokenInput}
+              type="password"
+              autoComplete="off"
+              placeholder="Paste classic token (ghp_...)"
+              value={token}
+              onChange={(e) => { setToken(e.target.value) }}
+            />
+            <button
+              type="button"
+              className={clsx(css.button, token.trim() !== '' && css.primary)}
+              disabled={busy || token.trim() === ''}
+              onClick={() => { void handleConnectToken() }}
+            >
+              Update Token
+            </button>
+          </div>
+          <p className={css.hint}>
+            Recommended: A classic token with &quot;repo&quot; scope ensures automated Pull Request
+            creation never encounters permission restrictions.
+          </p>
+
           <h3 className={css.heading}>{t('repos.title')}</h3>
           {repos.length === 0 ? (
             <p className={css.notice}>{t('repos.empty')}</p>
@@ -238,7 +266,7 @@ export function GithubSettingsSection({
             />
             <button
               type="button"
-              className={css.button}
+              className={clsx(css.button, token.trim() !== '' && css.primary)}
               disabled={busy || token.trim() === ''}
               onClick={() => { void handleConnectToken() }}
             >

@@ -317,6 +317,21 @@ configured(): boolean
 @Remote('listRepos') async listRepos(): Promise<GithubListReposResult>
 
 /**
+ * List branches of one repo the connected account can access.
+ * @param request - the repository fullName (e.g. `owner/repo`).
+ * @returns list of branch names.
+ */
+@Remote('listBranches') async listBranches(request: GithubListBranchesRequest): Promise<GithubListBranchesResult>
+
+/**
+ * Create a Pull Request directly on GitHub, initializing main on empty repos if needed
+ * and committing generated files to the story branch.
+ * @param request - Pull request creation parameters including repo, branches, and files.
+ * @returns Created pull request details with URL and PR number.
+ */
+@Remote('createPullRequest') async createPullRequest(request: CreateGithubPullRequestRequest): Promise<CreateGithubPullRequestResult>
+
+/**
  * Provision one repo as a local working copy: clone it under the configured
  * clone root and return the absolute path for the client to register as a
  * workspace. An existing checkout of the same repo is reused, so provisioning
@@ -339,7 +354,22 @@ configured(): boolean
  * git checkout, or `GITHUB_PULL_FAILED` when git refuses the fast-forward.
  */
 @Remote('pull') async pull(request: PullGithubRepoRequest): Promise<PullGithubRepoResult>
+
+/**
+ * The credential and remote facts a host consumer needs to clone one
+ * repository on a machine THIS process does not own — a sandbox checkout,
+ * where `provision` cannot help because it clones locally.
+ *
+ * Deliberately not a Remote. The result carries the connected token, and the
+ * rule this domain keeps is that the token never leaves the host: a browser
+ * caller gets `provision`, which hands back a path and no credential.
+ * @param fullName - the `owner/name` repository to read.
+ * @returns the token plus that repository's plain remote and default branch.
+ * @throws {@link GithubError} `GITHUB_MISSING_TOKEN` when no account is
+ * connected, or `GITHUB_REPO_NOT_FOUND` when the repository is out of reach.
+ */
+async checkoutCredentials(fullName: string): Promise<GithubCheckoutCredentials>
 ```
 
-Source: [`packages/github/github/src/index.ts:124`](../../packages/github/github/src/index.ts)
+Source: [`packages/github/github/src/index.ts:148`](../../packages/github/github/src/index.ts)
 <!-- END GENERATED cordis-surface -->

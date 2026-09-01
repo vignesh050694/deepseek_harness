@@ -698,6 +698,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['{@link GithubError} `GITHUB_MISSING_TOKEN` when no account is connected.'],
       },
       {
+        signature: '@Remote(\'listBranches\') async listBranches(request: GithubListBranchesRequest): Promise<GithubListBranchesResult>',
+        description: 'List branches of one repo the connected account can access.',
+        parameters: [{ name: 'request', description: 'the repository fullName (e.g. `owner/repo`).' }],
+        returns: 'list of branch names.',
+      },
+      {
+        signature: '@Remote(\'createPullRequest\') async createPullRequest(request: CreateGithubPullRequestRequest): Promise<CreateGithubPullRequestResult>',
+        description: 'Create a Pull Request directly on GitHub, initializing main on empty repos if needed and committing generated files to the story branch.',
+        parameters: [{ name: 'request', description: 'Pull request creation parameters including repo, branches, and files.' }],
+        returns: 'Created pull request details with URL and PR number.',
+      },
+      {
         signature: '@Remote(\'provision\') async provision(request: ProvisionGithubRepoRequest): Promise<ProvisionGithubRepoResult>',
         description: 'Provision one repo as a local working copy: clone it under the configured clone root and return the absolute path for the client to register as a workspace. An existing checkout of the same repo is reused, so provisioning is idempotent; any other directory already occupying that path fails with `GITHUB_CLONE_CONFLICT` rather than being cloned into or replaced.',
         parameters: [{ name: 'request', description: 'the repo to provision.' }],
@@ -710,6 +722,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'request', description: 'the repo identity and the working copy to refresh.' }],
         returns: 'the refreshed path and the branch that moved.',
         throws: ['{@link GithubError} `GITHUB_REPO_NOT_FOUND` when the path holds no git checkout, or `GITHUB_PULL_FAILED` when git refuses the fast-forward.'],
+      },
+      {
+        signature: 'async checkoutCredentials(fullName: string): Promise<GithubCheckoutCredentials>',
+        description: 'The credential and remote facts a host consumer needs to clone one repository on a machine THIS process does not own — a sandbox checkout, where `provision` cannot help because it clones locally.\n\nDeliberately not a Remote. The result carries the connected token, and the rule this domain keeps is that the token never leaves the host: a browser caller gets `provision`, which hands back a path and no credential.',
+        parameters: [{ name: 'fullName', description: 'the `owner/name` repository to read.' }],
+        returns: 'the token plus that repository\'s plain remote and default branch.',
+        throws: ['{@link GithubError} `GITHUB_MISSING_TOKEN` when no account is connected, or `GITHUB_REPO_NOT_FOUND` when the repository is out of reach.'],
       },
     ],
   },
@@ -1098,6 +1117,49 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'projects',
+    summary: 'The ProjectService: manages projects and stories in PostgreSQL storage.',
+    description: 'The ProjectService: manages projects and stories in PostgreSQL storage.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') list(): Promise<ProjectListResult>',
+        description: 'List all stored projects.',
+        parameters: [],
+        returns: 'List of all stored projects.',
+      },
+      {
+        signature: '@Remote(\'create\') async create(request: CreateProjectRequest): Promise<CreateProjectResult>',
+        description: 'Create a new project with optional linked repositories.',
+        parameters: [{ name: 'request', description: 'Project creation payload with name, description, and repositories.' }],
+        returns: 'Created project snapshot.',
+      },
+      {
+        signature: '@Remote(\'delete\') async delete(request: DeleteProjectRequest): Promise<DeleteProjectResult>',
+        description: 'Delete a project by id.',
+        parameters: [{ name: 'request', description: 'Project identifier payload.' }],
+        returns: 'Deletion confirmation.',
+      },
+      {
+        signature: '@Remote(\'createStory\') async createStory(request: CreateStoryRequest): Promise<CreateStoryResult>',
+        description: 'Create a story in a project.',
+        parameters: [{ name: 'request', description: 'Story creation payload including title, priority, branch, and module info.' }],
+        returns: 'Created story snapshot.',
+      },
+      {
+        signature: '@Remote(\'updateStoryStatus\') async updateStoryStatus(request: UpdateStoryStatusRequest): Promise<UpdateStoryStatusResult>',
+        description: 'Update a story\'s status (e.g. move across kanban columns).',
+        parameters: [{ name: 'request', description: 'Status update payload with story ID, project ID, and target status.' }],
+        returns: 'Status update confirmation.',
+      },
+      {
+        signature: '@Remote(\'deleteStory\') async deleteStory(request: DeleteStoryRequest): Promise<DeleteStoryResult>',
+        description: 'Delete a story from a project.',
+        parameters: [{ name: 'request', description: 'Story deletion payload with story ID and project ID.' }],
+        returns: 'Deletion confirmation.',
+      },
+    ],
+  },
+  {
     key: 'remoteHosts',
     summary: 'Remote-host service (`ctx.remoteHosts`): the durable, root-scoped store of sandbox configurations plus the SSH connections routed commands run over.',
     description: 'Remote-host service (`ctx.remoteHosts`): the durable, root-scoped store of sandbox configurations plus the SSH connections routed commands run over.\n\nThe Remote surface is session-less — the configurations are a deployment\'s, not a session\'s — while resolveForSession is host-side only: it answers where one session\'s commands execute, which is a question only the shell tool asks.',
@@ -1135,8 +1197,14 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the outcome, with the remote\'s identification or one sentence of cause.',
       },
       {
+        signature: 'bindSession(sessionId: SessionId, ref: RemoteExecutionRef): () => void',
+        description: 'Route one session\'s shell commands to a sandbox directory for as long as the caller holds the returned disposer. A binding takes precedence over the session\'s workspace, which is what lets a caller that owns a checkout on the machine — a story run\'s per-story clone — put its own agents there without a workspace record for a directory this machine does not have.\n\nBinding the same session again replaces the previous target; the disposer of a replaced binding no longer removes anything, so a caller that rebinds keeps only the newest disposer.',
+        parameters: [{ name: 'sessionId', description: 'the session whose commands route to this directory.' }, { name: 'ref', description: 'the sandbox and the absolute directory on it.' }],
+        returns: 'the disposer that unbinds the session.',
+      },
+      {
         signature: 'resolveForSession(session: Session | undefined): RemoteExecutionRef | undefined',
-        description: 'Where one session\'s shell commands execute. The workspace registry owns the durable answer, so a deployment that composes no registry — every non-web profile — runs everything locally by construction.',
+        description: 'Where one session\'s shell commands execute: an explicit binding when the session has one, otherwise the workspace registry\'s durable answer. A deployment that composes no registry and binds nothing — every non-web profile — runs everything locally by construction.',
         parameters: [{ name: 'session', description: 'the calling session, absent for a direct non-agent call.' }],
         returns: 'the sandbox to route to, or `undefined` for local execution.',
       },
@@ -1797,6 +1865,46 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Close every domain still open on this facility. The unmount path for consumers that never called `Domain.close()` themselves; closing is idempotent, so double-closing an already-closed domain is harmless.',
         parameters: [],
         returns: 'resolution after every unit is released.',
+      },
+    ],
+  },
+  {
+    key: 'storyRuns',
+    summary: 'The StoryRunService (`ctx.storyRuns`): the durable run store, the Remote surface over it, and the pipeline that advances a run.',
+    description: 'The StoryRunService (`ctx.storyRuns`): the durable run store, the Remote surface over it, and the pipeline that advances a run.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') list(request: ListStoryRunsRequest): Promise<ListStoryRunsResult>',
+        description: 'Read stored runs, newest last.',
+        parameters: [{ name: 'request', description: 'optional project filter.' }],
+        returns: 'the matching runs in creation order.',
+      },
+      {
+        signature: '@Remote(\'get\') get(request: GetStoryRunRequest): Promise<GetStoryRunResult>',
+        description: 'Read one run.',
+        parameters: [{ name: 'request', description: 'the run to read.' }],
+        returns: 'the run, or an empty result when no run carries that id.',
+      },
+      {
+        signature: '@Remote(\'start\') async start(request: StartStoryRunRequest): Promise<StartStoryRunResult>',
+        description: 'Begin one run for one story: record it, then drive it in the background until it needs an answer. The call returns as soon as the record exists, because provisioning clones a repository and a browser must not wait on that.',
+        parameters: [{ name: 'request', description: 'the story to run and the sandbox to run it on.' }],
+        returns: 'the run as recorded, before the first phase completes.',
+        throws: ['{@link StoryRunError} when the story is unknown, already running, names no repository, or the deployment has no unambiguous sandbox.'],
+      },
+      {
+        signature: '@Remote(\'answer\') async answer(request: AnswerClarificationRequest): Promise<AnswerClarificationResult>',
+        description: 'Record the answers to one open clarification round and resume the run.',
+        parameters: [{ name: 'request', description: 'the run, the round being answered, and the answers.' }],
+        returns: 'the run after the answers were recorded.',
+        throws: ['{@link StoryRunError} when the run is unknown, no round is open, the round number is stale, or an answer names something that was not asked.'],
+      },
+      {
+        signature: '@Remote(\'cancel\') async cancel(request: CancelStoryRunRequest): Promise<CancelStoryRunResult>',
+        description: 'Stop one run. The phase in flight is aborted and the run is recorded as failed; its checkout is left on the sandbox for inspection.',
+        parameters: [{ name: 'request', description: 'the run to stop.' }],
+        returns: 'the run in its terminal state.',
+        throws: ['{@link StoryRunError} when no run carries that id.'],
       },
     ],
   },
@@ -2725,6 +2833,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'story-run/advanced',
+    mode: 'emit',
+    signature: '\'story-run/advanced\'(payload: { run: StoryRun previous: StoryRunPhase }): void',
+    summary: 'One run reached a new durable phase.',
+    description: 'One run reached a new durable phase. Fires after the write that recorded the phase resolves, so a listener that reads the run sees the phase the payload names. A listener that throws propagates to the pipeline step that advanced the run, whose failure handler then records it against the run — the phase itself is already committed.',
+    parameters: [{ name: 'payload', description: '.previous - the phase it left.' }],
+  },
+  {
     name: 'subagent/end',
     mode: 'emit',
     signature: '\'subagent/end\'(this: Scoped<SubagentRuntime>, info: SubagentRunEndInfo): void',
@@ -2913,6 +3029,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AgentStatus = \'idle\' | \'running\';',
   },
   {
+    name: 'AnswerClarificationRequest',
+    declaration: 'export interface AnswerClarificationRequest {\n    readonly runId: string;\n    readonly round: number;\n    readonly answers: readonly StoryAnswer[];\n}',
+  },
+  {
+    name: 'AnswerClarificationResult',
+    declaration: 'export interface AnswerClarificationResult {\n    readonly run: StoryRun;\n}',
+  },
+  {
     name: 'ApprovalOutcome',
     declaration: 'export type ApprovalOutcome = \'allowed-once\' | \'rejected\' | \'cancelled\' | \'unavailable\';',
   },
@@ -3001,6 +3125,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CancelOptions {\n    keepInbox?: boolean | undefined;\n}',
   },
   {
+    name: 'CancelStoryRunRequest',
+    declaration: 'export interface CancelStoryRunRequest {\n    readonly runId: string;\n}',
+  },
+  {
+    name: 'CancelStoryRunResult',
+    declaration: 'export interface CancelStoryRunResult {\n    readonly run: StoryRun;\n}',
+  },
+  {
     name: 'ChangesetGit',
     declaration: 'export interface ChangesetGit {\n    readonly baseCommitSha: string;\n}',
   },
@@ -3023,6 +3155,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ChangesetSummary',
     declaration: 'export interface ChangesetSummary {\n    readonly filesChanged: number;\n    readonly operations: number;\n    readonly functionsAdded: number;\n    readonly functionsModified: number;\n}',
+  },
+  {
+    name: 'ClarificationRound',
+    declaration: 'export interface ClarificationRound {\n    readonly round: number;\n    readonly questions: readonly StoryQuestion[];\n    readonly answers?: readonly StoryAnswer[];\n    readonly askedAt: number;\n    readonly answeredAt?: number;\n}',
   },
   {
     name: 'ClientResponse',
@@ -3189,6 +3325,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateAgentOptions {\n    readonly sessionId: SessionId;\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly seedLength?: number;\n        readonly origin?: \'subagent\';\n        readonly delegationDepth?: number;\n        readonly agentPreset?: string;\n    };\n    readonly seed?: readonly SessionEvent[];\n    readonly agentOptions?: AgentOptions;\n    readonly signal?: AbortSignal;\n    readonly setup?: AgentSetup;\n}',
   },
   {
+    name: 'CreateGithubPullRequestRequest',
+    declaration: 'export interface CreateGithubPullRequestRequest {\n    readonly fullName: string;\n    readonly title: string;\n    readonly body?: string;\n    readonly branch: string;\n    readonly baseBranch?: string;\n    readonly files?: readonly {\n        path: string;\n        content: string;\n    }[];\n}',
+  },
+  {
+    name: 'CreateGithubPullRequestResult',
+    declaration: 'export interface CreateGithubPullRequestResult {\n    readonly ok: boolean;\n    readonly prUrl?: string | undefined;\n    readonly prNumber?: number | undefined;\n    readonly message?: string | undefined;\n}',
+  },
+  {
     name: 'CreateGoalRequest',
     declaration: 'export interface CreateGoalRequest {\n    readonly objective: string;\n    readonly maxGoalRounds?: number;\n}',
   },
@@ -3197,12 +3341,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CreateGoalResult {\n    readonly ref: GoalRef;\n}',
   },
   {
+    name: 'CreateProjectRequest',
+    declaration: 'export interface CreateProjectRequest {\n    readonly name: string;\n    readonly description?: string;\n    readonly repositories?: readonly ProjectRepository[];\n}',
+  },
+  {
+    name: 'CreateProjectResult',
+    declaration: 'export interface CreateProjectResult {\n    readonly project: Project;\n}',
+  },
+  {
     name: 'CreateRemoteHostRequest',
     declaration: 'export interface CreateRemoteHostRequest extends RemoteHostEndpoint {\n    readonly name: string;\n    readonly secret: RemoteHostSecret;\n}',
   },
   {
     name: 'CreateSessionOptions',
     declaration: 'export interface CreateSessionOptions {\n    readonly seed?: readonly SessionEvent[];\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly createdAt?: number;\n        readonly seedLength?: number;\n        readonly origin?: \'subagent\';\n        readonly delegationDepth?: number;\n        readonly agentPreset?: string;\n    };\n}',
+  },
+  {
+    name: 'CreateStoryRequest',
+    declaration: 'export interface CreateStoryRequest {\n    readonly projectId: string;\n    readonly moduleId?: string;\n    readonly moduleName?: string;\n    readonly dependsOn?: readonly string[];\n    readonly dependencyType?: DependencyType;\n    readonly title: string;\n    readonly description?: string;\n    readonly priority?: StoryPriority;\n    readonly repository?: string;\n    readonly branch?: string;\n    readonly baseBranch?: string;\n}',
+  },
+  {
+    name: 'CreateStoryResult',
+    declaration: 'export interface CreateStoryResult {\n    readonly story: ProjectStory;\n}',
   },
   {
     name: 'CreateUserStoryRequest',
@@ -3221,8 +3381,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CredentialRef = Branded<\'CredentialRef\'>;',
   },
   {
+    name: 'DeleteProjectRequest',
+    declaration: 'export interface DeleteProjectRequest {\n    readonly id: string;\n}',
+  },
+  {
+    name: 'DeleteProjectResult',
+    declaration: 'export interface DeleteProjectResult {\n    readonly ok: boolean;\n}',
+  },
+  {
     name: 'DeleteRemoteHostResult',
     declaration: 'export interface DeleteRemoteHostResult {\n    readonly deleted: boolean;\n}',
+  },
+  {
+    name: 'DeleteStoryRequest',
+    declaration: 'export interface DeleteStoryRequest {\n    readonly projectId: string;\n    readonly storyId: string;\n}',
+  },
+  {
+    name: 'DeleteStoryResult',
+    declaration: 'export interface DeleteStoryResult {\n    readonly ok: boolean;\n}',
+  },
+  {
+    name: 'DependencyType',
+    declaration: 'export type DependencyType = \'finish_to_start\' | \'start_to_start\' | \'finish_to_finish\' | \'start_to_finish\';',
   },
   {
     name: 'DiffCallView',
@@ -3402,7 +3582,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GenerateOptions',
-    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\' | \'project-memory\';\n}',
+    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\' | \'project-memory\' | \'story-clarification\';\n}',
   },
   {
     name: 'GenericCallView',
@@ -3413,8 +3593,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GenericResultView {\n    card: \'generic\';\n    title?: string;\n    content?: ContentBlock[];\n}',
   },
   {
+    name: 'GetStoryRunRequest',
+    declaration: 'export interface GetStoryRunRequest {\n    readonly runId: string;\n}',
+  },
+  {
+    name: 'GetStoryRunResult',
+    declaration: 'export interface GetStoryRunResult {\n    readonly run?: StoryRun;\n}',
+  },
+  {
     name: 'GithubAccount',
     declaration: 'export interface GithubAccount {\n    readonly login: string;\n    readonly name?: string;\n    readonly avatarUrl?: string;\n    readonly htmlUrl: string;\n}',
+  },
+  {
+    name: 'GithubCheckoutCredentials',
+    declaration: 'export interface GithubCheckoutCredentials {\n    readonly token: string;\n    readonly fullName: string;\n    readonly remoteUrl: string;\n    readonly defaultBranch: string;\n}',
   },
   {
     name: 'GithubConnectedStatus',
@@ -3455,6 +3647,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GithubDisconnectResult',
     declaration: 'export interface GithubDisconnectResult {\n    readonly ok: true;\n}',
+  },
+  {
+    name: 'GithubListBranchesRequest',
+    declaration: 'export interface GithubListBranchesRequest {\n    readonly fullName: string;\n}',
+  },
+  {
+    name: 'GithubListBranchesResult',
+    declaration: 'export interface GithubListBranchesResult {\n    readonly branches: readonly string[];\n}',
   },
   {
     name: 'GithubListReposResult',
@@ -3627,6 +3827,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KvUnitDescriptor',
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n}',
+  },
+  {
+    name: 'ListStoryRunsRequest',
+    declaration: 'export interface ListStoryRunsRequest {\n    readonly projectId?: string;\n}',
+  },
+  {
+    name: 'ListStoryRunsResult',
+    declaration: 'export type ListStoryRunsResult = StoryRunListValue;',
   },
   {
     name: 'LlmAdapter',
@@ -3881,6 +4089,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PreToolDecision = {\n    kind: \'allow\';\n} | {\n    kind: \'deny\';\n    reason: string;\n} | {\n    kind: \'ask\';\n    reason?: string;\n};',
   },
   {
+    name: 'Project',
+    declaration: 'export interface Project {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly modules?: readonly ProjectModule[];\n    readonly repositories: readonly ProjectRepository[];\n    readonly stories?: readonly ProjectStory[];\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
     name: 'ProjectInfo',
     declaration: 'export interface ProjectInfo {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n    readonly title: string;\n    readonly generatedAt: string;\n    readonly executionTarget: WorkspaceExecutionTarget;\n    readonly repositoryUrl?: string;\n    readonly technologies: readonly ProjectTechnology[];\n    readonly prerequisites: readonly ProjectPrerequisite[];\n    readonly setup: ProjectSetupGuide;\n}',
   },
@@ -3911,6 +4123,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectionSnapshot',
     declaration: 'export interface ProjectionSnapshot {\n    asOfSeq: number;\n    values: Partial<SessionProjectionMap>;\n}',
+  },
+  {
+    name: 'ProjectListResult',
+    declaration: 'export type ProjectListResult = ProjectListValue;',
+  },
+  {
+    name: 'ProjectListValue',
+    declaration: 'export interface ProjectListValue {\n    readonly projects: readonly Project[];\n}',
   },
   {
     name: 'ProjectMemoryDigest',
@@ -3969,12 +4189,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProjectMemoryStatus = \'ok\' | \'empty\';',
   },
   {
+    name: 'ProjectModule',
+    declaration: 'export interface ProjectModule {\n    readonly id: string;\n    readonly projectId: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly createdAt: number;\n}',
+  },
+  {
     name: 'ProjectPrerequisite',
     declaration: 'export interface ProjectPrerequisite {\n    readonly id: string;\n    readonly name: string;\n    readonly constraint?: string;\n    readonly evidence: string;\n    readonly detectedVersion?: string;\n    readonly status: ProjectPrerequisiteStatus;\n}',
   },
   {
     name: 'ProjectPrerequisiteStatus',
     declaration: 'export type ProjectPrerequisiteStatus = \'satisfied\' | \'mismatch\' | \'missing\' | \'unchecked\';',
+  },
+  {
+    name: 'ProjectRepository',
+    declaration: 'export interface ProjectRepository {\n    readonly fullName: string;\n    readonly name?: string;\n    readonly url?: string;\n    readonly defaultBranch?: string;\n}',
   },
   {
     name: 'ProjectSetupGuide',
@@ -3991,6 +4219,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectSetupStepId',
     declaration: 'export type ProjectSetupStepId = \'prerequisites\' | \'clone\' | \'install\' | \'environment\' | \'database\' | \'run\' | \'test\';',
+  },
+  {
+    name: 'ProjectStory',
+    declaration: 'export interface ProjectStory {\n    readonly id: string;\n    readonly projectId: string;\n    readonly moduleId?: string;\n    readonly moduleName?: string;\n    readonly dependsOn?: readonly string[];\n    readonly dependencyType?: DependencyType;\n    readonly title: string;\n    readonly description?: string;\n    readonly priority: StoryPriority;\n    readonly status: StoryStatus;\n    readonly repository?: string;\n    readonly branch?: string;\n    readonly baseBranch?: string;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
   {
     name: 'ProjectTechCategory',
@@ -4066,7 +4298,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RemoteExecutionAddress',
-    declaration: 'export interface RemoteExecutionAddress {\n    readonly id: string;\n    readonly name: string;\n}',
+    declaration: 'export interface RemoteExecutionAddress {\n    readonly id: string;\n    readonly name: string;\n    readonly workdir?: string | undefined;\n}',
   },
   {
     name: 'RemoteExecutionRef',
@@ -4574,7 +4806,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ShellRemoteTarget',
-    declaration: 'export interface ShellRemoteTarget {\n    id: string;\n    name: string;\n}',
+    declaration: 'export interface ShellRemoteTarget {\n    id: string;\n    name: string;\n    workdir?: string | undefined;\n}',
   },
   {
     name: 'ShellRunResult',
@@ -4657,6 +4889,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SshConnection {\n    readonly client: Client;\n    readonly hostKeyFingerprint: string;\n}',
   },
   {
+    name: 'StartStoryRunRequest',
+    declaration: 'export interface StartStoryRunRequest {\n    readonly projectId: string;\n    readonly storyId: string;\n    readonly sandboxId?: string;\n}',
+  },
+  {
+    name: 'StartStoryRunResult',
+    declaration: 'export interface StartStoryRunResult {\n    readonly run: StoryRun;\n}',
+  },
+  {
     name: 'StorageBackend',
     declaration: 'export interface StorageBackend {\n    readonly kv?: KvFacet;\n    close(): Promise<void>;\n}',
   },
@@ -4667,6 +4907,86 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StoredImageAttachment',
     declaration: 'export interface StoredImageAttachment {\n    ref: ImageAttachmentRef;\n    data: Uint8Array;\n}',
+  },
+  {
+    name: 'StoryAnswer',
+    declaration: 'export interface StoryAnswer {\n    readonly questionId: string;\n    readonly selected: readonly string[];\n    readonly text?: string;\n}',
+  },
+  {
+    name: 'StoryFindingSeverity',
+    declaration: 'export type StoryFindingSeverity = \'blocker\' | \'major\' | \'minor\';',
+  },
+  {
+    name: 'StoryPlan',
+    declaration: 'export interface StoryPlan {\n    readonly summary: string;\n    readonly steps: readonly StoryPlanStep[];\n    readonly markdown: string;\n    readonly producedAt: number;\n}',
+  },
+  {
+    name: 'StoryPlanStep',
+    declaration: 'export interface StoryPlanStep {\n    readonly id: string;\n    readonly title: string;\n    readonly detail: string;\n    readonly files: readonly string[];\n}',
+  },
+  {
+    name: 'StoryPriority',
+    declaration: 'export type StoryPriority = \'high\' | \'medium\' | \'low\';',
+  },
+  {
+    name: 'StoryQuestion',
+    declaration: 'export interface StoryQuestion {\n    readonly id: string;\n    readonly prompt: string;\n    readonly rationale?: string;\n    readonly control: StoryQuestionControl;\n    readonly allowCustom: boolean;\n}',
+  },
+  {
+    name: 'StoryQuestionControl',
+    declaration: 'export type StoryQuestionControl = {\n    readonly kind: \'single\';\n    readonly options: readonly StoryQuestionOption[];\n} | {\n    readonly kind: \'multiple\';\n    readonly options: readonly StoryQuestionOption[];\n} | {\n    readonly kind: \'text\';\n    readonly placeholder?: string;\n};',
+  },
+  {
+    name: 'StoryQuestionOption',
+    declaration: 'export interface StoryQuestionOption {\n    readonly id: string;\n    readonly label: string;\n    readonly detail?: string;\n}',
+  },
+  {
+    name: 'StoryReview',
+    declaration: 'export interface StoryReview {\n    readonly kind: StoryReviewKind;\n    readonly pass: number;\n    readonly findings: readonly StoryReviewFinding[];\n    readonly verdict: \'approved\' | \'changes-requested\';\n    readonly completedAt: number;\n}',
+  },
+  {
+    name: 'StoryReviewFinding',
+    declaration: 'export interface StoryReviewFinding {\n    readonly id: string;\n    readonly severity: StoryFindingSeverity;\n    readonly file?: string;\n    readonly line?: number;\n    readonly summary: string;\n    readonly detail: string;\n}',
+  },
+  {
+    name: 'StoryReviewKind',
+    declaration: 'export type StoryReviewKind = \'code-review\' | \'adversarial\';',
+  },
+  {
+    name: 'StoryRun',
+    declaration: 'export interface StoryRun {\n    readonly id: StoryRunId;\n    readonly projectId: string;\n    readonly storyId: string;\n    readonly phase: StoryRunPhase;\n    readonly sandbox?: StoryRunSandbox;\n    readonly clarifications: readonly ClarificationRound[];\n    readonly plan?: StoryPlan;\n    readonly reviews: readonly StoryReview[];\n    readonly diff?: string;\n    readonly events: readonly StoryRunEvent[];\n    readonly sessions: StoryRunSessions;\n    readonly failure?: StoryRunFailure;\n    readonly startedAt: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'StoryRunEvent',
+    declaration: 'export interface StoryRunEvent {\n    readonly seq: number;\n    readonly at: number;\n    readonly phase: StoryRunPhase;\n    readonly kind: \'phase\' | \'command\' | \'note\' | \'error\';\n    readonly text: string;\n    readonly exitCode?: number;\n}',
+  },
+  {
+    name: 'StoryRunFailure',
+    declaration: 'export interface StoryRunFailure {\n    readonly code: string;\n    readonly message: string;\n    readonly phase: StoryRunPhase;\n    readonly at: number;\n}',
+  },
+  {
+    name: 'StoryRunId',
+    declaration: 'export type StoryRunId = Branded<\'StoryRunId\'>;',
+  },
+  {
+    name: 'StoryRunListValue',
+    declaration: 'export interface StoryRunListValue {\n    readonly runs: readonly StoryRun[];\n}',
+  },
+  {
+    name: 'StoryRunPhase',
+    declaration: 'export type StoryRunPhase = \'provisioning\' | \'clarifying\' | \'planning\' | \'coding\' | \'reviewing\' | \'done\' | \'failed\';',
+  },
+  {
+    name: 'StoryRunSandbox',
+    declaration: 'export interface StoryRunSandbox {\n    readonly sandboxId: string;\n    readonly sandboxName: string;\n    readonly workdir: string;\n    readonly repository: string;\n    readonly remoteUrl: string;\n    readonly baseBranch: string;\n    readonly workBranch: string;\n}',
+  },
+  {
+    name: 'StoryRunSessions',
+    declaration: 'export interface StoryRunSessions {\n    readonly plan?: string;\n    readonly code?: string;\n    readonly review?: string;\n}',
+  },
+  {
+    name: 'StoryStatus',
+    declaration: 'export type StoryStatus = \'backlog\' | \'planning\' | \'coding\' | \'testing\' | \'deploying\' | \'done\';',
   },
   {
     name: 'StreamChunk',
@@ -5115,6 +5435,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'UpdateRemoteHostRequest',
     declaration: 'export interface UpdateRemoteHostRequest {\n    readonly id: RemoteHostId;\n    readonly name?: string;\n    readonly host?: string;\n    readonly port?: number;\n    readonly username?: string;\n    readonly workdir?: string;\n    readonly secret?: RemoteHostSecret;\n}',
+  },
+  {
+    name: 'UpdateStoryStatusRequest',
+    declaration: 'export interface UpdateStoryStatusRequest {\n    readonly projectId: string;\n    readonly storyId: string;\n    readonly status: StoryStatus;\n}',
+  },
+  {
+    name: 'UpdateStoryStatusResult',
+    declaration: 'export interface UpdateStoryStatusResult {\n    readonly ok: boolean;\n}',
   },
   {
     name: 'UserMessage',

@@ -1445,7 +1445,6 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'sidebar.settings\' (client-ui-settings-general), so it exists while that entry is mounted',
     occupants: [
       'client-ui-agent-preset AgentPresetSection id \'agent-presets\'',
-      'client-ui-github GithubSettingsSection id \'github\'',
       'client-ui-remote-host SandboxSettingsSection id \'sandboxes\'',
       'client-ui-settings-general GeneralSection id \'general\'',
       'client-ui-settings-models ModelsSection id \'models\'',
@@ -1518,6 +1517,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'root\' (client-ui-layout), so it exists while that entry is mounted',
     occupants: [
+      'client-ui-projects ProjectsPage id \'projects-page\'',
       'client-ui-user-story UserStoryPage id \'user-story-page\'',
     ],
     replaceRisk: 'none',
@@ -1589,6 +1589,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'sidebar\' (client-ui-sidebar), so it exists while that entry is mounted',
     occupants: [
+      'client-ui-projects ProjectsAction id \'projects\'',
       'client-ui-user-story UserStoryAction id \'user-story\'',
       'client-ui-cordis CordisPanel id \'cordis-panel\'',
     ],

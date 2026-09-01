@@ -1,0 +1,503 @@
+/**
+ * The story-run domain's decisions, exercised where they are made: the
+ * provisioning script a sandbox is asked to run, the parse each phase's answer
+ * must survive, and the refusals `start` and `answer` owe an operator.
+ */
+
+import { describe, expect, it, vi } from 'vitest'
+import { Context, Service } from '@deepseek-ai/cordis'
+import { StoryRunService } from '../src/index.ts'
+import { StoryRunError } from '../src/runtime.ts'
+import {
+  buildFixPrompt,
+  extractJson,
+  findingsToFix,
+  renderClarifications,
+} from '../src/prompts.ts'
+import { joinRemote, parentOf, pathSegment, provisionScript } from '../src/sandbox.ts'
+import { SANDBOX_BASH_NAME, createSandboxBashTool } from '../src/tool.ts'
+import { normalizeFinding, normalizeQuestion, storyStatusFor, validateAnswers } from '../src/pipeline.ts'
+import type { ClarificationRound, StoryRunListValue } from '../src/types.ts'
+
+class MockDomainHandle {
+  private state: StoryRunListValue = { runs: [] }
+  global = {
+    get: () => this.state,
+    set: async (next: StoryRunListValue) => { this.state = next },
+  }
+
+  close = async () => {}
+}
+
+interface HarnessScript {
+  stories?: readonly {
+    id: string
+    projectId: string
+    title: string
+    repository?: string
+  }[]
+  hosts?: readonly { id: string; name: string }[]
+  /** Leave provisioning hanging, so a test can act on a run that is genuinely live. */
+  hangProvisioning?: boolean
+}
+
+/** A context carrying just enough of each injected service for the Remote surface. */
+function harness(script: HarnessScript = {}) {
+  const ctx = new Context()
+  const handle = new MockDomainHandle()
+  ctx.provide('storageDomain', { open: async () => handle })
+  ctx.provide('projects', {
+    list: async () => ({
+      projects: [{
+        id: 'proj-1',
+        name: 'Demo',
+        repositories: [],
+        stories: script.stories ?? [],
+        createdAt: 0,
+        updatedAt: 0,
+      }],
+    }),
+    updateStoryStatus: vi.fn(async () => ({ ok: true })),
+  })
+  ctx.provide('remoteHosts', {
+    list: async () => ({ hosts: script.hosts ?? [] }),
+    bindSession: () => () => {},
+    connect: async () => { throw new Error('not reached in these tests') },
+  })
+  ctx.provide('github', {
+    checkoutCredentials: script.hangProvisioning === true
+      ? async () => await new Promise<never>(() => {})
+      : async () => { throw new Error('not reached') },
+  })
+  ctx.provide('agents', { create: async () => { throw new Error('not reached') } })
+  ctx.provide('llm', { stream: () => { throw new Error('not reached') } })
+  ctx.provide('agentDefaultModel', {
+    currentSelection: () => ({ provider: 'openrouter', model: 'stealth/ox-alpha' }),
+  })
+  return { ctx, handle }
+}
+
+async function service(script: HarnessScript = {}): Promise<StoryRunService> {
+  const { ctx } = harness(script)
+  const instance = new StoryRunService(ctx, {})
+  // `Service.init` is the protocol slot the runtime calls; a test drives it
+  // directly rather than booting a Loader tree around one Remote surface.
+  const init = (instance as unknown as Record<symbol, () => Promise<void>>)[Service.init]
+  await init?.call(instance)
+  return instance
+}
+
+const STORY = { id: 'story-1', projectId: 'proj-1', title: 'Add rate limiting', repository: 'acme/api' }
+const HOST = { id: 'rh-1', name: 'build-box' }
+
+describe('StoryRunService.start', () => {
+  it('refuses a story that names no repository', async () => {
+    const instance = await service({
+      stories: [{ id: 'story-1', projectId: 'proj-1', title: 'No repo' }],
+      hosts: [HOST],
+    })
+    await expect(instance.start({ projectId: 'proj-1', storyId: 'story-1' }))
+      .rejects.toThrow(StoryRunError)
+  })
+
+  it('refuses when the deployment has configured no sandbox', async () => {
+    const instance = await service({ stories: [STORY], hosts: [] })
+    await expect(instance.start({ projectId: 'proj-1', storyId: 'story-1' }))
+      .rejects.toThrow(/no sandbox is configured/)
+  })
+
+  it('refuses to guess between several sandboxes', async () => {
+    const instance = await service({
+      stories: [STORY],
+      hosts: [HOST, { id: 'rh-2', name: 'other-box' }],
+    })
+    await expect(instance.start({ projectId: 'proj-1', storyId: 'story-1' }))
+      .rejects.toThrow(/more than one sandbox/)
+  })
+
+  it('records the machine before provisioning, so a failed clone still names it', async () => {
+    const instance = await service({ stories: [STORY], hosts: [HOST], hangProvisioning: true })
+    const started = await instance.start({ projectId: 'proj-1', storyId: 'story-1' })
+
+    expect(started.run.phase).toBe('provisioning')
+    expect(started.run.sandbox?.sandboxName).toBe('build-box')
+    expect(started.run.sandbox?.repository).toBe('acme/api')
+  })
+
+  it('refuses a second run while one is unfinished', async () => {
+    const instance = await service({ stories: [STORY], hosts: [HOST], hangProvisioning: true })
+    await instance.start({ projectId: 'proj-1', storyId: 'story-1' })
+    await expect(instance.start({ projectId: 'proj-1', storyId: 'story-1' }))
+      .rejects.toThrow(/already has a run in progress/)
+  })
+
+  it('refuses a story the project does not carry', async () => {
+    const instance = await service({ stories: [], hosts: [HOST] })
+    await expect(instance.start({ projectId: 'proj-1', storyId: 'ghost' }))
+      .rejects.toThrow(StoryRunError)
+  })
+})
+
+describe('StoryRunService.answer', () => {
+  it('refuses a run with no open round', async () => {
+    const instance = await service({ stories: [STORY], hosts: [HOST], hangProvisioning: true })
+    const started = await instance.start({ projectId: 'proj-1', storyId: 'story-1' })
+    await expect(instance.answer({ runId: started.run.id, round: 1, answers: [] }))
+      .rejects.toThrow(/no open clarification round/)
+  })
+
+  it('refuses an unknown run', async () => {
+    const instance = await service()
+    await expect(instance.answer({ runId: 'nope', round: 1, answers: [] }))
+      .rejects.toThrow(/no story run/)
+  })
+})
+
+describe('StoryRunService.cancel', () => {
+  it('puts a live run in the terminal failed phase with a cancellation cause', async () => {
+    const instance = await service({ stories: [STORY], hosts: [HOST], hangProvisioning: true })
+    const started = await instance.start({ projectId: 'proj-1', storyId: 'story-1' })
+    const cancelled = await instance.cancel({ runId: started.run.id })
+
+    expect(cancelled.run.phase).toBe('failed')
+    expect(cancelled.run.failure?.code).toBe('STORY_RUN_CANCELLED')
+  })
+
+  it('leaves an already-finished run alone', async () => {
+    const instance = await service({ stories: [STORY], hosts: [HOST], hangProvisioning: true })
+    const started = await instance.start({ projectId: 'proj-1', storyId: 'story-1' })
+    await instance.cancel({ runId: started.run.id })
+    const again = await instance.cancel({ runId: started.run.id })
+
+    expect(again.run.failure?.code).toBe('STORY_RUN_CANCELLED')
+  })
+})
+
+describe('provisionScript', () => {
+  const request = {
+    workdir: '/runs/proj/story-abc',
+    remoteUrl: 'https://github.com/acme/api.git',
+    baseBranch: 'main',
+    workBranch: 'story/rate-limit',
+    token: 'ghp_secret',
+    committerName: 'Cadence Factory',
+    committerEmail: 'bot@example.com',
+  }
+
+  it('never puts the token in the script it sends', () => {
+    expect(provisionScript(request)).not.toContain('ghp_secret')
+  })
+
+  it('reads the credential off stdin and exports it for the git helper', () => {
+    const script = provisionScript(request)
+    expect(script).toContain('IFS= read -r DSH_STORY_RUN_TOKEN')
+    expect(script).toContain('export DSH_STORY_RUN_TOKEN')
+    expect(script).toContain('credential.helper')
+  })
+
+  it('refuses an occupied directory instead of cloning into it', () => {
+    expect(provisionScript(request)).toContain('already exists')
+  })
+
+  it('clones the named base branch and opens the work branch', () => {
+    const script = provisionScript(request)
+    expect(script).toContain("--branch 'main'")
+    expect(script).toContain("git checkout -q -b 'story/rate-limit'")
+  })
+})
+
+describe('remote path helpers', () => {
+  it('answers in POSIX regardless of the host platform', () => {
+    expect(joinRemote('/runs', 'proj', 'story')).toBe('/runs/proj/story')
+    expect(joinRemote('/runs/', '/proj/', 'story')).toBe('/runs/proj/story')
+    expect(parentOf('/runs/proj/story')).toBe('/runs/proj')
+    expect(parentOf('/runs/')).toBe('/')
+    expect(parentOf('/runs')).toBe('/')
+  })
+
+  it('reduces arbitrary titles to a usable segment, falling back when nothing survives', () => {
+    expect(pathSegment('Add Rate-Limiting!', 'x')).toBe('add-rate-limiting')
+    expect(pathSegment('限流', 'story-7')).toBe('story-7')
+    expect(pathSegment('---', 'fallback')).toBe('fallback')
+  })
+})
+
+describe('extractJson', () => {
+  it('prefers the last fenced block, which is where a phase is told to put it', () => {
+    const text = '```json\n{"a":1}\n```\nthen\n```json\n{"a":2}\n```'
+    expect(extractJson(text)).toStrictEqual({ a: 2 })
+  })
+
+  it('accepts a bare object rather than failing a phase over a missing fence', () => {
+    expect(extractJson('Here it is: {"verdict":"approved","findings":[]}'))
+      .toStrictEqual({ verdict: 'approved', findings: [] })
+  })
+
+  it('is not confused by braces inside strings', () => {
+    expect(extractJson('{"summary":"use { and } carefully"}'))
+      .toStrictEqual({ summary: 'use { and } carefully' })
+  })
+
+  it('answers undefined when there is no JSON at all', () => {
+    expect(extractJson('no json here')).toBeUndefined()
+    expect(extractJson('```json\nnot json\n```')).toBeUndefined()
+  })
+})
+
+describe('clarification handling', () => {
+  const round: ClarificationRound = {
+    round: 1,
+    askedAt: 0,
+    questions: [
+      {
+        id: 'store',
+        prompt: 'Which store backs the counter?',
+        control: { kind: 'single', options: [{ id: 'redis', label: 'Redis' }, { id: 'memory', label: 'In-memory' }] },
+        allowCustom: true,
+      },
+      {
+        id: 'routes',
+        prompt: 'Which routes are limited?',
+        control: { kind: 'multiple', options: [{ id: 'auth', label: '/auth' }, { id: 'api', label: '/api' }] },
+        allowCustom: false,
+      },
+      {
+        id: 'budget',
+        prompt: 'What is the per-minute budget?',
+        control: { kind: 'text' },
+        allowCustom: false,
+      },
+    ],
+  }
+
+  it('accepts answers that name real options', () => {
+    expect(validateAnswers(round, [
+      { questionId: 'store', selected: ['redis'] },
+      { questionId: 'routes', selected: ['auth', 'api'] },
+      { questionId: 'budget', selected: [], text: '60' },
+    ])).toBeUndefined()
+  })
+
+  it('refuses an option that was never offered', () => {
+    expect(validateAnswers(round, [{ questionId: 'store', selected: ['postgres'] }]))
+      .toMatch(/not an option/)
+  })
+
+  it('refuses a question that was never asked', () => {
+    expect(validateAnswers(round, [{ questionId: 'ghost', selected: [] }]))
+      .toMatch(/no question/)
+  })
+
+  it('refuses two choices on an exclusive question', () => {
+    expect(validateAnswers(round, [{ questionId: 'store', selected: ['redis', 'memory'] }]))
+      .toMatch(/accepts one option/)
+  })
+
+  it('renders answers as the labels the person chose', () => {
+    const rendered = renderClarifications([{
+      ...round,
+      answeredAt: 1,
+      answers: [
+        { questionId: 'store', selected: ['redis'] },
+        { questionId: 'routes', selected: ['auth'], text: 'and /admin' },
+        { questionId: 'budget', selected: [], text: '60' },
+      ],
+    }])
+    expect(rendered).toContain('Redis')
+    expect(rendered).toContain('/auth; and /admin')
+    expect(rendered).toContain('60')
+  })
+
+  it('renders nothing while no round has been answered', () => {
+    expect(renderClarifications([round])).toBe('')
+  })
+})
+
+describe('normalization of model output', () => {
+  it('omits absent optional keys rather than storing undefined', () => {
+    const question = normalizeQuestion({
+      id: 'q',
+      prompt: 'p',
+      rationale: undefined,
+      allowCustom: true,
+      control: { kind: 'single', options: [{ id: 'a', label: 'A', detail: undefined }] },
+    })
+    expect('rationale' in question).toBe(false)
+    expect(question.control.kind === 'single' && 'detail' in question.control.options[0]!).toBe(false)
+  })
+
+  it('clears the custom flag on a free-text question', () => {
+    const question = normalizeQuestion({
+      id: 'q',
+      prompt: 'p',
+      allowCustom: true,
+      control: { kind: 'text', placeholder: undefined },
+    })
+    expect(question.allowCustom).toBe(false)
+    expect('placeholder' in question.control).toBe(false)
+  })
+
+  it('keeps a finding location only when it has one', () => {
+    expect(normalizeFinding({
+      id: 'f1', severity: 'major', summary: 's', detail: 'd', file: undefined, line: undefined,
+    })).toStrictEqual({ id: 'f1', severity: 'major', summary: 's', detail: 'd' })
+  })
+})
+
+describe('review outcomes', () => {
+  const reviews = [
+    {
+      kind: 'code-review' as const,
+      pass: 1,
+      verdict: 'changes-requested' as const,
+      completedAt: 0,
+      findings: [
+        { id: 'a', severity: 'blocker' as const, summary: 'wrong', detail: 'd' },
+        { id: 'b', severity: 'minor' as const, summary: 'nit', detail: 'd' },
+      ],
+    },
+    {
+      kind: 'adversarial' as const,
+      pass: 1,
+      verdict: 'approved' as const,
+      completedAt: 0,
+      findings: [],
+    },
+  ]
+
+  it('sends back what meets the configured severity, and nothing below it', () => {
+    expect(findingsToFix(reviews, 'blocker').map(finding => finding.id)).toStrictEqual(['a'])
+    expect(findingsToFix(reviews, 'major').map(finding => finding.id)).toStrictEqual(['a'])
+    expect(findingsToFix(reviews, 'minor').map(finding => finding.id)).toStrictEqual(['a', 'b'])
+  })
+
+  it('can restrict to one pass, so an answered pass is not re-sent', () => {
+    expect(findingsToFix(reviews, 'minor', 1).map(finding => finding.id)).toStrictEqual(['a', 'b'])
+    expect(findingsToFix(reviews, 'minor', 2)).toStrictEqual([])
+  })
+
+  it('states the location of a blocking finding in the fix task', () => {
+    const prompt = buildFixPrompt([
+      { id: 'a', severity: 'blocker', summary: 'wrong', detail: 'd', file: 'src/x.ts', line: 12 },
+    ])
+    expect(prompt).toContain('src/x.ts:12')
+    expect(prompt).toContain('Do not commit')
+  })
+})
+
+describe('storyStatusFor', () => {
+  it('mirrors a live phase onto the board column that matches it', () => {
+    expect(storyStatusFor('provisioning')).toBe('planning')
+    expect(storyStatusFor('coding')).toBe('coding')
+    expect(storyStatusFor('reviewing')).toBe('testing')
+    expect(storyStatusFor('done')).toBe('done')
+  })
+
+  it('leaves a failed run where the operator last put its card', () => {
+    expect(storyStatusFor('failed')).toBeUndefined()
+  })
+})
+
+describe('the run-scoped sandbox shell', () => {
+  /** A context whose remote-host service resolves the given binding, if any. */
+  function toolContext(binding: { id: string; name: string; workdir?: string } | undefined) {
+    const ctx = new Context()
+    ctx.provide('remoteHosts', {
+      resolveForSession: () => binding,
+      connect: async () => { throw new Error('connect must not be reached without a workdir') },
+    })
+    return ctx
+  }
+
+  it('names itself bash, because that is what runs on the sandbox', () => {
+    const tool = createSandboxBashTool(toolContext(undefined), 'acme/api', 'story/x', {
+      maxBytes: 1024,
+      timeoutMs: 1000,
+    })
+    expect(tool.name).toBe(SANDBOX_BASH_NAME)
+  })
+
+  it('tells the model which checkout and branch it is working in', () => {
+    const tool = createSandboxBashTool(toolContext(undefined), 'acme/api', 'story/rate-limit', {
+      maxBytes: 1024,
+      timeoutMs: 1000,
+    })
+    expect(tool.description).toContain('acme/api')
+    expect(tool.description).toContain('story/rate-limit')
+    expect(tool.description).toContain('no file-editing tool')
+  })
+
+  it('refuses rather than running anywhere when the session has no checkout', async () => {
+    const tool = createSandboxBashTool(toolContext(undefined), 'acme/api', 'story/x', {
+      maxBytes: 1024,
+      timeoutMs: 1000,
+    })
+    await expect(tool.execute({ command: 'ls', description: 'list' }, { signal: new AbortController().signal } as never))
+      .rejects.toThrow(/not bound to a story-run checkout/)
+  })
+
+  it('refuses a binding that names a machine but no directory on it', async () => {
+    const tool = createSandboxBashTool(
+      toolContext({ id: 'rh-1', name: 'build-box' }),
+      'acme/api',
+      'story/x',
+      { maxBytes: 1024, timeoutMs: 1000 },
+    )
+    await expect(tool.execute({ command: 'ls', description: 'list' }, { signal: new AbortController().signal } as never))
+      .rejects.toThrow(/nowhere on the sandbox to run/)
+  })
+})
+
+describe('the model route', () => {
+  // A service registers itself on construction, so each case needs its own
+  // context rather than a shared one.
+  const construct = (config: ConstructorParameters<typeof StoryRunService>[1]) =>
+    () => new StoryRunService(harness().ctx, config)
+
+  it('refuses a half-stated route at load rather than at the first phase', () => {
+    expect(construct({ provider: 'openrouter' })).toThrow(/set together or not at all/)
+    expect(construct({ model: 'stealth/ox-alpha' })).toThrow(/set together or not at all/)
+  })
+
+  it('accepts a deployment that states both, and one that states neither', () => {
+    expect(construct({})).not.toThrow()
+    expect(construct({ provider: 'openrouter', model: 'stealth/ox-alpha' })).not.toThrow()
+  })
+})
+
+describe('resuming after a restart', () => {
+  it('picks up a run the previous process left mid-phase', async () => {
+    const { ctx, handle } = harness({ stories: [STORY], hosts: [HOST], hangProvisioning: true })
+    // The record a killed process leaves behind: a live phase with no driver.
+    await handle.global.set({
+      runs: [{
+        id: 'stranded', projectId: 'proj-1', storyId: 'story-1', phase: 'planning',
+        clarifications: [], reviews: [], fixes: [], usage: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+      }],
+    } as never)
+    const instance = new StoryRunService(ctx, {})
+    const init = (instance as unknown as Record<symbol, () => Promise<void>>)[Service.init]
+    await init?.call(instance)
+
+    // `start` for that story is refused because the resumed run holds it.
+    await expect(instance.start({ projectId: 'proj-1', storyId: 'story-1' }))
+      .rejects.toThrow(/already has a run in progress/)
+  })
+
+  it('leaves a run parked on an open round for the person who owns it', async () => {
+    const { ctx, handle } = harness({ stories: [STORY], hosts: [HOST], hangProvisioning: true })
+    await handle.global.set({
+      runs: [{
+        id: 'parked', projectId: 'proj-1', storyId: 'story-1', phase: 'clarifying',
+        clarifications: [{ round: 1, questions: [], askedAt: 0 }],
+        reviews: [], fixes: [], usage: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+      }],
+    } as never)
+    const instance = new StoryRunService(ctx, {})
+    const init = (instance as unknown as Record<symbol, () => Promise<void>>)[Service.init]
+    await init?.call(instance)
+
+    const listed = await instance.list({})
+    expect(listed.runs[0]?.phase).toBe('clarifying')
+  })
+})

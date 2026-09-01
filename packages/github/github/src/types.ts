@@ -178,3 +178,39 @@ export interface GithubDisconnectResult {
   /** Always success on return; failures throw as {@link GithubError}. */
   readonly ok: true
 }
+
+/** Request to list branches of one repository. */
+export interface GithubListBranchesRequest {
+  /** `owner/name` identity of the repo. */
+  readonly fullName: string
+}
+
+/** Result of listing branches of one repository. */
+export interface GithubListBranchesResult {
+  /** Branch names for the repository. */
+  readonly branches: readonly string[]
+}
+
+/** Request to create a real Pull Request on GitHub. */
+export interface CreateGithubPullRequestRequest {
+  /** Target repository full name (e.g. `owner/repo`). */
+  readonly fullName: string
+  /** PR title. */
+  readonly title: string
+  /** PR description / body. */
+  readonly body?: string
+  /** Feature branch name. */
+  readonly branch: string
+  /** Base branch to merge into (defaults to `main`). */
+  readonly baseBranch?: string
+  /** Files to commit to the branch before raising the PR. */
+  readonly files?: readonly { path: string; content: string }[]
+}
+
+/** Result of creating a GitHub Pull Request. */
+export interface CreateGithubPullRequestResult {
+  readonly ok: boolean
+  readonly prUrl?: string | undefined
+  readonly prNumber?: number | undefined
+  readonly message?: string | undefined
+}

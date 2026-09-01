@@ -1,7 +1,7 @@
 /**
  * Thin GitHub REST/device-flow HTTP client: form posts and JSON reads against
  * the device-code, token, and API endpoints, with explicit timeout and
- * non-ok/error-body classification. Stateless — every call takes its endpoint
+ * non-ok/error-body classification. Stateless â€” every call takes its endpoint
  * set and credentials explicitly, so one client serves a proxied deployment
  * and a test harness alike. No token is ever cached here.
  * @module @deepseek-ai/dsh-github/github-api
@@ -97,14 +97,14 @@ const FAILURE_DETAIL_MAX = 200
  */
 function truncated(text: string): string {
   const collapsed = text.replace(/\s+/g, ' ').trim()
-  return collapsed.length <= FAILURE_DETAIL_MAX ? collapsed : `${collapsed.slice(0, FAILURE_DETAIL_MAX)}…`
+  return collapsed.length <= FAILURE_DETAIL_MAX ? collapsed : `${collapsed.slice(0, FAILURE_DETAIL_MAX)}â€¦`
 }
 
 /**
  * Name the cause of one non-2xx response from its body: GitHub reports OAuth
  * refusals as `error`/`error_description` (a disabled device flow, wrong client
  * credentials) and REST refusals as `message`. Without this the status alone is
- * unactionable — every misconfiguration reads as `400`.
+ * unactionable â€” every misconfiguration reads as `400`.
  * @param response - the non-2xx response, whose body this consumes.
  * @returns the cause text, or the empty string when the body yields none.
  */
@@ -388,4 +388,35 @@ export async function fetchRepos(
     throw new GithubError('GitHub repo response is malformed', 'GITHUB_API_ERROR')
   }
   return body.map(repoFromJson)
+}
+
+/**
+ * List branches of a repository (`GET /repos/:owner/:repo/branches`, up to 100).
+ * @param token - the connected token.
+ * @param fullName - `owner/name` identity.
+ * @param endpoints - endpoint set to talk to.
+ * @param timeoutMs - request cap.
+ * @returns list of branch names.
+ */
+export async function fetchBranches(
+  token: string,
+  fullName: string,
+  endpoints: GithubEndpoints,
+  timeoutMs: number,
+): Promise<readonly string[]> {
+  const path = fullName.split('/').map(segment => encodeURIComponent(segment)).join('/')
+  let body: unknown
+  try {
+    body = await requestJson(
+      `${endpoints.apiBaseUrl}/repos/${path}/branches?per_page=100`,
+      { method: 'GET', headers: { 'Accept': 'application/vnd.github+json', 'Authorization': `Bearer ${token}` } },
+      timeoutMs,
+    )
+  } catch (error) {
+    throw repoAccessError(error, fullName)
+  }
+  if (!Array.isArray(body)) {
+    throw new GithubError('GitHub branch response is malformed', 'GITHUB_API_ERROR')
+  }
+  return body.map(item => String((item as Record<string, unknown>)['name'])).filter(b => b.length > 0)
 }

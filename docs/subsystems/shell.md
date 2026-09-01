@@ -75,12 +75,12 @@ interface ShellExecRequest {
  * Which machine one run executes on, as the tool layer resolves it from the
  * calling session.
  *
- * Deliberately just an identity and a label: the endpoint, the credential, and
- * the transport belong to the remote-host domain, which resolves them at
- * execution time. This seam therefore carries nothing a rendered result, a log
- * line, or a settings document could leak. The remote-host domain declares a
- * structurally identical projection of its own, so neither package depends on
- * the other for the type.
+ * Deliberately an identity, a label, and the directory to start in: the
+ * endpoint, the credential, and the transport belong to the remote-host
+ * domain, which resolves them at execution time. This seam therefore carries
+ * nothing a rendered result, a log line, or a settings document could leak.
+ * The remote-host domain declares a structurally identical projection of its
+ * own, so neither package depends on the other for the type.
  *
  * Absent means the operator's own machine, which is what a composition with no
  * remote-execution provider always resolves.
@@ -90,6 +90,13 @@ interface ShellRemoteTarget {
   id: string
   /** Display name, for the message a failed routed call reports. */
   name: string
+  /**
+   * Absolute directory on the target machine this call starts in, overriding
+   * the remote configuration's own working directory. Present when the calling
+   * session owns a checkout there; absent inherits the configuration's
+   * directory, which is what every session that owns none resolves.
+   */
+  workdir?: string | undefined
 }
 ```
 

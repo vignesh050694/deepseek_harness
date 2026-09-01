@@ -42,6 +42,12 @@ import {
 } from '@deepseek-ai/dsh-client-modules/client'
 import * as AppShell from './app-shell.ts'
 import { APP_SHELL_ID } from './app-shell.ts'
+import { AUTH_SIGNOUT_EVENT, createAuthStore, type AuthUser } from './auth-store.ts'
+import {
+  githubRemoteOf, readGithubConnection, runGithubDeviceFlow,
+  type GithubAccountInfo,
+} from './github-login.ts'
+import { createLoginFlowStore } from './login-flow.ts'
 import { AppRoot } from './AppRoot.tsx'
 import { getStaticModules } from './seed.ts'
 import { STATE_LABELS, createLoaderStatusStore, createSignal } from './loader-status.ts'
@@ -71,6 +77,22 @@ export class AppWebEntry {
   private readonly status = createLoaderStatusStore()
   private readonly settled = createSignal(false)
   private readonly error = createSignal<string | undefined>(undefined)
+  private readonly auth = createAuthStore()
+  private readonly flow = createLoginFlowStore()
+  /** Cancellation of the in-flight connect run; each new run aborts the previous one. */
+  private flowAbort: AbortController | undefined
+  // Stable gate inputs for AppRoot: the store objects and the connect closures
+  // keep one identity across renders (useSyncExternalStore subscription
+  // contract), so the login screen mounts exactly once per signed-out period.
+  private readonly loginGate = {
+    authed: this.auth,
+    flow: this.flow,
+    onConnect: (): void => { this.startGithubConnect() },
+    onCancelFlow: (): void => {
+      this.flowAbort?.abort()
+      this.flow.set({ stage: 'idle' })
+    },
+  }
   // Assigned by run() before any private method or settled-gated closure reads them.
   private ctx!: Context
   private modules!: ClientModuleSystem
@@ -117,6 +139,7 @@ export class AppWebEntry {
         settled={this.settled}
         status={this.status}
         error={this.error}
+        login={this.loginGate}
         renderApp={() => {
           const shell = this.ctx.get('appShell')
           // Unreachable after a clean settle (the app-shell entry is in every graph).
@@ -132,9 +155,21 @@ export class AppWebEntry {
     // factory registered before any materialization).
     const prefetching = this.prefetchImmediateTier()
     this.ctx = new Context()
+    if (typeof window !== 'undefined') {
+      window.addEventListener(AUTH_SIGNOUT_EVENT, () => {
+        this.flowAbort?.abort()
+        this.flow.set({ stage: 'idle' })
+        const github = githubRemoteOf(this.ctx)
+        void github?.disconnect?.()
+      })
+    }
     try {
       await this.runPluginBoot(prefetching)
       this.settled.set(true)
+      // The host's connection is the authority: a connected deployment signs
+      // straight into the home screen with the real account, and a stale or
+      // placeholder local session falls back to the login screen.
+      this.syncAuthWithHost()
     } catch (reason) {
       // Stay on the loading page; surface the sweep report (fail loud).
       console.error(reason)
@@ -144,7 +179,63 @@ export class AppWebEntry {
 
   /** Unmount the shell (loading page or settled UI). */
   dispose(): void {
+    this.flowAbort?.abort()
     this.root?.unmount()
+  }
+
+  /** Project a wire account onto the persisted session identity. */
+  private accountToAuthUser(account: GithubAccountInfo): AuthUser {
+    return {
+      provider: 'github',
+      login: account.login,
+      ...account.name !== undefined ? { name: account.name } : {},
+      ...account.avatarUrl !== undefined ? { avatarUrl: account.avatarUrl } : {},
+    }
+  }
+
+  /**
+   * Run one Connect to GitHub gesture: drive the host's OAuth device flow and
+   * sign in with the authorized identity.
+   */
+  private startGithubConnect(): void {
+    this.flowAbort?.abort()
+    const controller = new AbortController()
+    this.flowAbort = controller
+    const github = githubRemoteOf(this.ctx)
+    if (github === undefined) {
+      this.flow.set({
+        stage: 'error',
+        message: 'GitHub integration service is not available. Please verify server configuration.',
+      })
+      return
+    }
+    this.flow.set({ stage: 'starting' })
+    void runGithubDeviceFlow(github, controller.signal, {
+      onCode: (start) => {
+        this.flow.set({ stage: 'code', userCode: start.userCode, verificationUri: start.verificationUri })
+      },
+      onAuthorized: (account) => {
+        this.auth.signIn(this.accountToAuthUser(account))
+        this.flow.set({ stage: 'idle' })
+      },
+      onError: (message) => {
+        this.flow.set({ stage: 'error', message })
+      },
+    })
+  }
+
+  /**
+   * Sync the session with the host's GitHub connection: a connected host
+   * (re)instates the real identity on every load.
+   */
+  private syncAuthWithHost(): void {
+    const github = githubRemoteOf(this.ctx)
+    if (github === undefined) return
+    void readGithubConnection(github).then((read) => {
+      if (read.kind === 'connected') {
+        this.auth.signIn(this.accountToAuthUser(read.account))
+      }
+    })
   }
 
   /** Prefetch the immediately tier (factory registration only; failures defer to the import path). */

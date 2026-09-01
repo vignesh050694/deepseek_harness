@@ -57,6 +57,16 @@
     - id: storage
       name: '@deepseek-ai/dsh-storage'
 
+    - id: storage-postgres
+      name: '@deepseek-ai/dsh-storage-postgres'
+      config:
+        host: !!js process.env.SWFT_DB_HOST ?? '103.86.177.52'
+        port: !!js Number(process.env.SWFT_DB_PORT) || 5432
+        database: !!js process.env.SWFT_DB_NAME ?? 'cadance_software_factory'
+        user: !!js process.env.SWFT_DB_USER ?? 'postgres'
+        passwordEnv: 'SWFT_DB_PASSWORD'
+        schema: !!js process.env.SWFT_DB_SCHEMA ?? 'ds_harness_cf'
+
     - id: storage-json
       name: '@deepseek-ai/dsh-storage-json'
       config:
@@ -65,12 +75,47 @@
     - id: storage-domain
       name: '@deepseek-ai/dsh-storage-domain'
       config:
-        backend: json
+        backend: postgres
 
-    # The shared user-story list lives in a storage domain, so it belongs to
-    # this layer rather than base: only the web profile composes storage.
-    - id: user-story
-      name: '@deepseek-ai/dsh-user-story'
+    # The shared project management list with multi-repo support in PostgreSQL
+    - id: project-management
+      name: '@deepseek-ai/dsh-project-management'
+
+    # The autonomous story pipeline over the project list: clarification
+    # rounds, repository-derived planning, sandbox coding, and the two reviews.
+    # It runs every phase on a machine from the remote-host domain, so it is
+    # mounted beside that row rather than in the base layer.
+    #
+    # No `provider`/`model` here on purpose: the pipeline inherits the
+    # deployment's default model selection, which the Models page writes and
+    # `agent-default-model` serves live. Naming a route here would pin story
+    # runs to a model the operator never chose and cannot change from the UI.
+    # A deployment that genuinely wants unattended runs on a different route
+    # from its conversations states both fields; stating one fails at load.
+    - id: story-run
+      name: '@deepseek-ai/dsh-story-run'
+      config:
+        agentPreset: story
+        sandboxRoot: !!js process.env.SWFT_STORY_RUN_ROOT ?? '/tmp/cadence-runs'
+        # This deployment fixes everything its reviews raise, not only what
+        # makes the change wrong; `maxCodingPasses` bounds the loop.
+        fixSeverity: minor
+        # The run's last step pushes its branch and opens a pull request. This
+        # is the one action that leaves the sandbox, which is why it is stated
+        # here rather than assumed.
+        openPullRequest: true
+        # USD per MILLION tokens, as the provider's catalogue lists them. Used
+        # only to price usage a run already recorded; a model absent here shows
+        # tokens without a cost rather than an invented one.
+        modelPricing:
+          anthropic/claude-sonnet-4.5: { input: 3, output: 15 }
+          anthropic/claude-haiku-4.5: { input: 1, output: 5 }
+          openai/gpt-5.1-codex: { input: 1.25, output: 10 }
+          openai/gpt-5-mini: { input: 0.25, output: 2 }
+          google/gemini-2.5-flash: { input: 0.3, output: 2.5 }
+          google/gemini-2.5-flash-lite: { input: 0.1, output: 0.4 }
+          deepseek/deepseek-v3.2: { input: 0.27, output: 0.4 }
+          z-ai/glm-5.3-flash: { input: 0.6, output: 2 }
 
     # GitHub connection and repo provisioning behind the Settings surface and
     # the story Develop flow — both web-only consumers.
@@ -79,8 +124,7 @@
     - id: github
       name: '@deepseek-ai/dsh-github'
       config:
-        #clientId: !!js process.env.GITHUB_CLIENT_ID ?? ''
-        clientId: 'Iv23lillW7Plvh8ua14V'
+        clientId: !!js process.env.GITHUB_CLIENT_ID ?? ''
 
     # Remote sandbox machines behind the Settings surface and the routed bash
     # executor. The store lives in a storage domain, so this row belongs to
@@ -329,10 +373,9 @@
     - id: ui-goal
       name: '@deepseek-ai/dsh-client-ui-goal'
 
-    # User-story surface: the AddStoryDock above the composer records new
-    # stories and lists the durable userStories session projection.
-    - id: ui-user-story
-      name: '@deepseek-ai/dsh-client-ui-user-story'
+    # Projects surface: sidebar trigger, multi-repo project creation, and cards grid
+    - id: ui-projects
+      name: '@deepseek-ai/dsh-client-ui-projects'
 
     # GitHub surfaces over the github Remote: the settings card (connect,
     # inspect repositories, disconnect) and the repository chooser that fills

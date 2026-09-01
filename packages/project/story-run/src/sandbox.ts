@@ -1,0 +1,353 @@
+/**
+ * Everything one run does on its sandbox machine: the per-run checkout it is
+ * given, the commands it runs there, and the diff it is judged on.
+ *
+ * Every command in this module travels the remote-host domain's pooled SSH
+ * connection, so the harness machine never holds the repository. The GitHub
+ * token reaches the clone over that connection's stdin and is read into a
+ * shell variable rather than written into the command line or into
+ * `.git/config`: an argv on the sandbox is readable by every account on it,
+ * and a token left in a clone outlives the run that needed it.
+ *
+ * @module @deepseek-ai/dsh-story-run/src/sandbox
+ */
+
+import { shellQuote } from '@deepseek-ai/dsh-remote-host'
+import type { RemoteExecutionAddress, SshConnection } from '@deepseek-ai/dsh-remote-host'
+import { sshExec } from '@deepseek-ai/dsh-remote-host'
+
+/** The outcome of one command this module ran on the sandbox. */
+export interface SandboxCommandOutcome {
+  /** The command as it was sent, with no credential material in it. */
+  readonly command: string
+  /** Exit status; null when a signal ended the command. */
+  readonly exitCode: number | null
+  /** Captured stdout, truncated at the caller's budget. */
+  readonly stdout: string
+  /** Captured stderr, truncated at the caller's budget. */
+  readonly stderr: string
+}
+
+/** Per-call budgets for one sandbox command. */
+export interface SandboxCommandBudget {
+  /** Per-stream capture budget in bytes. */
+  readonly maxBytes: number
+  /** Whole-command deadline in milliseconds. */
+  readonly timeoutMs: number
+  /** Cancels the command when it fires. */
+  readonly signal?: AbortSignal
+}
+
+/** What {@link provisionCheckout} needs to create one run's working copy. */
+export interface ProvisionRequest {
+  /** Absolute directory on the sandbox the checkout is created at. */
+  readonly workdir: string
+  /** Plain HTTPS remote to clone, never token-bearing. */
+  readonly remoteUrl: string
+  /** Branch to clone. */
+  readonly baseBranch: string
+  /** Branch created for this run's commits. */
+  readonly workBranch: string
+  /** GitHub token, delivered over stdin and never stored on the sandbox. */
+  readonly token: string
+  /** `user.name` recorded on this checkout's commits. */
+  readonly committerName: string
+  /** `user.email` recorded on this checkout's commits. */
+  readonly committerEmail: string
+}
+
+/**
+ * A sandbox command that exited non-zero, carrying the streams a person needs
+ * to see why. The message never repeats the command's environment, which is
+ * where the token was.
+ */
+export class SandboxCommandError extends Error {
+  /**
+   * @param outcome - the failed command and its captured output.
+   */
+  constructor(readonly outcome: SandboxCommandOutcome) {
+    super(`sandbox command failed (exit ${String(outcome.exitCode)}): ${outcome.stderr.trim() || outcome.stdout.trim()}`)
+    this.name = 'SandboxCommandError'
+  }
+}
+
+/**
+ * Run one command on the sandbox and capture both streams.
+ * @param connection - the pooled SSH connection to that machine.
+ * @param command - the shell command to run.
+ * @param workdir - absolute directory to run it in; absent uses the login shell's.
+ * @param budget - capture, deadline, and cancellation for this call.
+ * @param stdin - bytes written to the command before its stdin is closed.
+ * @returns the exit status and both captured streams.
+ */
+export async function runSandboxCommand(
+  connection: SshConnection,
+  command: string,
+  workdir: string | undefined,
+  budget: SandboxCommandBudget,
+  stdin?: string,
+): Promise<SandboxCommandOutcome> {
+  const result = await sshExec(connection.client, command, {
+    maxBytes: budget.maxBytes,
+    timeoutMs: budget.timeoutMs,
+    ...workdir === undefined ? {} : { workdir },
+    ...budget.signal === undefined ? {} : { signal: budget.signal },
+    ...stdin === undefined ? {} : { stdin },
+  })
+  return {
+    command,
+    exitCode: result.exitCode,
+    stdout: result.stdout.text,
+    stderr: result.stderr.text,
+  }
+}
+
+/**
+ * Run one command and reject when it exits non-zero.
+ * @param connection - the pooled SSH connection to that machine.
+ * @param command - the shell command to run.
+ * @param workdir - absolute directory to run it in.
+ * @param budget - capture, deadline, and cancellation for this call.
+ * @param stdin - bytes written to the command before its stdin is closed.
+ * @returns the successful outcome.
+ * @throws {@link SandboxCommandError} when the command exits non-zero.
+ */
+export async function requireSandboxCommand(
+  connection: SshConnection,
+  command: string,
+  workdir: string | undefined,
+  budget: SandboxCommandBudget,
+  stdin?: string,
+): Promise<SandboxCommandOutcome> {
+  const outcome = await runSandboxCommand(connection, command, workdir, budget, stdin)
+  if (outcome.exitCode !== 0) throw new SandboxCommandError(outcome)
+  return outcome
+}
+
+/**
+ * The git credential helper the clone authenticates with: it answers from the
+ * shell variable the script read off stdin, so the token is never an argument
+ * and never reaches `.git/config`.
+ */
+const CREDENTIAL_HELPER
+  = '!f() { printf \'username=x-access-token\\npassword=%s\\n\' "$DSH_STORY_RUN_TOKEN"; }; f'
+
+/**
+ * Compose the provisioning script. Split out from {@link provisionCheckout} so
+ * the exact text a sandbox is asked to run is testable without a machine.
+ * @param request - the checkout to create.
+ * @returns the script, which reads its token from the first line of stdin.
+ */
+export function provisionScript(request: ProvisionRequest): string {
+  const dir = shellQuote(request.workdir)
+  return [
+    'set -e',
+    'IFS= read -r DSH_STORY_RUN_TOKEN',
+    'export DSH_STORY_RUN_TOKEN',
+    `if [ -e ${dir} ]; then printf '%s\\n' "story-run: ${request.workdir} already exists" >&2; exit 3; fi`,
+    `mkdir -p ${shellQuote(parentOf(request.workdir))}`,
+    'export GIT_TERMINAL_PROMPT=0',
+    [
+      'git',
+      `-c credential.helper=${shellQuote(CREDENTIAL_HELPER)}`,
+      'clone --quiet --single-branch',
+      `--branch ${shellQuote(request.baseBranch)}`,
+      shellQuote(request.remoteUrl),
+      dir,
+    ].join(' '),
+    `cd ${dir}`,
+    `git config user.name ${shellQuote(request.committerName)}`,
+    `git config user.email ${shellQuote(request.committerEmail)}`,
+    `git checkout -q -b ${shellQuote(request.workBranch)}`,
+    'git rev-parse HEAD',
+  ].join('\n')
+}
+
+/**
+ * Create one run's working copy on the sandbox: clone the base branch into the
+ * run's own directory, stamp the committer identity, and branch for the work.
+ * @param connection - the pooled SSH connection to that machine.
+ * @param request - the checkout to create.
+ * @param budget - capture, deadline, and cancellation for the clone.
+ * @returns the commit the work branch starts at.
+ * @throws {@link SandboxCommandError} when the clone or the branch fails.
+ */
+export async function provisionCheckout(
+  connection: SshConnection,
+  request: ProvisionRequest,
+  budget: SandboxCommandBudget,
+): Promise<string> {
+  const outcome = await requireSandboxCommand(
+    connection,
+    provisionScript(request),
+    undefined,
+    budget,
+    `${request.token}\n`,
+  )
+  return outcome.stdout.trim()
+}
+
+/**
+ * Read the unified diff of a run's work so far: everything on the work branch
+ * that is not on its base, plus anything still uncommitted.
+ * @param connection - the pooled SSH connection to that machine.
+ * @param workdir - the run's checkout.
+ * @param baseBranch - the branch the work is measured against.
+ * @param budget - capture, deadline, and cancellation for the call.
+ * @returns the diff text, empty when nothing has changed yet.
+ */
+export async function readDiff(
+  connection: SshConnection,
+  workdir: string,
+  baseBranch: string,
+  budget: SandboxCommandBudget,
+): Promise<string> {
+  const outcome = await runSandboxCommand(
+    connection,
+    `git add -A && git diff ${shellQuote(`origin/${baseBranch}`)} --`,
+    workdir,
+    budget,
+  )
+  return outcome.exitCode === 0 ? outcome.stdout : ''
+}
+
+/**
+ * Commit whatever the coding phase left in the working tree.
+ * @param connection - the pooled SSH connection to that machine.
+ * @param workdir - the run's checkout.
+ * @param message - the commit message.
+ * @param budget - capture, deadline, and cancellation for the call.
+ * @returns the outcome; a tree with nothing staged exits non-zero and is the
+ * caller's to interpret, because "the agent changed nothing" is a run outcome
+ * rather than an infrastructure failure.
+ */
+export async function commitWork(
+  connection: SshConnection,
+  workdir: string,
+  message: string,
+  budget: SandboxCommandBudget,
+): Promise<SandboxCommandOutcome> {
+  return await runSandboxCommand(
+    connection,
+    `git add -A && git commit -q -m ${shellQuote(message)}`,
+    workdir,
+    budget,
+  )
+}
+
+/**
+ * Compose the push script. Split out like {@link provisionScript} so the exact
+ * text a sandbox runs is testable without a machine, and for the same reason
+ * it reads its token from stdin rather than carrying it in the command.
+ * @param workBranch - the branch to publish.
+ * @returns the script, which reads its token from the first line of stdin.
+ */
+export function pushScript(workBranch: string): string {
+  return [
+    'set -e',
+    'IFS= read -r DSH_STORY_RUN_TOKEN',
+    'export DSH_STORY_RUN_TOKEN',
+    'export GIT_TERMINAL_PROMPT=0',
+    [
+      'git',
+      `-c credential.helper=${shellQuote(CREDENTIAL_HELPER)}`,
+      'push --set-upstream origin',
+      shellQuote(workBranch),
+    ].join(' '),
+  ].join('\n')
+}
+
+/**
+ * Publish one run's branch to its GitHub remote.
+ * @param connection - the pooled SSH connection to that machine.
+ * @param workdir - the run's checkout.
+ * @param workBranch - the branch to push.
+ * @param token - GitHub token, delivered over stdin and never stored.
+ * @param budget - capture, deadline, and cancellation for the push.
+ * @returns the push outcome; a non-zero exit is the caller's to classify.
+ */
+export async function pushBranch(
+  connection: SshConnection,
+  workdir: string,
+  workBranch: string,
+  token: string,
+  budget: SandboxCommandBudget,
+): Promise<SandboxCommandOutcome> {
+  return await runSandboxCommand(connection, pushScript(workBranch), workdir, budget, `${token}\n`)
+}
+
+/**
+ * Remove one run's checkout from the sandbox.
+ * @param connection - the pooled SSH connection to that machine.
+ * @param workdir - the directory to remove.
+ * @param budget - capture, deadline, and cancellation for the call.
+ * @returns the outcome; a directory that is already gone exits zero.
+ */
+export async function removeCheckout(
+  connection: SshConnection,
+  workdir: string,
+  budget: SandboxCommandBudget,
+): Promise<SandboxCommandOutcome> {
+  return await runSandboxCommand(connection, `rm -rf ${shellQuote(workdir)}`, undefined, budget)
+}
+
+/**
+ * The address the shell seam routes a run's agents to: the sandbox plus the
+ * run's own directory on it.
+ * @param sandboxId - the remote-host configuration.
+ * @param sandboxName - its display label, for the message a failed call reports.
+ * @param workdir - the run's checkout on that machine.
+ * @returns the routing address.
+ */
+export function executionAddress(
+  sandboxId: string,
+  sandboxName: string,
+  workdir: string,
+): RemoteExecutionAddress {
+  return { id: sandboxId, name: sandboxName, workdir }
+}
+
+/**
+ * The parent of an absolute POSIX path. Written here rather than taken from
+ * `node:path` because the path names a directory on the SANDBOX, and this
+ * process may be a Windows host whose `path.dirname` would answer in the wrong
+ * separator.
+ * @param path - an absolute POSIX path.
+ * @returns its parent directory, or `/` for a first-level path.
+ */
+export function parentOf(path: string): string {
+  const trimmed = path.endsWith('/') ? path.slice(0, -1) : path
+  const cut = trimmed.lastIndexOf('/')
+  return cut <= 0 ? '/' : trimmed.slice(0, cut)
+}
+
+/**
+ * Join POSIX path segments for the sandbox, for the same reason
+ * {@link parentOf} exists.
+ * @param segments - the segments, the first of which is absolute.
+ * @returns the joined path with no repeated or trailing separators.
+ */
+export function joinRemote(...segments: readonly string[]): string {
+  const joined = segments
+    .map(segment => segment.replace(/^\/+|\/+$/g, ''))
+    .filter(segment => segment.length > 0)
+    .join('/')
+  return segments[0]?.startsWith('/') === true ? `/${joined}` : joined
+}
+
+/**
+ * Reduce arbitrary text to one path or git-ref segment: lowercase, with every
+ * run of unsupported characters collapsed to a single hyphen. Used for the
+ * directory and branch a run is given, so a story titled with punctuation or
+ * non-Latin text still produces a usable name.
+ * @param value - the raw text.
+ * @param fallback - the segment to use when nothing survives the reduction.
+ * @returns the sanitized segment.
+ */
+export function pathSegment(value: string, fallback: string): string {
+  const cleaned = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return cleaned.length > 0 ? cleaned : fallback
+}

@@ -144,14 +144,16 @@ export class RemoteBashExecutor extends SandboxBashExecutor {
   }
 
   /**
-   * The directory a routed command starts in: the remote configuration's own
-   * working directory, never `spec.workdir`. The resolved workdir names a path
-   * on THIS machine — the workspace directory, or the session's cwd — and
-   * entering it on the remote host would either fail or, worse, succeed
-   * against an unrelated directory that happens to share the spelling.
+   * The directory a routed command starts in: the directory the tool layer
+   * resolved on the TARGET machine when the calling session was bound to one,
+   * otherwise the remote configuration's own — never `spec.workdir`. The
+   * resolved `spec.workdir` names a path on THIS machine (the workspace
+   * directory, or the session's cwd), and entering it on the remote host would
+   * either fail or, worse, succeed against an unrelated directory that happens
+   * to share the spelling.
    */
-  private remoteWorkdir(host: RemoteHost): string | undefined {
-    return host.workdir
+  private remoteWorkdir(host: RemoteHost, target: ShellRemoteTarget): string | undefined {
+    return target.workdir ?? host.workdir
   }
 
   /** Run one command on the target machine with this executor's deadline and cause classification. */
@@ -166,7 +168,7 @@ export class RemoteBashExecutor extends SandboxBashExecutor {
         maxBytes: spec.stdoutMaxBytes,
         env: this.remoteEnv(spec),
         signal: d.signal,
-        ...this.remoteWorkdir(host) === undefined ? {} : { workdir: this.remoteWorkdir(host) },
+        ...this.remoteWorkdir(host, target) === undefined ? {} : { workdir: this.remoteWorkdir(host, target) },
         ...spec.stdin === undefined ? {} : { stdin: spec.stdin },
       })
     } catch (error) {
@@ -256,7 +258,7 @@ export class RemoteBashExecutor extends SandboxBashExecutor {
     const { host, connection } = await this.ctx.remoteHosts.connect(target)
     const channel = await sshOpen(connection.client, spec.command, {
       env: this.remoteEnv(spec),
-      ...this.remoteWorkdir(host) === undefined ? {} : { workdir: this.remoteWorkdir(host) },
+      ...this.remoteWorkdir(host, target) === undefined ? {} : { workdir: this.remoteWorkdir(host, target) },
     })
     adopt(channel)
     const outcome = await new Promise<{ exitCode: number | null; signal: string | null }>((resolve) => {

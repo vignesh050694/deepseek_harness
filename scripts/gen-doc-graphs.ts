@@ -378,6 +378,22 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Holds the connected token in the credential seam and clones a selected repo through the subprocess seam; the caller registers the returned path as a workspace.',
   },
   {
+    key: 'projects',
+    pkg: 'project-management',
+    title: 'Durable project and story board',
+    mode: 'core',
+    consumers: ['story-run', 'client-ui-projects'],
+    note: 'Holds the shared project list, their linked repositories, and the story cards in a storage domain; the story pipeline reads a story to run it and mirrors each run phase back onto the card.',
+  },
+  {
+    key: 'storyRuns',
+    pkg: 'story-run',
+    title: 'Autonomous story pipeline',
+    mode: 'core',
+    consumers: ['client-ui-projects'],
+    note: 'Drives one story through clarification, planning, coding, and two reviews, binding every phase agent to a per-run checkout on a remote-host sandbox so no repository reaches the harness machine.',
+  },
+  {
     key: 'remoteHosts',
     pkg: 'remote-host',
     title: 'Remote sandbox machines and their SSH connections',
