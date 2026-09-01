@@ -1,20 +1,28 @@
 /**
- * StoryTimelineTab: the pipeline as a vertical rail — one node per phase, a
- * connector that fills in as the run advances, and the run's own activity
- * beneath it.
+ * StoryTimelineTab: where the run is, as a vertical rail of phases with a
+ * progress read-out and, once it exists, the pull request it opened.
  *
- * Vertical rather than horizontal because the phase names are sentences and
- * the list grows downward with the activity feed under it; a row of five
- * columns would truncate every label.
+ * It carries no activity log. Two views of the same commands is one too many,
+ * and the Terminal is the one that can show a command's output; the Timeline
+ * answers the narrower question this tab is for — which phase, and how far.
  *
  * @module @deepseek-ai/dsh-client-ui-projects/StoryTimelineTab
  */
 
+import { useEffect, useState } from 'react'
 import clsx from 'clsx'
 import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
-import { PHASE_DETAIL, PHASE_NAME, PHASE_ORDER, standingOf } from './phase-view.ts'
+import {
+  PHASE_DETAIL,
+  PHASE_NAME,
+  PHASE_ORDER,
+  humanElapsed,
+  isWorking,
+  phaseStartedAt,
+  reachedIndex,
+  standingOf,
+} from './phase-view.ts'
 import { isAwaitingAnswers } from './story-run-controller.ts'
-import { WorkingStrip } from './WorkingStrip.tsx'
 import css from './StoryWorkspace.module.css'
 
 /** Props of the timeline surface. */
@@ -23,8 +31,8 @@ export interface StoryTimelineTabProps {
   run: StoryRun | undefined
 }
 
-/** The badge one active step carries, when it has something to say. */
-function badgeFor(run: StoryRun): { text: string; tone: 'active' | 'done' | 'stopped' } | undefined {
+/** The badge the current step carries. */
+function badgeFor(run: StoryRun): { text: string; tone: 'active' | 'done' | 'stopped' } {
   if (run.phase === 'failed') return { text: 'stopped', tone: 'stopped' }
   if (run.phase === 'done') return { text: 'complete', tone: 'done' }
   if (isAwaitingAnswers(run)) return { text: 'your turn', tone: 'active' }
@@ -34,36 +42,68 @@ function badgeFor(run: StoryRun): { text: string; tone: 'active' | 'done' | 'sto
 /**
  * The timeline tab.
  * @param props - the run to follow.
- * @returns the phase rail and the activity feed.
+ * @returns the progress head, the pull request, and the phase rail.
  */
 export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
-  const badge = run === undefined ? undefined : badgeFor(run)
+  const reached = reachedIndex(run)
   const activeIndex = PHASE_ORDER.findIndex((_, index) => standingOf(index, run) === 'active')
+  const complete = PHASE_ORDER.filter((_, index) => standingOf(index, run) === 'done').length
+  const working = isWorking(run)
+  const startedAt = run === undefined ? 0 : phaseStartedAt(run)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!working) return
+    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [working])
+
+  const pr = run?.pullRequest
 
   return (
     <div className={css.tlWrap}>
-      <WorkingStrip run={run} />
+      <div className={css.tlTop}>
+        <div className={css.tlHeading}>
+          <h3 className={css.tlTitle}>Pipeline</h3>
+          <p className={css.tlWhere}>
+            {run === undefined
+              ? 'No run yet. Starting one clones the repository into your sandbox.'
+              : run.sandbox !== undefined && run.sandbox.workdir.length > 0
+                ? `${run.sandbox.repository} · ${run.sandbox.sandboxName}:${run.sandbox.workdir}`
+                : 'Preparing the sandbox checkout.'}
+          </p>
+        </div>
+        <div className={css.tlProgress}>
+          <span className={css.tlProgressNum}>{complete}</span>
+          <span className={css.tlProgressOf}>{` / ${String(PHASE_ORDER.length)}`}</span>
+          <span className={css.tlProgressLabel}>complete</span>
+        </div>
+      </div>
 
-      <header className={css.tlHead}>
-        <h3 className={css.tlTitle}>Pipeline</h3>
-        <p className={css.tlSub}>
-          {run === undefined
-            ? 'No run yet. Starting one clones the repository into your sandbox, then the agent reads the '
-              + 'requirement and asks what it needs before planning.'
-            : run.sandbox !== undefined && run.sandbox.workdir.length > 0
-              ? `${run.sandbox.repository} on ${run.sandbox.sandboxName}:${run.sandbox.workdir}`
-              : 'Preparing the sandbox checkout.'}
-        </p>
-      </header>
+      <div className={css.tlBar}>
+        <div
+          className={css.tlBarFill}
+          style={{ width: `${String(Math.round((complete / PHASE_ORDER.length) * 100))}%` }}
+        />
+      </div>
+
+      {pr !== undefined && (
+        <a className={css.tlPr} href={pr.url} target="_blank" rel="noopener noreferrer">
+          <span className={css.tlPrMark}>↗</span>
+          <span className={css.tlPrText}>
+            <span className={css.tlPrTitle}>{`Pull request #${String(pr.number)} is open`}</span>
+            <span className={css.tlPrUrl}>{pr.url}</span>
+          </span>
+          <span className={css.tlPrGo}>→</span>
+        </a>
+      )}
 
       <ol className={css.tlList}>
         {PHASE_ORDER.map((phase, index) => {
           const standing = standingOf(index, run)
+          const active = index === activeIndex && reached >= 0
           return (
-            <li
-              key={phase}
-              className={clsx(css.tlStep, standing === 'done' && css.tlStepDone)}
-            >
+            <li key={phase} className={clsx(css.tlStep, standing === 'done' && css.tlStepDone)}>
               <span
                 className={clsx(
                   css.tlNode,
@@ -73,22 +113,35 @@ export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
               >
                 {standing === 'done' ? '✓' : String(index + 1)}
               </span>
-              <div className={css.tlBody}>
-                <p className={clsx(css.tlName, standing === 'pending' && css.tlNamePending)}>
-                  {PHASE_NAME[phase]}
-                  {index === activeIndex && badge !== undefined && (
+              <div className={clsx(css.tlBody, active && css.tlBodyActive)}>
+                <div className={css.tlRow}>
+                  <p
+                    className={clsx(
+                      css.tlName,
+                      standing === 'done' && css.tlNameDone,
+                      standing === 'pending' && css.tlNamePending,
+                    )}
+                  >
+                    {PHASE_NAME[phase]}
+                  </p>
+                  {active && run !== undefined && (
                     <span
                       className={clsx(
                         css.tlBadge,
-                        badge.tone === 'done' && css.tlBadgeDone,
-                        badge.tone === 'stopped' && css.tlBadgeStopped,
+                        badgeFor(run).tone === 'done' && css.tlBadgeDone,
+                        badgeFor(run).tone === 'stopped' && css.tlBadgeStopped,
                       )}
                     >
-                      {badge.text}
+                      {badgeFor(run).text}
                     </span>
                   )}
+                  {active && working && (
+                    <span className={css.tlElapsed}>{humanElapsed(now - startedAt)}</span>
+                  )}
+                </div>
+                <p className={clsx(css.tlDesc, standing === 'pending' && css.tlDescPending)}>
+                  {PHASE_DETAIL[phase]}
                 </p>
-                <p className={css.tlDesc}>{PHASE_DETAIL[phase]}</p>
               </div>
             </li>
           )
@@ -96,41 +149,9 @@ export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
       </ol>
 
       {run?.failure !== undefined && (
-        <p className={clsx(css.runNotice, css.runFailure)}>
+        <p className={css.tlFailure}>
           {`${PHASE_NAME[run.failure.phase]} failed — ${run.failure.message}`}
         </p>
-      )}
-
-      {run !== undefined && run.events.length > 0 && (
-        <>
-          <div className={css.feedHead}>
-            <h3 className={css.feedTitle}>Activity</h3>
-            <span className={css.feedCount}>{`${String(run.events.length)} entries`}</span>
-          </div>
-          <ul className={css.feedList}>
-            {[...run.events].reverse().map(event => (
-              <li
-                key={event.seq}
-                className={clsx(
-                  css.feedItem,
-                  event.kind === 'error' && css.feedItemError,
-                  event.kind === 'phase' && css.feedItemPhase,
-                )}
-              >
-                <span className={css.feedTime}>
-                  {new Date(event.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </span>
-                <div>
-                  <p className={css.feedText}>{event.text}</p>
-                  <p className={css.feedMeta}>
-                    {PHASE_NAME[event.phase]}
-                    {event.exitCode === undefined ? '' : ` · exit ${String(event.exitCode)}`}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
       )}
     </div>
   )

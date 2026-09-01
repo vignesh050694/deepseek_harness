@@ -74,45 +74,6 @@ function pillFor(run: StoryRun): string {
   return isAwaitingAnswers(run) ? 'awaiting answers' : PHASE_LABELS[run.phase]
 }
 
-/** The one-line status the workspace opens with. */
-function noticeFor(run: StoryRun | undefined): { text: string; failed: boolean } {
-  if (run === undefined) {
-    return {
-      text: 'No run yet. Starting one clones the repository into your sandbox, then the agent reads '
-        + 'the requirement and asks what it needs before planning.',
-      failed: false,
-    }
-  }
-  if (run.phase === 'failed') {
-    return { text: run.failure?.message ?? 'The run stopped.', failed: true }
-  }
-  if (run.phase === 'clarifying') {
-    return {
-      text: isAwaitingAnswers(run)
-        ? 'The agent is waiting on your answers in the Clarify tab.'
-        : 'The agent is reading the checkout to decide what it needs to ask.',
-      failed: false,
-    }
-  }
-  if (run.phase === 'done') {
-    const open = run.reviews.flatMap(review => review.findings).length
-    const fixed = run.fixes.flatMap(pass => pass.fixed).length
-    const pr = run.pullRequest
-    return {
-      text: [
-        pr === undefined
-          ? 'The work is on the run branch in the sandbox; nothing was deployed.'
-          : `Pull request #${String(pr.number)} is open: ${pr.url}`,
-        open === 0
-          ? 'Both reviews passed with nothing to report.'
-          : `${String(open)} finding(s) across the reviews, ${String(fixed)} addressed by a fix pass.`,
-      ].join(' '),
-      failed: false,
-    }
-  }
-  return { text: `The pipeline is working: ${PHASE_LABELS[run.phase]}.`, failed: false }
-}
-
 /**
  * The story workspace.
  * @param props - the story, its run, and the verbs a person owns.
@@ -149,7 +110,6 @@ export function StoryWorkspace({
     { key: 'diff', label: 'Diff', icon: IconBranchOutline16 },
   ]
 
-  const notice = noticeFor(run)
   const running = run !== undefined && run.phase !== 'done' && run.phase !== 'failed'
   const openRound = run?.clarifications.find(round => round.answers === undefined)
 
@@ -237,7 +197,6 @@ export function StoryWorkspace({
       </header>
 
       <main className={css.mainArea}>
-        <p className={clsx(css.runNotice, notice.failed && css.runFailure)}>{notice.text}</p>
         {error !== undefined && <p className={clsx(css.runNotice, css.runFailure)}>{error}</p>}
 
         {activeTab === 'timeline' && <StoryTimelineTab run={run} />}

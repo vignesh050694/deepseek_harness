@@ -1087,203 +1087,283 @@
   z-index: 1;
 }
 
-/* ══════════════════════════════════════════════════════════════════════════
-   Vertical pipeline timeline
-   ══════════════════════════════════════════════════════════════════════════ */
-
-.tlWrap { padding: 4px 2px 8px; }
-
-.tlHead { margin-bottom: 22px; }
-
-.tlTitle {
-  margin: 0 0 6px;
-  font-size: 17px;
-  font-weight: 650;
-  color: #f1f3f6;
-  letter-spacing: -0.01em;
-}
-
-.tlSub {
-  margin: 0;
-  font-size: 12.5px;
-  color: #8b93a1;
-  line-height: 1.55;
-  word-break: break-all;
-}
-
-.tlList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  position: relative;
-}
-
-.tlStep {
-  position: relative;
-  display: grid;
-  grid-template-columns: 40px 1fr;
-  gap: 0 16px;
-  padding-bottom: 26px;
-}
-
-.tlStep:last-child { padding-bottom: 0; }
-
-/* The connecting rail, drawn from each node down to the next. */
-.tlStep:not(:last-child)::before {
-  content: '';
-  position: absolute;
-  left: 19px;
-  top: 30px;
-  bottom: -4px;
-  width: 2px;
-  background: rgba(255, 255, 255, 0.09);
-  border-radius: 2px;
-}
-
-.tlStepDone:not(:last-child)::before { background: #34d399; }
-
-.tlNode {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid rgba(255, 255, 255, 0.12);
-  background: #121418;
-  color: #6b7280;
-  font-size: 13px;
-  font-weight: 700;
-  z-index: 1;
-  flex-shrink: 0;
-  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
-}
-
-.tlNodeDone {
-  border-color: #34d399;
-  background: #34d399;
-  color: #06281c;
-}
-
-.tlNodeActive {
-  border-color: #60a5fa;
-  background: #16233a;
-  color: #cfe0fb;
-  animation: ffRing 1.9s ease-out infinite;
-}
-
-.tlBody { padding-top: 8px; min-width: 0; }
-
-.tlName {
-  margin: 0;
-  font-size: 14.5px;
-  font-weight: 620;
-  color: #e6e9ee;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex-wrap: wrap;
-}
-
-.tlNamePending { color: #6f7681; font-weight: 550; }
-
-.tlDesc {
-  margin: 5px 0 0;
-  font-size: 12.5px;
-  color: #8b93a1;
-  line-height: 1.55;
-}
-
-.tlBadge {
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid rgba(96, 165, 250, 0.35);
-  background: rgba(96, 165, 250, 0.12);
-  color: #93c0fb;
-}
-
-.tlBadgeDone {
-  border-color: rgba(52, 211, 153, 0.32);
-  background: rgba(52, 211, 153, 0.1);
-  color: #6ee7b7;
-}
-
-.tlBadgeStopped {
-  border-color: rgba(239, 83, 80, 0.35);
-  background: rgba(239, 83, 80, 0.1);
-  color: #ef9a9a;
-}
-
-/* ══════════════════════════════════════════════════════════════════════════
-   Activity feed (shared by Timeline and Terminal)
-   ══════════════════════════════════════════════════════════════════════════ */
-
-.feedHead {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 30px 0 12px;
-}
-
-.feedTitle {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 650;
-  color: #c9ced6;
-  letter-spacing: 0.01em;
-}
-
+/* Outlived the activity feed it was written for: the Clarify tab counts
+   questions with it, and the Reviews tab counts findings. */
 .feedCount {
   font-size: 11.5px;
   color: #7b8492;
   font-variant-numeric: tabular-nums;
 }
 
-.feedList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* ══════════════════════════════════════════════════════════════════════════
+   Pipeline timeline
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.tlWrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 26px 28px 40px;
+}
+
+/* ── header: progress and where the work lives ──────────────────────────── */
+
+.tlTop {
   display: flex;
-  flex-direction: column;
-  gap: 7px;
+  align-items: flex-start;
+  gap: 18px;
+  margin-bottom: 8px;
 }
 
-.feedItem {
-  display: grid;
-  grid-template-columns: 64px 1fr;
-  gap: 12px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: #101216;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+.tlHeading { min-width: 0; flex: 1; }
+
+.tlTitle {
+  margin: 0 0 4px;
+  font-size: 19px;
+  font-weight: 640;
+  letter-spacing: -0.015em;
+  color: #f2f4f7;
 }
 
-.feedItemError { border-color: rgba(239, 83, 80, 0.3); background: rgba(239, 83, 80, 0.06); }
-.feedItemPhase { border-color: rgba(96, 165, 250, 0.22); background: rgba(96, 165, 250, 0.05); }
-
-.feedTime {
-  font-size: 11.5px;
-  color: #6b7280;
-  font-variant-numeric: tabular-nums;
-  padding-top: 1px;
-}
-
-.feedText {
+.tlWhere {
   margin: 0;
-  font-size: 12.5px;
-  color: #d3d8df;
-  line-height: 1.5;
-  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  color: #767e8c;
+  line-height: 1.6;
+  word-break: break-all;
 }
 
-.feedMeta {
-  margin: 3px 0 0;
+.tlProgress {
+  flex-shrink: 0;
+  text-align: right;
+  padding-top: 3px;
+}
+
+.tlProgressNum {
+  font-size: 22px;
+  font-weight: 680;
+  color: #e8ebef;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.tlProgressOf { font-size: 13px; color: #6b7280; font-weight: 500; }
+
+.tlProgressLabel {
+  display: block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+
+.tlBar {
+  height: 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+  margin: 18px 0 28px;
+}
+
+.tlBarFill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #34d399, #60a5fa);
+  transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ── the pull request this run opened ───────────────────────────────────── */
+
+.tlPr {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin: 0 0 24px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.1), rgba(52, 211, 153, 0.02));
+  text-decoration: none;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.tlPr:hover {
+  border-color: rgba(52, 211, 153, 0.55);
+  transform: translateY(-1px);
+}
+
+.tlPrMark {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.tlPrText { min-width: 0; flex: 1; }
+
+.tlPrTitle {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 620;
+  color: #d7f5e8;
+}
+
+.tlPrUrl {
+  margin: 0;
+  font-size: 11.5px;
+  color: #7f9e91;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tlPrGo { flex-shrink: 0; color: #6ee7b7; font-size: 15px; }
+
+/* ── the steps ──────────────────────────────────────────────────────────── */
+
+.tlList { list-style: none; margin: 0; padding: 0; }
+
+.tlStep {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: 0 16px;
+  padding: 0 0 4px;
+}
+
+.tlStep:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 30px;
+  height: calc(100% - 26px);
+  width: 1.5px;
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 2px;
+}
+
+.tlStepDone:not(:last-child)::before { background: rgba(52, 211, 153, 0.45); }
+
+.tlNode {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid rgba(255, 255, 255, 0.13);
+  background: #101216;
+  color: #5d646f;
+  font-size: 11px;
+  font-weight: 700;
+  z-index: 1;
+  transition: all 0.2s ease;
+}
+
+.tlNodeDone {
+  border-color: transparent;
+  background: #34d399;
+  color: #05271b;
+  font-size: 13px;
+}
+
+.tlNodeActive {
+  border-color: #60a5fa;
+  background: #0f1a2b;
+  color: #bfd8fb;
+  animation: ffRing 2s ease-out infinite;
+}
+
+/* The active step gets a card so the eye lands on it first. */
+.tlBody {
+  padding: 3px 0 22px;
+  min-width: 0;
+}
+
+.tlBodyActive {
+  margin: -6px 0 16px -12px;
+  padding: 12px 14px 13px;
+  border-radius: 11px;
+  border: 1px solid rgba(96, 165, 250, 0.24);
+  background: linear-gradient(135deg, rgba(96, 165, 250, 0.09), rgba(96, 165, 250, 0.015));
+}
+
+.tlRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tlName {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #e6e9ee;
+  letter-spacing: -0.005em;
+}
+
+.tlNameDone { color: #97a0ad; font-weight: 550; }
+.tlNamePending { color: #5d646f; font-weight: 500; }
+
+.tlDesc {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #7b8492;
+  line-height: 1.55;
+}
+
+.tlDescPending { color: #565d68; }
+
+.tlBadge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(96, 165, 250, 0.4);
+  background: rgba(96, 165, 250, 0.14);
+  color: #9cc4fb;
+}
+
+.tlBadgeDone {
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.12);
+  color: #6ee7b7;
+}
+
+.tlBadgeStopped {
+  border-color: rgba(239, 83, 80, 0.4);
+  background: rgba(239, 83, 80, 0.12);
+  color: #ef9a9a;
+}
+
+.tlElapsed {
+  margin-left: auto;
   font-size: 11.5px;
   color: #7b8492;
+  font-variant-numeric: tabular-nums;
+}
+
+.tlFailure {
+  margin: 18px 0 0;
+  padding: 13px 15px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 83, 80, 0.32);
+  background: rgba(239, 83, 80, 0.07);
+  font-size: 13px;
+  color: #ef9a9a;
+  line-height: 1.55;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
