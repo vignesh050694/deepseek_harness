@@ -64,6 +64,7 @@ const PHASE_LABELS: Readonly<Record<StoryRunPhase, string>> = {
   planning: 'planning',
   coding: 'coding',
   reviewing: 'reviewing',
+  publishing: 'opening PR',
   done: 'done',
   failed: 'stopped',
 }
@@ -94,12 +95,18 @@ function noticeFor(run: StoryRun | undefined): { text: string; failed: boolean }
     }
   }
   if (run.phase === 'done') {
-    const blockers = run.reviews.flatMap(review =>
-      review.findings.filter(finding => finding.severity === 'blocker'))
+    const open = run.reviews.flatMap(review => review.findings).length
+    const fixed = run.fixes.flatMap(pass => pass.fixed).length
+    const pr = run.pullRequest
     return {
-      text: blockers.length === 0
-        ? 'Both reviews passed. The work is on the run branch in the sandbox; nothing was deployed.'
-        : `Finished with ${String(blockers.length)} blocking finding(s) recorded in Reviews.`,
+      text: [
+        pr === undefined
+          ? 'The work is on the run branch in the sandbox; nothing was deployed.'
+          : `Pull request #${String(pr.number)} is open: ${pr.url}`,
+        open === 0
+          ? 'Both reviews passed with nothing to report.'
+          : `${String(open)} finding(s) across the reviews, ${String(fixed)} addressed by a fix pass.`,
+      ].join(' '),
       failed: false,
     }
   }

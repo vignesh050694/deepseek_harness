@@ -83,6 +83,8 @@ function describeStoryState(
       return 'Writing code in the sandbox'
     case 'reviewing':
       return 'Under review'
+    case 'publishing':
+      return 'Opening a pull request'
     case 'done':
       return 'Completed'
     case 'failed':

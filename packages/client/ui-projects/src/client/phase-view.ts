@@ -20,6 +20,7 @@ export const PHASE_ORDER: readonly StoryRunPhase[] = [
   'planning',
   'coding',
   'reviewing',
+  'publishing',
   'done',
 ]
 
@@ -30,6 +31,7 @@ export const PHASE_NAME: Readonly<Record<StoryRunPhase, string>> = {
   planning: 'Plan against the repository',
   coding: 'Write the code',
   reviewing: 'Review and adversarial review',
+  publishing: 'Push and open a pull request',
   done: 'Done',
   failed: 'Stopped',
 }
@@ -41,7 +43,8 @@ export const PHASE_DETAIL: Readonly<Record<StoryRunPhase, string>> = {
   planning: 'Explores the repository and commits to an approach before writing anything.',
   coding: 'Implements the plan in the checkout and commits the result.',
   reviewing: 'A correctness review and an adversarial review read the diff.',
-  done: 'The work is committed on the run branch. Nothing is deployed.',
+  publishing: 'Pushes the run branch to GitHub and opens a pull request for it.',
+  done: 'The work is on the run branch and in its pull request. Nothing is deployed.',
   failed: 'The run stopped before finishing; the reason is on the timeline.',
 }
 

@@ -17,6 +17,7 @@
 
 import type {
   ClarificationRound,
+  StoryFindingSeverity,
   StoryPlan,
   StoryReview,
   StoryReviewFinding,
@@ -129,6 +130,16 @@ export const PLAN_OUTPUT_CONTRACT = [
   'in a ```json fenced block:',
   '{"summary":"one paragraph","steps":[{"id":"step-1","title":"...","detail":"...",',
   '"files":["repo/relative/path"]}]}',
+].join('\n')
+
+/** The JSON contract a fix pass must finish with. */
+export const FIX_OUTPUT_CONTRACT = [
+  'When you are done, finish your reply with one JSON object in a ```json fenced block that accounts',
+  'for EVERY finding you were given:',
+  '{"fixed":[{"findingId":"finding-1","note":"what you changed and where"}],',
+  '"unresolved":[{"findingId":"finding-2","note":"why you did not change it"}]}',
+  'A finding you leave out of both lists reads as unaccounted for. Say plainly when you disagree with',
+  'a finding — a reasoned refusal is a valid outcome and more useful than a change you do not believe in.',
 ].join('\n')
 
 /** The JSON contract each review must finish with. */
@@ -318,27 +329,50 @@ export function buildReviewPrompt(
  */
 export function buildFixPrompt(findings: readonly StoryReviewFinding[]): string {
   return [
-    'The reviews found blocking defects in your change. Fix every one of them in place, then',
-    're-run this repository\'s build and tests. Do not commit, push, or open a pull request.',
+    'The reviews found defects in your change. Address every one of them in place, then re-run this',
+    'repository\'s build and tests. Do not commit, push, or open a pull request.',
     '',
-    '## Blocking findings',
+    '## Findings to address',
     ...findings.map(finding => [
-      `### ${finding.summary}`,
+      `### [${finding.id}] (${finding.severity}) ${finding.summary}`,
       finding.file === undefined
         ? ''
         : `Location: ${finding.file}${finding.line === undefined ? '' : `:${String(finding.line)}`}`,
       finding.detail,
     ].filter(line => line.length > 0).join('\n')),
+    '',
+    FIX_OUTPUT_CONTRACT,
   ].join('\n')
 }
 
+/** How the three severities rank, lowest first. */
+const SEVERITY_RANK: Readonly<Record<StoryFindingSeverity, number>> = {
+  minor: 0,
+  major: 1,
+  blocker: 2,
+}
+
 /**
- * The blocking findings across every review of one run.
+ * The findings of one run's reviews that meet a severity threshold, and
+ * therefore send the work back for another pass.
+ *
+ * A threshold rather than a fixed `blocker` test: whether a `minor` defect is
+ * worth another pass is a deployment's judgement, not this package's. What is
+ * fixed is that the choice is explicit.
  * @param reviews - the run's completed reviews.
- * @returns the findings that force another coding pass, in review order.
+ * @param threshold - the lowest severity that earns another pass.
+ * @param pass - only findings from this pass; omitted takes every pass.
+ * @returns the qualifying findings, in review order.
  */
-export function blockingFindings(reviews: readonly StoryReview[]): readonly StoryReviewFinding[] {
-  return reviews.flatMap(review => review.findings.filter(finding => finding.severity === 'blocker'))
+export function findingsToFix(
+  reviews: readonly StoryReview[],
+  threshold: StoryFindingSeverity,
+  pass?: number,
+): readonly StoryReviewFinding[] {
+  const floor = SEVERITY_RANK[threshold]
+  return reviews
+    .filter(review => pass === undefined || review.pass === pass)
+    .flatMap(review => review.findings.filter(finding => SEVERITY_RANK[finding.severity] >= floor))
 }
 
 /**

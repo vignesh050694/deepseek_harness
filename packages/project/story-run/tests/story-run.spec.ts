@@ -9,9 +9,9 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { StoryRunService } from '../src/index.ts'
 import { StoryRunError } from '../src/runtime.ts'
 import {
-  blockingFindings,
   buildFixPrompt,
   extractJson,
+  findingsToFix,
   renderClarifications,
 } from '../src/prompts.ts'
 import { joinRemote, parentOf, pathSegment, provisionScript } from '../src/sandbox.ts'
@@ -365,8 +365,15 @@ describe('review outcomes', () => {
     },
   ]
 
-  it('sends back only the blocking findings', () => {
-    expect(blockingFindings(reviews).map(finding => finding.id)).toStrictEqual(['a'])
+  it('sends back what meets the configured severity, and nothing below it', () => {
+    expect(findingsToFix(reviews, 'blocker').map(finding => finding.id)).toStrictEqual(['a'])
+    expect(findingsToFix(reviews, 'major').map(finding => finding.id)).toStrictEqual(['a'])
+    expect(findingsToFix(reviews, 'minor').map(finding => finding.id)).toStrictEqual(['a', 'b'])
+  })
+
+  it('can restrict to one pass, so an answered pass is not re-sent', () => {
+    expect(findingsToFix(reviews, 'minor', 1).map(finding => finding.id)).toStrictEqual(['a', 'b'])
+    expect(findingsToFix(reviews, 'minor', 2)).toStrictEqual([])
   })
 
   it('states the location of a blocking finding in the fix task', () => {
@@ -465,7 +472,7 @@ describe('resuming after a restart', () => {
     await handle.global.set({
       runs: [{
         id: 'stranded', projectId: 'proj-1', storyId: 'story-1', phase: 'planning',
-        clarifications: [], reviews: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+        clarifications: [], reviews: [], fixes: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
       }],
     } as never)
     const instance = new StoryRunService(ctx, {})
@@ -483,7 +490,7 @@ describe('resuming after a restart', () => {
       runs: [{
         id: 'parked', projectId: 'proj-1', storyId: 'story-1', phase: 'clarifying',
         clarifications: [{ round: 1, questions: [], askedAt: 0 }],
-        reviews: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+        reviews: [], fixes: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
       }],
     } as never)
     const instance = new StoryRunService(ctx, {})

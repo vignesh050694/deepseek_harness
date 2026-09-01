@@ -236,6 +236,47 @@ export async function commitWork(
 }
 
 /**
+ * Compose the push script. Split out like {@link provisionScript} so the exact
+ * text a sandbox runs is testable without a machine, and for the same reason
+ * it reads its token from stdin rather than carrying it in the command.
+ * @param workBranch - the branch to publish.
+ * @returns the script, which reads its token from the first line of stdin.
+ */
+export function pushScript(workBranch: string): string {
+  return [
+    'set -e',
+    'IFS= read -r DSH_STORY_RUN_TOKEN',
+    'export DSH_STORY_RUN_TOKEN',
+    'export GIT_TERMINAL_PROMPT=0',
+    [
+      'git',
+      `-c credential.helper=${shellQuote(CREDENTIAL_HELPER)}`,
+      'push --set-upstream origin',
+      shellQuote(workBranch),
+    ].join(' '),
+  ].join('\n')
+}
+
+/**
+ * Publish one run's branch to its GitHub remote.
+ * @param connection - the pooled SSH connection to that machine.
+ * @param workdir - the run's checkout.
+ * @param workBranch - the branch to push.
+ * @param token - GitHub token, delivered over stdin and never stored.
+ * @param budget - capture, deadline, and cancellation for the push.
+ * @returns the push outcome; a non-zero exit is the caller's to classify.
+ */
+export async function pushBranch(
+  connection: SshConnection,
+  workdir: string,
+  workBranch: string,
+  token: string,
+  budget: SandboxCommandBudget,
+): Promise<SandboxCommandOutcome> {
+  return await runSandboxCommand(connection, pushScript(workBranch), workdir, budget, `${token}\n`)
+}
+
+/**
  * Remove one run's checkout from the sandbox.
  * @param connection - the pooled SSH connection to that machine.
  * @param workdir - the directory to remove.

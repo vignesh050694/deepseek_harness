@@ -38,17 +38,18 @@ import type { RemoteExecutionRef, SshConnection } from '@deepseek-ai/dsh-remote-
 import { StoryRunError } from './runtime.ts'
 import {
   clarificationOutputSchema,
+  fixOutputSchema,
   planOutputSchema,
   reviewOutputSchema,
 } from './spec.ts'
 import {
-  blockingFindings,
   buildClarifyPrompt,
   buildCodePrompt,
   buildFixPrompt,
   buildPlanPrompt,
   buildReviewPrompt,
   extractJson,
+  findingsToFix,
 } from './prompts.ts'
 import type { RepositoryContext, StoryBrief } from './prompts.ts'
 import {
@@ -56,6 +57,7 @@ import {
   joinRemote,
   pathSegment,
   provisionCheckout,
+  pushBranch,
   readDiff,
   runSandboxCommand,
 } from './sandbox.ts'
@@ -64,6 +66,7 @@ import { createSandboxBashTool, installSandboxShell } from './tool.ts'
 import type {
   ClarificationRound,
   StoryFindingSeverity,
+  StoryFixPass,
   StoryPlan,
   StoryQuestion,
   StoryQuestionControl,
@@ -84,8 +87,21 @@ export interface ResolvedStoryRunConfig {
   readonly maxClarificationRounds: number
   /** Ceiling on questions one round may ask. */
   readonly maxQuestionsPerRound: number
-  /** Ceiling on coding passes, counting the first; further blockers are reported, not retried. */
+  /** Ceiling on coding passes, counting the first; findings past it are reported, not retried. */
   readonly maxCodingPasses: number
+  /**
+   * The lowest finding severity that sends the work back for another coding
+   * pass. `blocker` fixes only what makes the change wrong; `minor` fixes
+   * everything the reviews raise.
+   */
+  readonly fixSeverity: StoryFindingSeverity
+  /**
+   * Whether a finished run pushes its branch and opens a pull request. Off
+   * unless a deployment says otherwise: pushing is the one step of this
+   * pipeline that leaves the sandbox and becomes visible to everyone with
+   * access to the repository.
+   */
+  readonly openPullRequest: boolean
   /** Absolute directory on the sandbox that every run's checkout is created under. */
   readonly sandboxRoot: string
   /** Directory on THIS machine each run's agents are given as their cwd. */
@@ -178,6 +194,8 @@ export function storyStatusFor(phase: StoryRunPhase): StoryStatus | undefined {
       return 'coding'
     case 'reviewing':
       return 'testing'
+    case 'publishing':
+      return 'deploying'
     case 'done':
       return 'done'
     case 'failed':
@@ -355,6 +373,9 @@ export class StoryRunPipeline {
         return
       case 'reviewing':
         await this.review(run, signal)
+        return
+      case 'publishing':
+        await this.publish(run, signal)
         return
       case 'done':
       case 'failed':
@@ -576,19 +597,23 @@ export class StoryRunPipeline {
     if (plan === undefined) {
       throw new StoryRunError('the coding phase was reached with no plan', 'STORY_RUN_PHASE_CONFLICT')
     }
-    const blockers = blockingFindings(run.reviews)
     const pass = run.reviews.length === 0 ? 1 : Math.floor(run.reviews.length / 2) + 1
-    const prompt = blockers.length === 0
+    // Only the LAST pass's findings are sent back: an earlier pass's findings
+    // were already answered, and re-sending them would ask the agent to redo
+    // work it has already accounted for.
+    const outstanding = findingsToFix(run.reviews, this.config.fixSeverity, pass - 1)
+    const prompt = outstanding.length === 0
       ? buildCodePrompt(this.config.codeBrief, this.briefOf(story, sandbox), run.clarifications, plan)
-      : buildFixPrompt(blockers)
+      : buildFixPrompt(outstanding)
     await this.note(
       run.id,
       'phase',
-      blockers.length === 0
+      outstanding.length === 0
         ? 'Implementing the plan in the sandbox'
-        : `Fixing ${String(blockers.length)} blocking finding(s), pass ${String(pass)}`,
+        : `Addressing ${String(outstanding.length)} finding(s), pass ${String(pass)}`,
     )
     const outcome = await this.runAgent(run, sandbox, 'code', prompt, signal)
+    const fix = outstanding.length === 0 ? undefined : this.readFixPass(pass, outcome.text)
 
     const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
     const commit = await commitWork(
@@ -604,6 +629,7 @@ export class StoryRunPipeline {
       ...current,
       diff,
       phase: 'reviewing',
+      ...fix === undefined ? {} : { fixes: [...current.fixes, fix] },
       sessions: { ...current.sessions, code: outcome.sessionId },
     }))
     await this.publishStatus(run, 'reviewing')
@@ -663,14 +689,16 @@ export class StoryRunPipeline {
         })
     }
 
-    const blockers = produced.flatMap(review => review.findings.filter(finding => finding.severity === 'blocker'))
+    const toFix = findingsToFix(produced, this.config.fixSeverity)
     const exhausted = pass >= this.config.maxCodingPasses
-    const nextPhase: StoryRunPhase = blockers.length > 0 && !exhausted ? 'coding' : 'done'
-    if (blockers.length > 0 && exhausted) {
+    const nextPhase: StoryRunPhase = toFix.length > 0 && !exhausted
+      ? 'coding'
+      : this.config.openPullRequest ? 'publishing' : 'done'
+    if (toFix.length > 0 && exhausted) {
       await this.note(
         run.id,
         'note',
-        `${String(blockers.length)} blocking finding(s) remain after ${String(pass)} pass(es); recorded on the run rather than retried`,
+        `${String(toFix.length)} finding(s) remain after ${String(pass)} pass(es); recorded on the run rather than retried`,
       )
     }
     await this.store.mutate(run.id, current => ({
@@ -679,6 +707,111 @@ export class StoryRunPipeline {
       phase: nextPhase,
     }))
     await this.publishStatus(run, nextPhase)
+  }
+
+  /**
+   * Push the run branch and open a pull request for it.
+   *
+   * The only step that leaves the sandbox. It runs last and only when the
+   * deployment opted in, so everything a reviewer sees on GitHub has already
+   * been through both reviews and any fix pass they earned.
+   */
+  private async publish(run: StoryRun, signal: AbortSignal): Promise<void> {
+    const sandbox = this.requireCheckout(run)
+    const story = await this.requireStory(run)
+    await this.note(run.id, 'phase', `Pushing ${sandbox.workBranch} and opening a pull request`)
+
+    const checkout = await this.ctx.github.checkoutCredentials(sandbox.repository)
+    const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
+    const pushed = await pushBranch(
+      connection,
+      sandbox.workdir,
+      sandbox.workBranch,
+      checkout.token,
+      this.commandBudget(signal),
+    )
+    await this.record(run.id, 'command', `git push --set-upstream origin ${sandbox.workBranch}`, pushed.exitCode ?? -1)
+    if (pushed.exitCode !== 0) {
+      throw new StoryRunError(
+        `pushing ${sandbox.workBranch} failed: ${pushed.stderr.trim() || pushed.stdout.trim()}`,
+        'STORY_RUN_PUSH_FAILED',
+      )
+    }
+
+    let opened: { url: string; number: number }
+    try {
+      opened = await this.ctx.github.openPullRequestForBranch({
+        fullName: sandbox.repository,
+        head: sandbox.workBranch,
+        base: sandbox.baseBranch,
+        title: story.title,
+        body: this.pullRequestBody(run, story.title),
+      })
+    } catch (error) {
+      throw new StoryRunError(
+        error instanceof Error ? error.message : String(error),
+        'STORY_RUN_PULL_REQUEST_FAILED',
+      )
+    }
+
+    await this.note(run.id, 'note', `Opened pull request #${String(opened.number)}: ${opened.url}`)
+    await this.store.mutate(run.id, current => ({
+      ...current,
+      phase: 'done',
+      pullRequest: { url: opened.url, number: opened.number, openedAt: Date.now() },
+    }))
+    await this.publishStatus(run, 'done')
+  }
+
+  /** The pull-request description: what the run decided, found, and fixed. */
+  private pullRequestBody(run: StoryRun, title: string): string {
+    const answers = run.clarifications
+      .filter(round => round.answers !== undefined)
+      .flatMap(round => round.questions.map((question) => {
+        const answer = round.answers?.find(item => item.questionId === question.id)
+        const chosen = [
+          ...(answer?.selected ?? []).map(id => question.control.kind === 'text'
+            ? id
+            : question.control.options.find(option => option.id === id)?.label ?? id),
+          ...answer?.text === undefined || answer.text.length === 0 ? [] : [answer.text],
+        ]
+        return `- **${question.prompt}** ${chosen.length > 0 ? chosen.join('; ') : '(no answer)'}`
+      }))
+    const findings = run.reviews.flatMap(review => review.findings.map(finding =>
+      `- \`${finding.severity}\` ${finding.summary}${finding.file === undefined ? '' : ` (${finding.file})`}`))
+    const fixed = run.fixes.flatMap(pass => pass.fixed.map(item => `- ${item.note}`))
+    return [
+      `Opened by Cadence Factory for story “${title}”.`,
+      '',
+      `Run \`${run.id}\` · plan of ${String(run.plan?.steps.length ?? 0)} step(s) · `
+      + `${String(run.reviews.length)} review pass(es).`,
+      ...answers.length > 0 ? ['', '## Decisions taken from the requester', ...answers] : [],
+      ...findings.length > 0 ? ['', '## What the reviews found', ...findings] : [],
+      ...fixed.length > 0 ? ['', '## What the fix pass changed', ...fixed] : [],
+      '',
+      'Nothing was deployed; this branch is the whole output of the run.',
+    ].join('\n')
+  }
+
+  /**
+   * Read a fix pass's own account of what it did.
+   * @param pass - the coding pass this record belongs to.
+   * @param text - the agent's final answer.
+   * @returns the record, empty-listed when the agent answered with no JSON.
+   */
+  private readFixPass(pass: number, text: string): StoryFixPass {
+    const parsed = fixOutputSchema.safeParse(extractJson(text))
+    return parsed.success
+      ? { pass, fixed: parsed.data.fixed, unresolved: parsed.data.unresolved, at: Date.now() }
+      : {
+        pass,
+        fixed: [],
+        unresolved: [{
+          findingId: '(all)',
+          note: `The pass did not account for its findings in the agreed JSON. It said: ${excerpt(text, 1000)}`,
+        }],
+        at: Date.now(),
+      }
   }
 
   /** The brief one review kind uses. */

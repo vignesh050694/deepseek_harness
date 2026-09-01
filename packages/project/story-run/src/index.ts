@@ -72,9 +72,9 @@ export { StoryRunError, StoryRunId } from './runtime.ts'
 export type { StoryRunErrorCode } from './runtime.ts'
 export {
   DEFAULT_ADVERSARIAL_BRIEF, DEFAULT_CLARIFY_BRIEF, DEFAULT_CODE_BRIEF,
-  DEFAULT_PLAN_BRIEF, DEFAULT_REVIEW_BRIEF, blockingFindings, buildClarifyPrompt,
+  DEFAULT_PLAN_BRIEF, DEFAULT_REVIEW_BRIEF, buildClarifyPrompt,
   buildCodePrompt, buildFixPrompt, buildPlanPrompt, buildReviewPrompt,
-  extractJson, renderClarifications,
+  extractJson, findingsToFix, renderClarifications,
 } from './prompts.ts'
 export type { RepositoryContext, StoryBrief } from './prompts.ts'
 export {
@@ -83,7 +83,7 @@ export {
   requireSandboxCommand, runSandboxCommand,
 } from './sandbox.ts'
 export type { ProvisionRequest, SandboxCommandBudget, SandboxCommandOutcome } from './sandbox.ts'
-export { StoryRunPipeline, normalizeQuestion, storyStatusFor, validateAnswers } from './pipeline.ts'
+export { StoryRunPipeline, normalizeFinding, normalizeQuestion, storyStatusFor, validateAnswers } from './pipeline.ts'
 export { SANDBOX_BASH_NAME, createSandboxBashTool, installSandboxShell } from './tool.ts'
 export type { SandboxToolBudget } from './tool.ts'
 export type { PipelineDeps, ResolvedStoryRunConfig, StoryRunStore } from './pipeline.ts'
@@ -124,6 +124,19 @@ export interface Config {
   maxQuestionsPerRound?: number
   /** Ceiling on coding passes, counting the first. */
   maxCodingPasses?: number
+  /**
+   * The lowest finding severity that sends work back for another coding pass.
+   * `blocker` fixes only what makes the change wrong; `minor` fixes everything
+   * the reviews raise, bounded by `maxCodingPasses`.
+   */
+  fixSeverity?: 'blocker' | 'major' | 'minor'
+  /**
+   * Whether a finished run pushes its branch and opens a pull request. Off by
+   * default: pushing is the one step that leaves the sandbox and becomes
+   * visible to everyone with access to the repository, so a deployment says so
+   * explicitly.
+   */
+  openPullRequest?: boolean
   /** Absolute directory on every sandbox that run checkouts are created under. */
   sandboxRoot?: string
   /** Directory on the harness machine each run's agents are given as their cwd. */
@@ -179,6 +192,8 @@ export const Config: z<Config> = z.object({
   maxClarificationRounds: z.number().step(1).min(0).default(2),
   maxQuestionsPerRound: z.number().step(1).min(1).default(5),
   maxCodingPasses: z.number().step(1).min(1).default(2),
+  fixSeverity: z.union([z.const('blocker'), z.const('major'), z.const('minor')]).default('major'),
+  openPullRequest: z.boolean().default(false),
   sandboxRoot: z.string().default('/tmp/cadence-runs'),
   localScratchRoot: z.string().default(''),
   agentPreset: z.string().default('standard'),
@@ -214,6 +229,7 @@ function snapshotRun(run: StoryRun): StoryRun {
     ...run,
     clarifications: Object.freeze(run.clarifications.map(round => Object.freeze({ ...round }))),
     reviews: Object.freeze(run.reviews.map(review => Object.freeze({ ...review }))),
+    fixes: Object.freeze(run.fixes.map(fix => Object.freeze({ ...fix }))),
     events: Object.freeze([...run.events]),
     sessions: Object.freeze({ ...run.sessions }),
   })
@@ -404,6 +420,7 @@ export class StoryRunService extends TypertRemoteService {
       },
       clarifications: Object.freeze([]),
       reviews: Object.freeze([]),
+      fixes: Object.freeze([]),
       events: Object.freeze([]),
       sessions: Object.freeze({}),
       startedAt: now,
@@ -547,6 +564,8 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
     maxClarificationRounds: config.maxClarificationRounds ?? 2,
     maxQuestionsPerRound: config.maxQuestionsPerRound ?? 5,
     maxCodingPasses: config.maxCodingPasses ?? 2,
+    fixSeverity: config.fixSeverity ?? 'major',
+    openPullRequest: config.openPullRequest ?? false,
     sandboxRoot: config.sandboxRoot ?? '/tmp/cadence-runs',
     // The scratch root defaults to this machine's temp area rather than a
     // literal, because the literal would be wrong on one of the two platforms

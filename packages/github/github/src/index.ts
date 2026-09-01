@@ -631,6 +631,56 @@ export class GithubService extends TypertRemoteService {
   }
 
   /**
+   * Open a pull request for a branch that is ALREADY on the remote.
+   *
+   * Distinct from `createPullRequest`, which builds a commit out of file
+   * contents the caller supplies: this one publishes nothing and assumes the
+   * branch and its history are already pushed, which is the case for work done
+   * in a sandbox checkout and pushed from there.
+   * @param request - the repository, the head and base branches, and the PR text.
+   * @returns the opened pull request's number and URL.
+   * @throws {@link GithubError} `GITHUB_API_ERROR` when GitHub refuses, carrying
+   * the reason it named.
+   */
+  async openPullRequestForBranch(request: {
+    fullName: string
+    head: string
+    base: string
+    title: string
+    body: string
+  }): Promise<{ url: string; number: number }> {
+    const fullName = this.validateFullName(request.fullName)
+    const token = await this.requireToken()
+    const path = fullName.split('/').map(segment => encodeURIComponent(segment)).join('/')
+    const response = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/pulls`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Accept': 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: request.title,
+        body: request.body,
+        head: request.head,
+        base: request.base,
+      }),
+    })
+    const text = await response.text()
+    if (!response.ok) {
+      throw new GithubError(
+        `GitHub refused the pull request (${String(response.status)}): ${text.slice(0, 400)}`,
+        'GITHUB_API_ERROR',
+      )
+    }
+    const data = JSON.parse(text) as { html_url?: string; number?: number }
+    if (typeof data.html_url !== 'string' || typeof data.number !== 'number') {
+      throw new GithubError('GitHub accepted the pull request but named neither its URL nor its number', 'GITHUB_API_ERROR')
+    }
+    return { url: data.html_url, number: data.number }
+  }
+
+  /**
    * Reject the device flow when no OAuth client id is configured. Only the
    * device flow needs one: a supplied token connects, lists, and provisions
    * without any OAuth App.

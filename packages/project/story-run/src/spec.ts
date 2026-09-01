@@ -96,6 +96,27 @@ export const storyReviewSchema = z.object({
   completedAt: nonNegativeSafeInteger,
 })
 
+/** Runtime schema for one finding's outcome in a fix pass. */
+export const storyFixOutcomeSchema = z.object({
+  findingId: z.string().min(1),
+  note: z.string(),
+})
+
+/** Runtime schema for one recorded fix pass. */
+export const storyFixPassSchema = z.object({
+  pass: z.number().int().min(1),
+  fixed: z.array(storyFixOutcomeSchema),
+  unresolved: z.array(storyFixOutcomeSchema),
+  at: nonNegativeSafeInteger,
+})
+
+/** Runtime schema for the pull request a run opened. */
+export const storyRunPullRequestSchema = z.object({
+  url: z.string().min(1),
+  number: z.number().int().min(1),
+  openedAt: nonNegativeSafeInteger,
+})
+
 /** Runtime schema for a run's sandbox checkout. */
 export const storyRunSandboxSchema = z.object({
   sandboxId: z.string().min(1),
@@ -111,7 +132,7 @@ export const storyRunSandboxSchema = z.object({
 export const storyRunEventSchema = z.object({
   seq: z.number().int().min(1),
   at: nonNegativeSafeInteger,
-  phase: z.enum(['provisioning', 'clarifying', 'planning', 'coding', 'reviewing', 'done', 'failed']),
+  phase: z.enum(['provisioning', 'clarifying', 'planning', 'coding', 'reviewing', 'publishing', 'done', 'failed']),
   kind: z.enum(['phase', 'command', 'note', 'error']),
   text: z.string(),
   exitCode: z.number().int().optional(),
@@ -123,11 +144,16 @@ export const storyRunSchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
   storyId: z.string().min(1),
-  phase: z.enum(['provisioning', 'clarifying', 'planning', 'coding', 'reviewing', 'done', 'failed']),
+  phase: z.enum(['provisioning', 'clarifying', 'planning', 'coding', 'reviewing', 'publishing', 'done', 'failed']),
   sandbox: storyRunSandboxSchema.optional(),
   clarifications: z.array(clarificationRoundSchema).default([]),
   plan: storyPlanSchema.optional(),
   reviews: z.array(storyReviewSchema).default([]),
+  // `.default([])` is what lets a run recorded before fix passes existed load
+  // at all: the storage domain parses this global on open, so an absent field
+  // is backfilled there rather than guarded at every reader.
+  fixes: z.array(storyFixPassSchema).default([]),
+  pullRequest: storyRunPullRequestSchema.optional(),
   diff: z.string().optional(),
   events: z.array(storyRunEventSchema).default([]),
   sessions: z.object({
@@ -138,7 +164,7 @@ export const storyRunSchema = z.object({
   failure: z.object({
     code: z.string().min(1),
     message: z.string(),
-    phase: z.enum(['provisioning', 'clarifying', 'planning', 'coding', 'reviewing', 'done', 'failed']),
+    phase: z.enum(['provisioning', 'clarifying', 'planning', 'coding', 'reviewing', 'publishing', 'done', 'failed']),
     at: nonNegativeSafeInteger,
   }).optional(),
   startedAt: nonNegativeSafeInteger,
@@ -165,6 +191,16 @@ export const clarificationOutputSchema = z.object({
 export const planOutputSchema = z.object({
   summary: z.string().min(1),
   steps: z.array(storyPlanStepSchema).min(1),
+})
+
+/**
+ * What a fix pass must answer with. Both lists are required so an agent has to
+ * account for every finding it was given — silence about one is what would
+ * otherwise read as "fixed".
+ */
+export const fixOutputSchema = z.object({
+  fixed: z.array(storyFixOutcomeSchema),
+  unresolved: z.array(storyFixOutcomeSchema),
 })
 
 /** What each review agent's structured answer must contain. */

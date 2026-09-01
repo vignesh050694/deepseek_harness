@@ -97,6 +97,13 @@
       config:
         agentPreset: story
         sandboxRoot: !!js process.env.SWFT_STORY_RUN_ROOT ?? '/tmp/cadence-runs'
+        # This deployment fixes everything its reviews raise, not only what
+        # makes the change wrong; `maxCodingPasses` bounds the loop.
+        fixSeverity: minor
+        # The run's last step pushes its branch and opens a pull request. This
+        # is the one action that leaves the sandbox, which is why it is stated
+        # here rather than assumed.
+        openPullRequest: true
 
     # GitHub connection and repo provisioning behind the Settings surface and
     # the story Develop flow — both web-only consumers.

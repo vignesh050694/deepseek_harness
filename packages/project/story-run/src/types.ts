@@ -29,8 +29,10 @@ export type StoryRunId = Branded<'StoryRunId'>
  *
  * `provisioning` clones the repository into the sandbox; `clarifying` is the
  * only phase that waits on a person; `planning`, `coding`, and `reviewing`
- * each drive one or more agents against that checkout. `done` and `failed`
- * are terminal — this pipeline never deploys.
+ * each drive one or more agents against that checkout; `publishing` pushes the
+ * run branch and opens a pull request, and is skipped entirely unless the
+ * deployment opted in. `done` and `failed` are terminal — the pipeline hands
+ * the work to a pull request and never deploys it.
  */
 export type StoryRunPhase =
   | 'provisioning'
@@ -38,6 +40,7 @@ export type StoryRunPhase =
   | 'planning'
   | 'coding'
   | 'reviewing'
+  | 'publishing'
   | 'done'
   | 'failed'
 
@@ -165,6 +168,43 @@ export interface StoryReviewFinding {
   readonly detail: string
 }
 
+/**
+ * What one coding pass did about the findings it was sent back with.
+ *
+ * Recorded from the coding agent's own account rather than inferred from a
+ * later review: "the next review did not mention it" is not evidence a defect
+ * was fixed, and a surface that presented it as such would be inventing a
+ * result.
+ */
+export interface StoryFixPass {
+  /** 1-based coding pass this record belongs to; pass 1 never has one. */
+  readonly pass: number
+  /** What the agent says it fixed, keyed to the finding ids it was given. */
+  readonly fixed: readonly StoryFixOutcome[]
+  /** Findings it did not resolve, with its reason. */
+  readonly unresolved: readonly StoryFixOutcome[]
+  /** Epoch milliseconds the pass was recorded. */
+  readonly at: number
+}
+
+/** One finding's outcome in a fix pass. */
+export interface StoryFixOutcome {
+  /** The finding this refers to, as the review recorded its id. */
+  readonly findingId: string
+  /** What the agent did about it, or why it did not. */
+  readonly note: string
+}
+
+/** The pull request a finished run opened, when the deployment opted in. */
+export interface StoryRunPullRequest {
+  /** GitHub's web URL for the pull request. */
+  readonly url: string
+  /** Its number in the repository. */
+  readonly number: number
+  /** Epoch milliseconds it was opened. */
+  readonly openedAt: number
+}
+
 /** One completed review pass. */
 export interface StoryReview {
   /** Which review this was. */
@@ -264,6 +304,10 @@ export interface StoryRun {
   readonly plan?: StoryPlan
   /** Every completed review, in order. */
   readonly reviews: readonly StoryReview[]
+  /** What each fix pass did about the findings sent back to it, in order. */
+  readonly fixes: readonly StoryFixPass[]
+  /** The pull request this run opened, absent when it opened none. */
+  readonly pullRequest?: StoryRunPullRequest
   /** Unified diff of the work branch against its base, refreshed as the run progresses. */
   readonly diff?: string
   /** The run's own activity log, oldest first and bounded by configuration. */
