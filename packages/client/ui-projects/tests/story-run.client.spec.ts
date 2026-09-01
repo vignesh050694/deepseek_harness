@@ -52,6 +52,10 @@ function fakeRemote(script: Partial<StoryRunRemote> = {}): {
       calls.push('cancel')
       return script.cancel ? await script.cancel(request) : { ok: true, value: { run: run() } }
     },
+    pricing: async (request) => {
+      calls.push('pricing')
+      return script.pricing ? await script.pricing(request) : { ok: true, value: { pricing: {} } }
+    },
   }
   return { remote, calls }
 }

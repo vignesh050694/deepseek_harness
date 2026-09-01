@@ -121,7 +121,7 @@ export function apply(ctx: ClientContext): void {
       onAnswerClarification: async (request: AnswerClarificationRequest) =>
         await storyRuns.answer(request),
       onCancelStoryRun: async runId => await storyRuns.cancel(runId),
-      onOpenStoryRuns: (projectId: string) => { storyRuns.open(projectId) },
+      onOpenStoryRuns: (projectId?: string) => { storyRuns.open(projectId) },
       hooks: { projects: controller, storyRuns },
     }),
   }, ProjectsAction))
@@ -150,7 +150,7 @@ export function apply(ctx: ClientContext): void {
       onAnswerClarification: async (request: AnswerClarificationRequest) =>
         await storyRuns.answer(request),
       onCancelStoryRun: async runId => await storyRuns.cancel(runId),
-      onOpenStoryRuns: (projectId: string) => { storyRuns.open(projectId) },
+      onOpenStoryRuns: (projectId?: string) => { storyRuns.open(projectId) },
       hooks: { projects: controller, storyRuns },
     }),
   }, ProjectsPage))

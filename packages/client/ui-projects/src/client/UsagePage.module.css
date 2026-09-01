@@ -106,3 +106,88 @@
   font-weight: 600;
   color: #f1f5f9;
 }
+
+/* ── filters and the breakdown table ───────────────────────────────────── */
+
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 26px 0 16px;
+}
+
+.filterGroup {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.filterChip {
+  padding: 7px 14px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #8b93a1;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.filterChip:hover { color: #d3d8df; }
+
+.filterChipOn {
+  background: #2563eb;
+  color: #fff;
+}
+
+.filterSelect {
+  margin-left: auto;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #14171c;
+  color: #d3d8df;
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+}
+
+.filterSelect:focus { border-color: #60a5fa; }
+
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.strong { color: #e8ebef; font-weight: 620; }
+.rowLabel { color: #d3d8df; font-weight: 550; }
+
+.empty {
+  margin: 0;
+  padding: 34px 0;
+  text-align: center;
+  font-size: 13px;
+  color: #7b8492;
+  line-height: 1.6;
+}
+
+.note {
+  margin: 16px 0 0;
+  padding: 11px 14px;
+  border-radius: 9px;
+  border: 1px solid rgba(251, 191, 36, 0.26);
+  background: rgba(251, 191, 36, 0.07);
+  font-size: 12.5px;
+  color: #d6bd82;
+  line-height: 1.55;
+}
+
+.note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+}

@@ -1,118 +1,200 @@
 /**
- * UsagePage: Token consumption & project usage analytics in Cadence Factory.
- * Dynamically derived from active projects, repositories, and development stories.
+ * UsagePage: what the story pipeline has actually spent, in tokens and USD.
+ *
+ * Every number here comes from usage a run recorded from its adapter's own
+ * reports — nothing is estimated from story counts. A model with no configured
+ * rate contributes its tokens and no cost, and the page says so, because a
+ * plausible invented figure is worse than an admitted gap.
+ *
  * @module @deepseek-ai/dsh-client-ui-projects/UsagePage
  */
 
+import { useEffect, useMemo, useState } from 'react'
+import clsx from 'clsx'
 import type { Project } from '@deepseek-ai/dsh-project-management/client'
+import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
+import type { StoryRunView } from './slots.ts'
+import {
+  breakdown,
+  entriesOf,
+  formatTokens,
+  formatUsd,
+  todayOf,
+  totalOf,
+} from './usage-model.ts'
+import type { UsageDimension } from './usage-model.ts'
 import css from './UsagePage.module.css'
 
+/** Props of the usage surface. */
 export interface UsagePageProps {
+  /** Every project, for names and story titles. */
   projects: readonly Project[]
+  /** The run listing, carrying recorded usage and the configured rates. */
+  runView: StoryRunView
+  /** Points the run controller at every project when the page opens. */
+  onLoadRuns: () => void
 }
 
-export function UsagePage({ projects }: UsagePageProps) {
-  const totalProjects = projects.length
-  const totalStories = projects.reduce((acc, p) => acc + (p.stories ?? []).length, 0)
-  const totalRepos = projects.reduce((acc, p) => acc + p.repositories.length, 0)
-  const activeStories = projects.reduce(
-    (acc, p) => acc + (p.stories ?? []).filter(s => s.status === 'coding' || s.status === 'testing' || s.status === 'deploying').length,
-    0,
+/** The dimensions a reader can group by. */
+const DIMENSIONS: readonly { id: UsageDimension; label: string }[] = [
+  { id: 'project', label: 'By project' },
+  { id: 'story', label: 'By story' },
+  { id: 'agent', label: 'By agent' },
+  { id: 'model', label: 'By model' },
+]
+
+/**
+ * The token consumption page.
+ * @param props - the projects, the run listing, and the loader.
+ * @returns the totals, the filters, and the breakdown.
+ */
+export function UsagePage({ projects, runView, onLoadRuns }: UsagePageProps) {
+  const [dimension, setDimension] = useState<UsageDimension>('project')
+  const [projectFilter, setProjectFilter] = useState<string>('all')
+
+  useEffect(() => { onLoadRuns() }, [onLoadRuns])
+
+  const projectName = useMemo(() => {
+    const names = new Map(projects.map(project => [project.id, project.name]))
+    return (id: string): string => names.get(id) ?? 'Deleted project'
+  }, [projects])
+
+  const storyTitle = useMemo(() => {
+    const titles = new Map(
+      projects.flatMap(project => (project.stories ?? []).map(story => [story.id, story.title] as const)),
+    )
+    return (run: StoryRun): string => titles.get(run.storyId) ?? 'Deleted story'
+  }, [projects])
+
+  const all = useMemo(() => entriesOf(runView.all), [runView.all])
+  const scoped = useMemo(
+    () => projectFilter === 'all' ? all : all.filter(entry => entry.run.projectId === projectFilter),
+    [all, projectFilter],
   )
 
-  // Approximate compute volume from story requirements
-  const estTokens = totalStories * 18500 + totalProjects * 32000
+  const total = useMemo(() => totalOf(scoped, runView.pricing), [scoped, runView.pricing])
+  const today = useMemo(
+    () => totalOf(todayOf(scoped, new Date()), runView.pricing),
+    [scoped, runView.pricing],
+  )
+  const rows = useMemo(
+    () => breakdown(scoped, dimension, runView.pricing, projectName, storyTitle),
+    [scoped, dimension, runView.pricing, projectName, storyTitle],
+  )
 
   return (
     <div className={css.page}>
       <div className={css.inner}>
         <header className={css.header}>
-          <h1 className={css.title}>Token Consumption & Project Analytics</h1>
+          <h1 className={css.title}>Token consumption</h1>
           <p className={css.subtitle}>
-            Monitor active project compute consumption, connected repositories, and story workloads.
+            Measured from what each run&rsquo;s model calls reported, priced at this
+            deployment&rsquo;s configured rates.
           </p>
         </header>
 
         <div className={css.statsRow}>
           <div className={css.statCard}>
-            <span className={css.statLabel}>Active Projects</span>
-            <span className={css.statValue}>{totalProjects}</span>
-            <span className={css.statHint}>{totalRepos} attached repositories</span>
+            <span className={css.statLabel}>Today</span>
+            <span className={css.statValue}>{formatTokens(today.totalTokens)}</span>
+            <span className={css.statHint}>
+              {`${formatUsd(today.costUsd)}${today.costIncomplete ? ' + unpriced' : ''}`}
+            </span>
           </div>
-
           <div className={css.statCard}>
-            <span className={css.statLabel}>Total Development Stories</span>
-            <span className={css.statValue}>{totalStories}</span>
-            <span className={css.statHint}>{activeStories} stories in progress</span>
+            <span className={css.statLabel}>Total</span>
+            <span className={css.statValue}>{formatTokens(total.totalTokens)}</span>
+            <span className={css.statHint}>
+              {`${formatUsd(total.costUsd)}${total.costIncomplete ? ' + unpriced' : ''}`}
+            </span>
           </div>
-
           <div className={css.statCard}>
-            <span className={css.statLabel}>Estimated Tokens Used</span>
-            <span className={css.statValue}>{estTokens.toLocaleString()}</span>
-            <span className={css.statHint}>Across all workspace iterations</span>
+            <span className={css.statLabel}>Input / output</span>
+            <span className={css.statValue}>
+              {`${formatTokens(total.inputTokens)} / ${formatTokens(total.outputTokens)}`}
+            </span>
+            <span className={css.statHint}>
+              {total.cacheReadTokens > 0
+                ? `${formatTokens(total.cacheReadTokens)} served from cache`
+                : 'no cached input reported'}
+            </span>
           </div>
-
           <div className={css.statCard}>
-            <span className={css.statLabel}>Primary Active Model</span>
-            <span className={css.statValue} style={{ fontSize: '20px' }}>DeepSeek V3 / R1</span>
-            <span className={css.statHint}>$0.14 / 1M token rate</span>
+            <span className={css.statLabel}>Runs measured</span>
+            <span className={css.statValue}>{runView.all.filter(run => run.usage.length > 0).length}</span>
+            <span className={css.statHint}>{`${String(scoped.length)} model calls`}</span>
           </div>
         </div>
 
-        <div className={css.tableSection}>
-          <h2 className={css.tableTitle}>Project Compute & Story Distribution</h2>
-          {projects.length === 0 ? (
-            <p style={{ color: '#8c8d94', fontSize: '13px', padding: '16px 0' }}>
-              No projects created yet. Add a project to view metrics.
-            </p>
-          ) : (
-            <table className={css.usageTable}>
-              <thead>
-                <tr>
-                  <th>Project Name</th>
-                  <th>Repositories</th>
-                  <th>Total Stories</th>
-                  <th>In Progress</th>
-                  <th>Backlog</th>
-                  <th>Last Updated</th>
-                </tr>
-              </thead>
-              <tbody>
-                {projects.map((p) => {
-                  const stories = p.stories ?? []
-                  const inProgress = stories.filter(s => s.status === 'coding' || s.status === 'testing' || s.status === 'deploying').length
-                  const backlog = stories.filter(s => s.status === 'backlog' || s.status === 'planning').length
+        <div className={css.filters}>
+          <div className={css.filterGroup}>
+            {DIMENSIONS.map(entry => (
+              <button
+                key={entry.id}
+                type="button"
+                className={clsx(css.filterChip, dimension === entry.id && css.filterChipOn)}
+                onClick={() => { setDimension(entry.id) }}
+              >
+                {entry.label}
+              </button>
+            ))}
+          </div>
+          <select
+            className={css.filterSelect}
+            value={projectFilter}
+            onChange={(event) => { setProjectFilter(event.target.value) }}
+          >
+            <option value="all">All projects</option>
+            {projects.map(project => (
+              <option key={project.id} value={project.id}>{project.name}</option>
+            ))}
+          </select>
+        </div>
 
-                  return (
-                    <tr key={p.id}>
-                      <td className={css.modelCell}>{p.name}</td>
-                      <td>
-                        {p.repositories.length === 0
-                          ? <span style={{ color: '#64748b' }}>No repos linked</span>
-                          : p.repositories.map(r => r.fullName.split('/')[1] ?? r.fullName).join(', ')}
-                      </td>
-                      <td>{stories.length}</td>
-                      <td>
-                        <span style={{ color: inProgress > 0 ? '#38bdf8' : '#8c8d94', fontWeight: inProgress > 0 ? 600 : 400 }}>
-                          {inProgress}
-                        </span>
-                      </td>
-                      <td>{backlog}</td>
-                      <td style={{ color: '#8c8d94', fontSize: '12px' }}>
-                        {new Date(p.updatedAt).toLocaleDateString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+        <section className={css.tableSection}>
+          {rows.length === 0
+            ? (
+              <p className={css.empty}>
+                No usage recorded yet. A run records what each of its phases spent as that phase
+                finishes, so figures appear once a story has run.
+              </p>
+            )
+            : (
+              <table className={css.usageTable}>
+                <thead>
+                  <tr>
+                    <th>{DIMENSIONS.find(entry => entry.id === dimension)?.label.replace('By ', '') ?? ''}</th>
+                    <th className={css.num}>Calls</th>
+                    <th className={css.num}>Input</th>
+                    <th className={css.num}>Output</th>
+                    <th className={css.num}>Total</th>
+                    <th className={css.num}>Cost</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map(row => (
+                    <tr key={row.key}>
+                      <td className={css.rowLabel}>{row.label}</td>
+                      <td className={css.num}>{row.calls}</td>
+                      <td className={css.num}>{formatTokens(row.inputTokens)}</td>
+                      <td className={css.num}>{formatTokens(row.outputTokens)}</td>
+                      <td className={clsx(css.num, css.strong)}>{formatTokens(row.totalTokens)}</td>
+                      <td className={clsx(css.num, css.strong)}>
+                        {row.costIncomplete && row.costUsd === 0 ? '—' : formatUsd(row.costUsd)}
                       </td>
                     </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
+                  ))}
+                </tbody>
+              </table>
+            )}
+        </section>
+
+        {total.costIncomplete && (
+          <p className={css.note}>
+            Some calls used a model with no configured rate, so their tokens are counted but their
+            cost is not. Add the model to <code>modelPricing</code> to include it.
+          </p>
+        )}
       </div>
     </div>
   )

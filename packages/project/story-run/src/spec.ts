@@ -110,6 +110,19 @@ export const storyFixPassSchema = z.object({
   at: nonNegativeSafeInteger,
 })
 
+/** Runtime schema for one phase's token spend. */
+export const storyRunUsageSchema = z.object({
+  role: z.enum(['clarify', 'plan', 'code', 'review']),
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  inputTokens: nonNegativeSafeInteger,
+  outputTokens: nonNegativeSafeInteger,
+  cacheReadTokens: nonNegativeSafeInteger.optional(),
+  cacheWriteTokens: nonNegativeSafeInteger.optional(),
+  reasoningTokens: nonNegativeSafeInteger.optional(),
+  at: nonNegativeSafeInteger,
+})
+
 /** Runtime schema for the pull request a run opened. */
 export const storyRunPullRequestSchema = z.object({
   url: z.string().min(1),
@@ -153,6 +166,7 @@ export const storyRunSchema = z.object({
   // at all: the storage domain parses this global on open, so an absent field
   // is backfilled there rather than guarded at every reader.
   fixes: z.array(storyFixPassSchema).default([]),
+  usage: z.array(storyRunUsageSchema).default([]),
   pullRequest: storyRunPullRequestSchema.optional(),
   diff: z.string().optional(),
   events: z.array(storyRunEventSchema).default([]),

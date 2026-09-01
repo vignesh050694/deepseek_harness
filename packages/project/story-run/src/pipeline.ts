@@ -79,6 +79,8 @@ import type {
   StoryRunId,
   StoryRunPhase,
   StoryRunSandbox,
+  StoryRunUsage,
+  StoryRunUsageRole,
 } from './types.ts'
 
 /** Every deployment-owned value one run reads, already defaulted. */
@@ -148,6 +150,8 @@ export interface ResolvedStoryRunConfig {
   readonly maxEvents: number
   /** Ceiling on the output tail stored beside one command line. */
   readonly maxCommandOutputBytes: number
+  /** USD per million tokens per model, for surfaces that price recorded usage. */
+  readonly modelPricing: Readonly<Record<string, { input: number; output: number }>>
 }
 
 /** Durable read/modify access to one run, owned by the service. */
@@ -217,6 +221,41 @@ function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
       resolve()
     })
   })
+}
+
+/**
+ * Total what every model call in one session reported.
+ *
+ * Summed from the session's own `assistant/message` events rather than tracked
+ * alongside: the log is the authority on what was spent, and a step whose
+ * adapter reported no usage simply contributes nothing instead of being
+ * guessed at.
+ * @param events - the phase session's events.
+ * @returns the totals, with cache and reasoning omitted when nothing reported them.
+ */
+function sumUsage(events: readonly SessionEvent[]): Omit<StoryRunUsage, 'role' | 'provider' | 'model' | 'at'> {
+  let inputTokens = 0
+  let outputTokens = 0
+  let cacheRead = 0
+  let cacheWrite = 0
+  let reasoning = 0
+  for (const event of events) {
+    if (event.type !== 'assistant/message') continue
+    const usage = event.data.usage
+    if (usage === undefined) continue
+    inputTokens += usage.inputTokens
+    outputTokens += usage.outputTokens
+    cacheRead += usage.cacheReadTokens ?? 0
+    cacheWrite += usage.cacheWriteTokens ?? 0
+    reasoning += usage.reasoningTokens ?? 0
+  }
+  return {
+    inputTokens,
+    outputTokens,
+    ...cacheRead === 0 ? {} : { cacheReadTokens: cacheRead },
+    ...cacheWrite === 0 ? {} : { cacheWriteTokens: cacheWrite },
+    ...reasoning === 0 ? {} : { reasoningTokens: reasoning },
+  }
 }
 
 /** The text of the last assistant message in a session log. */
@@ -472,8 +511,27 @@ export class StoryRunPipeline {
     }))
   }
 
+  /**
+   * Record what one phase spent.
+   * @param runId - the run to bill.
+   * @param role - which agent spent it.
+   * @param route - the provider and model the call went out on.
+   * @param totals - the token counts the adapter reported.
+   * @returns after the append is durable.
+   */
+  private async recordUsage(
+    runId: StoryRunId,
+    role: StoryRunUsageRole,
+    route: { provider: string; model: string },
+    totals: Omit<StoryRunUsage, 'role' | 'provider' | 'model' | 'at'>,
+  ): Promise<void> {
+    if (totals.inputTokens === 0 && totals.outputTokens === 0) return
+    const entry: StoryRunUsage = { role, provider: route.provider, model: route.model, ...totals, at: Date.now() }
+    await this.store.mutate(runId, current => ({ ...current, usage: [...current.usage, entry] }))
+  }
+
   /** One auxiliary model request, bounded, returning the text it produced. */
-  private async requestText(prompt: string, signal: AbortSignal): Promise<string> {
+  private async requestText(runId: StoryRunId, prompt: string, signal: AbortSignal): Promise<string> {
     const route = this.route()
     // Bounded like every other phase: a provider that accepts the request and
     // then never answers would otherwise park the run in `clarifying` forever,
@@ -494,6 +552,16 @@ export class StoryRunPipeline {
     }
     const terminal = finishError(assembler.finish)
     if (terminal !== undefined) throw terminal
+    const usage = assembler.usage
+    if (usage !== undefined) {
+      await this.recordUsage(runId, 'clarify', route, {
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        ...usage.cacheReadTokens === undefined ? {} : { cacheReadTokens: usage.cacheReadTokens },
+        ...usage.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: usage.cacheWriteTokens },
+        ...usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens },
+      })
+    }
     return assembler.blocks()
       .filter(block => block.type === 'text')
       .map(block => block.text)
@@ -519,10 +587,10 @@ export class StoryRunPipeline {
     prompt: string,
     signal: AbortSignal,
   ): Promise<readonly StoryQuestion[]> {
-    let text = await this.requestText(prompt, signal)
+    let text = await this.requestText(runId, prompt, signal)
     let parsed = clarificationOutputSchema.safeParse(extractJson(text))
     if (!parsed.success) {
-      text = await this.requestText(`${prompt}\n\n${JSON_RETRY_NUDGE}`, signal)
+      text = await this.requestText(runId, `${prompt}\n\n${JSON_RETRY_NUDGE}`, signal)
       parsed = clarificationOutputSchema.safeParse(extractJson(text))
     }
     if (!parsed.success) {
@@ -900,7 +968,9 @@ export class StoryRunPipeline {
       // found — and a run that has already written and committed code must not
       // be discarded because a later agent ran out of time. Each caller
       // decides; this returns the facts.
-      return { text: finalText([...agent.session.events]), sessionId, timedOut }
+      const events = [...agent.session.events]
+      await this.recordUsage(run.id, phase, route, sumUsage(events))
+      return { text: finalText(events), sessionId, timedOut }
     } finally {
       if (timer !== undefined) clearTimeout(timer)
       await handle?.dispose()

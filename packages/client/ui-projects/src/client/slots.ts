@@ -16,7 +16,7 @@ import type {
 } from '@deepseek-ai/dsh-github/client'
 import type {
   AnswerClarificationRequest, AnswerClarificationResult, CancelStoryRunResult,
-  GetStoryRunResult, ListStoryRunsResult, StartStoryRunResult,
+  GetStoryRunResult, ListStoryRunsResult, ModelPricingResult, StartStoryRunResult,
 } from '@deepseek-ai/dsh-story-run/client'
 import type { ProjectView } from './controller.ts'
 import type { StoryRunView } from './story-run-controller.ts'
@@ -61,6 +61,7 @@ export interface StoryRunRemote {
   }) => Promise<RemoteResult<StartStoryRunResult>>
   answer: (request: AnswerClarificationRequest) => Promise<RemoteResult<AnswerClarificationResult>>
   cancel: (request: { runId: string }) => Promise<RemoteResult<CancelStoryRunResult>>
+  pricing: (request: Record<string, never>) => Promise<RemoteResult<ModelPricingResult>>
 }
 
 /**
@@ -88,7 +89,7 @@ export interface ProjectsInjected {
   onStartStoryRun: (projectId: string, storyId: string, sandboxId?: string) => Promise<StoryRunActionResult>
   onAnswerClarification: (request: AnswerClarificationRequest) => Promise<StoryRunActionResult>
   onCancelStoryRun: (runId: string) => Promise<StoryRunActionResult>
-  onOpenStoryRuns: (projectId: string) => void
+  onOpenStoryRuns: (projectId?: string) => void
   hooks: {
     projects: HostObservable<ProjectView>
     storyRuns: HostObservable<StoryRunView>

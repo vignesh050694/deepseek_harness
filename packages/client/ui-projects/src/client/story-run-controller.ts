@@ -16,6 +16,7 @@
 
 import type {
   AnswerClarificationRequest,
+  ModelRate,
   StoryRun,
   StoryRunPhase,
 } from '@deepseek-ai/dsh-story-run/client'
@@ -27,6 +28,10 @@ export interface StoryRunView {
   readonly status: 'idle' | 'loading' | 'ready' | 'error'
   /** The newest run of each story, keyed by story id. */
   readonly runs: Readonly<Record<string, StoryRun>>
+  /** Every run read, in creation order — what a cost view aggregates over. */
+  readonly all: readonly StoryRun[]
+  /** USD per million tokens per model, as the deployment configured them. */
+  readonly pricing: Readonly<Record<string, ModelRate>>
   /** Why the last read failed, absent when it did not. */
   readonly error?: string
 }
@@ -67,9 +72,11 @@ export function isAdvancing(run: StoryRun): boolean {
 
 /** Reads and refreshes the runs of one project. */
 export class StoryRunController {
-  private state: StoryRunView = { status: 'idle', runs: {} }
+  private state: StoryRunView = { status: 'idle', runs: {}, all: [], pricing: {} }
   private readonly listeners = new Set<() => void>()
   private projectId: string | undefined
+  /** Whether `open` was ever called; separates "every project" from "not yet". */
+  private opened = false
   private timer: ReturnType<typeof setTimeout> | undefined
   private inFlight: Promise<void> | undefined
   private disposed = false
@@ -101,22 +108,25 @@ export class StoryRunController {
   }
 
   /**
-   * Point the controller at one project and read its runs. Re-pointing at the
-   * same project refreshes rather than restarting.
-   * @param projectId - the project whose runs are shown.
+   * Point the controller at one project, or at every project, and read the
+   * runs. Re-pointing at the same target refreshes rather than restarting.
+   * @param projectId - the project whose runs are shown; omitted reads every
+   * project's, which is what a cost view across the deployment needs.
    */
-  open(projectId: string): void {
-    if (this.projectId !== projectId) {
+  open(projectId?: string): void {
+    if (this.projectId !== projectId || !this.opened) {
       this.projectId = projectId
-      this.state = { status: 'loading', runs: {} }
+      this.opened = true
+      this.state = { ...this.state, status: 'loading' }
       this.emit()
     }
     void this.refresh()
   }
 
-  /** Stop polling and forget the current project. */
+  /** Stop polling and forget the current target. */
   close(): void {
     this.projectId = undefined
+    this.opened = false
     this.clearTimer()
   }
 
@@ -131,19 +141,30 @@ export class StoryRunController {
       return
     }
     const projectId = this.projectId
-    if (projectId === undefined) return
+    if (!this.opened) return
     const remote = this.remote
     if (remote === undefined) {
-      this.state = { status: 'ready', runs: {} }
+      this.state = { ...this.state, status: 'ready', runs: {}, all: [] }
       this.emit()
       return
     }
     this.inFlight = (async () => {
       try {
-        const result = await remote.list({ projectId })
+        const result = await remote.list(projectId === undefined ? {} : { projectId })
         if (this.disposed) return
         if (result.ok) {
-          this.state = { status: 'ready', runs: newestByStory(result.value.runs) }
+          this.state = {
+            ...this.state,
+            status: 'ready',
+            runs: newestByStory(result.value.runs),
+            all: result.value.runs,
+          }
+          // Rates change only when an operator changes them, so reading them
+          // beside the runs keeps a cost view current without its own poll.
+          // A write after disposal reaches nobody — `dispose()` clears the
+          // listeners — so this needs no second disposal check.
+          const rates = await remote.pricing({})
+          if (rates.ok) this.state = { ...this.state, pricing: rates.value.pricing }
         } else {
           this.state = { ...this.state, status: 'error', error: result.error.message }
         }
@@ -236,7 +257,7 @@ export class StoryRunController {
   /** Arm the next read only while something is still moving. */
   private schedule(): void {
     this.clearTimer()
-    if (this.disposed || this.projectId === undefined) return
+    if (this.disposed || !this.opened) return
     if (!Object.values(this.state.runs).some(run => isAdvancing(run))) return
     this.timer = setTimeout(() => { void this.refresh() }, this.pollIntervalMs)
   }

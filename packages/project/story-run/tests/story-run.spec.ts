@@ -472,7 +472,7 @@ describe('resuming after a restart', () => {
     await handle.global.set({
       runs: [{
         id: 'stranded', projectId: 'proj-1', storyId: 'story-1', phase: 'planning',
-        clarifications: [], reviews: [], fixes: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+        clarifications: [], reviews: [], fixes: [], usage: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
       }],
     } as never)
     const instance = new StoryRunService(ctx, {})
@@ -490,7 +490,7 @@ describe('resuming after a restart', () => {
       runs: [{
         id: 'parked', projectId: 'proj-1', storyId: 'story-1', phase: 'clarifying',
         clarifications: [{ round: 1, questions: [], askedAt: 0 }],
-        reviews: [], fixes: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+        reviews: [], fixes: [], usage: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
       }],
     } as never)
     const instance = new StoryRunService(ctx, {})

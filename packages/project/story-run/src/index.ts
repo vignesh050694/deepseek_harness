@@ -61,6 +61,7 @@ import type {
   StoryRunId as StoryRunIdType,
   StoryRunListValue,
   StoryRunPhase,
+  ModelPricingResult,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -185,6 +186,13 @@ export interface Config {
   maxEvents?: number
   /** Ceiling on the output tail stored beside one command line. */
   maxCommandOutputBytes?: number
+  /**
+   * USD per MILLION tokens for each model a run may go out on, keyed by model
+   * id. Read by surfaces that price recorded usage; a model absent from it
+   * shows tokens and no cost rather than a guessed one, because an invented
+   * price is worse than a missing one.
+   */
+  modelPricing?: Record<string, { input: number; output: number }>
 }
 
 /** Schemastery validator for {@link Config}. */
@@ -215,6 +223,7 @@ export const Config: z<Config> = z.object({
   maxDiffBytes: z.number().step(1).min(1024).default(262_144),
   maxEvents: z.number().step(1).min(1).default(500),
   maxCommandOutputBytes: z.number().step(1).min(0).default(4096),
+  modelPricing: z.dict(z.object({ input: z.number(), output: z.number() })).default({}),
 })
 
 /** One live run's cancellation handle. */
@@ -230,6 +239,7 @@ function snapshotRun(run: StoryRun): StoryRun {
     clarifications: Object.freeze(run.clarifications.map(round => Object.freeze({ ...round }))),
     reviews: Object.freeze(run.reviews.map(review => Object.freeze({ ...review }))),
     fixes: Object.freeze(run.fixes.map(fix => Object.freeze({ ...fix }))),
+    usage: Object.freeze(run.usage.map(entry => Object.freeze({ ...entry }))),
     events: Object.freeze([...run.events]),
     sessions: Object.freeze({ ...run.sessions }),
   })
@@ -357,6 +367,18 @@ export class StoryRunService extends TypertRemoteService {
   }
 
   /**
+   * The deployment's USD-per-million-token rates, so a surface can price the
+   * usage a run recorded. Served rather than folded into each usage entry
+   * because a rate is not a fact about the run: it changes when the operator
+   * changes it, and yesterday's runs reprice with it.
+   * @returns the configured rates, keyed by model id; empty when none are set.
+   */
+  @Remote('pricing')
+  pricing(): Promise<ModelPricingResult> {
+    return Promise.resolve(Object.freeze({ pricing: { ...this.resolved.modelPricing } }))
+  }
+
+  /**
    * Read one run.
    * @param request - the run to read.
    * @returns the run, or an empty result when no run carries that id.
@@ -421,6 +443,7 @@ export class StoryRunService extends TypertRemoteService {
       clarifications: Object.freeze([]),
       reviews: Object.freeze([]),
       fixes: Object.freeze([]),
+      usage: Object.freeze([]),
       events: Object.freeze([]),
       sessions: Object.freeze({}),
       startedAt: now,
@@ -592,6 +615,7 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
     maxDiffBytes: config.maxDiffBytes ?? 262_144,
     maxEvents: config.maxEvents ?? 500,
     maxCommandOutputBytes: config.maxCommandOutputBytes ?? 4096,
+    modelPricing: config.modelPricing ?? {},
   }
 }
 

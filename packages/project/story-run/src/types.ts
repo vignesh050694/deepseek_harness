@@ -195,6 +195,38 @@ export interface StoryFixOutcome {
   readonly note: string
 }
 
+/** Which agent of a run spent the tokens. */
+export type StoryRunUsageRole = 'clarify' | 'plan' | 'code' | 'review'
+
+/**
+ * What one model call cost a run, in tokens.
+ *
+ * Counts are the adapter's own and stay DISJOINT: `inputTokens` is uncached
+ * input only, and cached input is reported separately, so billed input is the
+ * sum of the three. Nothing here is a price — a rate is a deployment's
+ * configuration and changes without the run changing.
+ */
+export interface StoryRunUsage {
+  /** Which agent spent it. */
+  readonly role: StoryRunUsageRole
+  /** Provider route the call went out on. */
+  readonly provider: string
+  /** Model on that route. */
+  readonly model: string
+  /** Uncached input tokens. */
+  readonly inputTokens: number
+  /** Generated tokens. */
+  readonly outputTokens: number
+  /** Input served from the provider's cache, absent when it reported none. */
+  readonly cacheReadTokens?: number
+  /** Input written to that cache, absent when it reported none. */
+  readonly cacheWriteTokens?: number
+  /** Reasoning tokens, absent when the model reports none separately. */
+  readonly reasoningTokens?: number
+  /** Epoch milliseconds the phase that spent it finished. */
+  readonly at: number
+}
+
 /** The pull request a finished run opened, when the deployment opted in. */
 export interface StoryRunPullRequest {
   /** GitHub's web URL for the pull request. */
@@ -306,6 +338,8 @@ export interface StoryRun {
   readonly reviews: readonly StoryReview[]
   /** What each fix pass did about the findings sent back to it, in order. */
   readonly fixes: readonly StoryFixPass[]
+  /** What each phase of this run spent, in the order the phases finished. */
+  readonly usage: readonly StoryRunUsage[]
   /** The pull request this run opened, absent when it opened none. */
   readonly pullRequest?: StoryRunPullRequest
   /** Unified diff of the work branch against its base, refreshed as the run progresses. */
@@ -346,6 +380,20 @@ export interface StartStoryRunRequest {
 export interface StartStoryRunResult {
   /** The run as it stands immediately after creation. */
   readonly run: StoryRun
+}
+
+/** USD per million tokens for one model. */
+export interface ModelRate {
+  /** Rate for input tokens, per million. */
+  readonly input: number
+  /** Rate for generated tokens, per million. */
+  readonly output: number
+}
+
+/** Response payload carrying the deployment's configured rates. */
+export interface ModelPricingResult {
+  /** Rates keyed by model id; a model absent from it has no configured rate. */
+  readonly pricing: Readonly<Record<string, ModelRate>>
 }
 
 /** Request payload to read the runs of one project, or every run. */

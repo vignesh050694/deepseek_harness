@@ -86,7 +86,13 @@ export function ProjectsPage({
     return <ModelsPage />
   }
   if (activeTab === 'usage') {
-    return <UsagePage projects={view.projects} />
+    return (
+      <UsagePage
+        projects={view.projects}
+        runView={runView}
+        onLoadRuns={() => { onOpenStoryRuns() }}
+      />
+    )
   }
   if (activeTab === 'runs') {
     return (
