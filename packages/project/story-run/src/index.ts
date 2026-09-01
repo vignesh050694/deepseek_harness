@@ -170,6 +170,8 @@ export interface Config {
   maxDiffBytes?: number
   /** Ceiling on a run's own activity log. */
   maxEvents?: number
+  /** Ceiling on the output tail stored beside one command line. */
+  maxCommandOutputBytes?: number
 }
 
 /** Schemastery validator for {@link Config}. */
@@ -197,6 +199,7 @@ export const Config: z<Config> = z.object({
   maxOutputBytes: z.number().step(1).min(1024).default(262_144),
   maxDiffBytes: z.number().step(1).min(1024).default(262_144),
   maxEvents: z.number().step(1).min(1).default(500),
+  maxCommandOutputBytes: z.number().step(1).min(0).default(4096),
 })
 
 /** One live run's cancellation handle. */
@@ -256,6 +259,28 @@ export class StoryRunService extends TypertRemoteService {
       await domain.close()
     }, 'story-run.domainClose')
     this.store = domain.global
+    this.resumeInterrupted()
+  }
+
+  /**
+   * Pick up every run this process did not finish.
+   *
+   * A driver lives in the process that started it, so a restart leaves any
+   * unfinished run stranded: its record still says `coding` while nothing
+   * advances it, and `start` then refuses a fresh run because that one is
+   * still "in progress". `advance()` is re-entrant against the durable record
+   * precisely so this is recoverable — it just needed calling.
+   *
+   * A run parked on an open clarification round is deliberately NOT resumed:
+   * it is waiting on a person, and `advance()` would return immediately
+   * anyway. It resumes when the answers arrive.
+   */
+  private resumeInterrupted(): void {
+    for (const run of this.requireStore().get().runs) {
+      if (run.phase === 'done' || run.phase === 'failed') continue
+      if (run.clarifications.some(round => round.answers === undefined)) continue
+      this.drive(run.id)
+    }
   }
 
   private requireStore(): DomainGlobal<StoryRunListValue> {
@@ -547,6 +572,7 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
     maxOutputBytes: config.maxOutputBytes ?? 262_144,
     maxDiffBytes: config.maxDiffBytes ?? 262_144,
     maxEvents: config.maxEvents ?? 500,
+    maxCommandOutputBytes: config.maxCommandOutputBytes ?? 4096,
   }
 }
 

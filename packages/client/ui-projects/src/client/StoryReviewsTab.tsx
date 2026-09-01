@@ -6,6 +6,7 @@
 
 import clsx from 'clsx'
 import type { StoryReview, StoryRun } from '@deepseek-ai/dsh-story-run/client'
+import { WorkingStrip } from './WorkingStrip.tsx'
 import css from './StoryWorkspace.module.css'
 
 /** Props of the reviews surface. */
@@ -31,6 +32,7 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
   if (reviews.length === 0) {
     return (
       <div className={css.tabContent}>
+        <WorkingStrip run={run} label="Reviewing the change" />
         <p className={css.sectionText}>
           {run === undefined
             ? 'This story has no run yet.'
@@ -44,6 +46,7 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
 
   return (
     <div className={css.tabContent}>
+      <WorkingStrip run={run} label="Reviewing the change" />
       {reviews.map(review => (
         <section key={`${review.kind}-${String(review.pass)}`} className={css.phaseCard}>
           <div className={css.phaseCardHeader}>

@@ -457,3 +457,40 @@ describe('the model route', () => {
     expect(construct({ provider: 'openrouter', model: 'stealth/ox-alpha' })).not.toThrow()
   })
 })
+
+describe('resuming after a restart', () => {
+  it('picks up a run the previous process left mid-phase', async () => {
+    const { ctx, handle } = harness({ stories: [STORY], hosts: [HOST], hangProvisioning: true })
+    // The record a killed process leaves behind: a live phase with no driver.
+    await handle.global.set({
+      runs: [{
+        id: 'stranded', projectId: 'proj-1', storyId: 'story-1', phase: 'planning',
+        clarifications: [], reviews: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+      }],
+    } as never)
+    const instance = new StoryRunService(ctx, {})
+    const init = (instance as unknown as Record<symbol, () => Promise<void>>)[Service.init]
+    await init?.call(instance)
+
+    // `start` for that story is refused because the resumed run holds it.
+    await expect(instance.start({ projectId: 'proj-1', storyId: 'story-1' }))
+      .rejects.toThrow(/already has a run in progress/)
+  })
+
+  it('leaves a run parked on an open round for the person who owns it', async () => {
+    const { ctx, handle } = harness({ stories: [STORY], hosts: [HOST], hangProvisioning: true })
+    await handle.global.set({
+      runs: [{
+        id: 'parked', projectId: 'proj-1', storyId: 'story-1', phase: 'clarifying',
+        clarifications: [{ round: 1, questions: [], askedAt: 0 }],
+        reviews: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+      }],
+    } as never)
+    const instance = new StoryRunService(ctx, {})
+    const init = (instance as unknown as Record<symbol, () => Promise<void>>)[Service.init]
+    await init?.call(instance)
+
+    const listed = await instance.list({})
+    expect(listed.runs[0]?.phase).toBe('clarifying')
+  })
+})

@@ -68,7 +68,7 @@ interface CommandValue {
  * The agent's own session log already holds every call, but that log is not
  * what a story surface reads — the run's activity is.
  */
-export type SandboxCommandReporter = (command: string, exitCode: number) => void
+export type SandboxCommandReporter = (command: string, exitCode: number, output: string) => void
 
 /**
  * Build the run-scoped shell tool for one phase agent.
@@ -148,7 +148,11 @@ export function createSandboxBashTool(
         },
       )
       const exitCode = outcome.exitCode ?? -1
-      report?.(args.command, exitCode)
+      report?.(
+        args.command,
+        exitCode,
+        [outcome.stdout, outcome.stderr].filter(part => part.trim().length > 0).join('\n'),
+      )
       return {
         exitCode,
         stdout: outcome.stdout,

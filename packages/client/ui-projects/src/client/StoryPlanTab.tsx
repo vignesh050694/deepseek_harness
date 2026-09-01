@@ -1,10 +1,13 @@
 /**
- * StoryPlanTab: the plan the planning agent derived from the checked-out
- * repository, and the steps it committed to.
+ * StoryPlanTab: the approach the planning agent committed to after reading the
+ * checkout, its numbered steps with the files each touches, and the plan
+ * document it wrote.
  * @module @deepseek-ai/dsh-client-ui-projects/StoryPlanTab
  */
 
+import { useState } from 'react'
 import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
+import { WorkingStrip } from './WorkingStrip.tsx'
 import css from './StoryWorkspace.module.css'
 
 /** Props of the plan surface. */
@@ -13,70 +16,82 @@ export interface StoryPlanTabProps {
   run: StoryRun | undefined
 }
 
+/** What the tab says while there is no plan yet. */
+function waitingText(run: StoryRun | undefined): string {
+  if (run === undefined) return 'This story has no run yet.'
+  switch (run.phase) {
+    case 'provisioning':
+      return 'The repository is being cloned into your sandbox.'
+    case 'clarifying':
+      return 'The agent is waiting on the clarification answers before it plans.'
+    case 'failed':
+      return 'The run stopped before it produced a plan.'
+    default:
+      return 'The planning agent is reading the repository.'
+  }
+}
+
 /**
  * The plan tab.
  * @param props - the run to read the plan from.
- * @returns the summary, the steps, and the plan document.
+ * @returns the approach, the steps, and the plan document.
  */
 export function StoryPlanTab({ run }: StoryPlanTabProps) {
   const plan = run?.plan
+  const [showDoc, setShowDoc] = useState(false)
 
   if (plan === undefined) {
     return (
       <div className={css.tabContent}>
-        <p className={css.sectionText}>
-          {run === undefined
-            ? 'This story has no run yet.'
-            : run.phase === 'clarifying'
-              ? 'The agent is waiting on the clarification answers before it plans.'
-              : run.phase === 'failed'
-                ? 'The run stopped before it produced a plan.'
-                : 'The planning agent is reading the repository.'}
-        </p>
+        <WorkingStrip run={run} label="Planning against the repository" />
+        <p className={css.sectionText}>{waitingText(run)}</p>
       </div>
     )
   }
 
   return (
     <div className={css.tabContent}>
-      <section className={css.planSection}>
-        <div className={css.planHeader}>
-          <h3 className={css.planTitle}>Approach</h3>
-          <p className={css.planSubtitle}>{plan.summary}</p>
-        </div>
+      <WorkingStrip run={run} />
+
+      <section className={css.plApproach}>
+        <p className={css.plApproachLabel}>Approach</p>
+        <p className={css.plApproachText}>{plan.summary}</p>
       </section>
 
-      <section className={css.planSection}>
-        <div className={css.planHeader}>
-          <h3 className={css.planTitle}>{`Steps (${String(plan.steps.length)})`}</h3>
-        </div>
-        <ol className={css.stepList}>
-          {plan.steps.map(step => (
-            <li key={step.id} className={css.stepItem}>
-              <span className={css.stepDot} />
-              <div>
-                <p className={css.stepTitle}>{step.title}</p>
-                <p className={css.stepDesc}>{step.detail}</p>
-                {step.files.length > 0 && (
-                  <div className={css.metaPillGroup}>
-                    {step.files.map(file => (
-                      <span key={file} className={css.metaPill}>{file}</span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </li>
-          ))}
-        </ol>
-      </section>
+      <div className={css.plStepsHead}>
+        <h3 className={css.plStepsTitle}>Steps</h3>
+        <span className={css.plStepsCount}>
+          {`${String(plan.steps.length)} step${plan.steps.length === 1 ? '' : 's'}`}
+        </span>
+      </div>
 
-      <section className={css.planSection}>
-        <div className={css.planHeader}>
-          <h3 className={css.planTitle}>Plan document</h3>
-          <p className={css.planSubtitle}>Written by the planning agent, kept verbatim.</p>
-        </div>
-        <pre className={css.planDocument}>{plan.markdown}</pre>
-      </section>
+      <ol className={css.plSteps}>
+        {plan.steps.map((step, index) => (
+          <li key={step.id} className={css.plStep}>
+            <span className={css.plStepNum}>{index + 1}</span>
+            <div className={css.plStepBody}>
+              <p className={css.plStepTitle}>{step.title}</p>
+              <p className={css.plStepDetail}>{step.detail}</p>
+              {step.files.length > 0 && (
+                <div className={css.plFiles}>
+                  {step.files.map(file => (
+                    <span key={file} className={css.plFile}>{file}</span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+
+      <button
+        type="button"
+        className={css.plDocToggle}
+        onClick={() => { setShowDoc(previous => !previous) }}
+      >
+        {showDoc ? '▾ Plan document' : '▸ Plan document — what the agent wrote, verbatim'}
+      </button>
+      {showDoc && <pre className={css.plDoc}>{plan.markdown}</pre>}
     </div>
   )
 }

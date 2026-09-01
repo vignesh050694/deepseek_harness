@@ -130,6 +130,8 @@ export interface ResolvedStoryRunConfig {
   readonly maxDiffBytes: number
   /** Ceiling on a run's own activity log; the oldest lines are dropped past it. */
   readonly maxEvents: number
+  /** Ceiling on the output tail stored beside one command line. */
+  readonly maxCommandOutputBytes: number
 }
 
 /** Durable read/modify access to one run, owned by the service. */
@@ -227,6 +229,20 @@ function excerpt(text: string, limit = 400): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   if (flat.length === 0) return '(nothing at all)'
   return flat.length > limit ? `${flat.slice(0, limit)}\u2026` : flat
+}
+
+/**
+ * The last `limit` characters of a command's output, which is the end a reader
+ * needs: a failure prints its reason last.
+ * @param text - combined stdout and stderr.
+ * @param limit - maximum characters to keep.
+ * @returns the tail, marked when earlier output was dropped.
+ */
+function tail(text: string, limit: number): string {
+  const trimmed = text.trimEnd()
+  return trimmed.length > limit
+    ? `\u2026 earlier output dropped\n${trimmed.slice(trimmed.length - limit)}`
+    : trimmed
 }
 
 /** Map a terminal finish reason to the error the phase should report. */
@@ -718,8 +734,8 @@ export class StoryRunPipeline {
             // for the minutes an agent spends in the checkout. The write is
             // deliberately not awaited: a tool call must not wait on the run's
             // durable store, and a lost line costs a log entry, not the work.
-            (command, exitCode) => {
-              void this.record(run.id, 'command', command, exitCode)
+            (command, exitCode, output) => {
+              void this.record(run.id, 'command', command, exitCode, tail(output, this.config.maxCommandOutputBytes))
                 .catch(() => undefined)
             },
           ))
@@ -868,12 +884,22 @@ export class StoryRunPipeline {
     await this.record(runId, kind, text)
   }
 
-  /** Append one line, optionally carrying a command's exit status. */
+  /**
+   * Append one line, optionally carrying a command's exit status and the tail
+   * of what it printed.
+   * @param runId - the run to append to.
+   * @param kind - what kind of line this is.
+   * @param text - the line itself.
+   * @param exitCode - exit status, for a `command` line.
+   * @param output - bounded combined output, for a `command` line.
+   * @returns after the append is durable.
+   */
   private async record(
     runId: StoryRunId,
     kind: StoryRunEvent['kind'],
     text: string,
     exitCode?: number,
+    output?: string,
   ): Promise<void> {
     await this.store.mutate(runId, (current) => {
       const event: StoryRunEvent = {
@@ -883,6 +909,7 @@ export class StoryRunPipeline {
         kind,
         text,
         ...exitCode === undefined ? {} : { exitCode },
+        ...output === undefined || output.length === 0 ? {} : { output },
       }
       const events = [...current.events, event]
       return {

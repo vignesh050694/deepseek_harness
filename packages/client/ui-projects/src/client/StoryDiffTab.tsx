@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react'
 import clsx from 'clsx'
 import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
 import { diffTotals, parseUnifiedDiff } from './diff.ts'
+import { WorkingStrip } from './WorkingStrip.tsx'
 import css from './StoryWorkspace.module.css'
 
 /** Props of the diff surface. */
@@ -28,12 +29,15 @@ export function StoryDiffTab({ run }: StoryDiffTabProps) {
 
   if (files.length === 0) {
     return (
-      <div className={css.emptyDiff}>
-        {run === undefined
-          ? 'This story has no run yet.'
-          : run.phase === 'provisioning' || run.phase === 'clarifying' || run.phase === 'planning'
-            ? 'No code has been written yet — the run is still ahead of its coding phase.'
-            : 'The run has produced no file changes.'}
+      <div className={css.tabContent}>
+        <WorkingStrip run={run} label="Writing the code" />
+        <div className={css.emptyDiff}>
+          {run === undefined
+            ? 'This story has no run yet.'
+            : run.phase === 'provisioning' || run.phase === 'clarifying' || run.phase === 'planning'
+              ? 'No code has been written yet — the run is still ahead of its coding phase.'
+              : 'The run has produced no file changes.'}
+        </div>
       </div>
     )
   }

@@ -115,6 +115,7 @@ export const storyRunEventSchema = z.object({
   kind: z.enum(['phase', 'command', 'note', 'error']),
   text: z.string(),
   exitCode: z.number().int().optional(),
+  output: z.string().optional(),
 })
 
 /** Runtime schema for one stored run. */

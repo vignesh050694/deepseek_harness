@@ -215,6 +215,13 @@ export interface StoryRunEvent {
   readonly text: string
   /** Exit status, present only on a `command` line. */
   readonly exitCode?: number
+  /**
+   * Combined stdout and stderr tail of a `command` line, bounded by
+   * `maxCommandOutputBytes`. Present only where a command produced output: a
+   * terminal view that shows the command without what it printed tells a
+   * reader that something ran, not what happened.
+   */
+  readonly output?: string
 }
 
 /** Why a run stopped without finishing. */

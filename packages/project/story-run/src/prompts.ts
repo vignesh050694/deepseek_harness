@@ -214,7 +214,18 @@ export function buildClarifyPrompt(
     '',
     '### Recent commits',
     repository.commits.length > 0 ? repository.commits : '(none)',
-    ...answers.length > 0 ? ['', answers, '', 'Do not ask again about anything answered above.'] : [],
+    ...answers.length > 0
+      ? [
+        '',
+        answers,
+        '',
+        'These answers are settled. Ask ONLY about something they left genuinely open that still changes',
+        'the implementation. Rounds are not a quota to fill: if the answers above resolved everything, or',
+        'what remains is a decision you can reasonably make while planning, return an empty questions',
+        'array. A second round of questions the requester could not meaningfully act on is worse than no',
+        'second round.',
+      ]
+      : [],
     '',
     CLARIFY_OUTPUT_CONTRACT,
   ].join('\n')

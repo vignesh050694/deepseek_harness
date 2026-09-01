@@ -6,12 +6,13 @@
  * for an exclusive decision, checkboxes for a combinable one, a text input
  * where no useful option set exists — plus an "Other" field where the model
  * said an answer outside its options was plausible. Nothing here decides what
- * to ask or how; the run's record does.
+ * to ask or how many rounds there are; the run's record does.
  *
  * @module @deepseek-ai/dsh-client-ui-projects/StoryClarifyTab
  */
 
 import { useMemo, useState } from 'react'
+import clsx from 'clsx'
 import type {
   ClarificationRound,
   StoryAnswer,
@@ -19,6 +20,7 @@ import type {
   StoryRun,
 } from '@deepseek-ai/dsh-story-run/client'
 import type { StoryRunActionResult } from './slots.ts'
+import { WorkingStrip } from './WorkingStrip.tsx'
 import css from './StoryWorkspace.module.css'
 
 /** Props of the clarification surface. */
@@ -79,7 +81,6 @@ export function StoryClarifyTab({ run, onAnswer }: StoryClarifyTabProps) {
   const [error, setError] = useState<string | undefined>(undefined)
 
   const draftFor = (id: string): Draft => drafts[id] ?? emptyDraft()
-
   const setDraft = (id: string, next: Draft): void => {
     setDrafts(previous => ({ ...previous, [id]: next }))
   }
@@ -100,32 +101,46 @@ export function StoryClarifyTab({ run, onAnswer }: StoryClarifyTabProps) {
     return (
       <div className={css.tabContent}>
         <p className={css.sectionText}>
-          This story has no run yet. Start one from the board to have the agent read the
-          requirement and ask what it needs.
+          This story has no run yet. Start one to have the agent read the requirement and the
+          repository, then ask what it genuinely cannot settle from the code.
         </p>
       </div>
     )
   }
 
-  const complete = open !== undefined
-    && open.questions.every(question => isAnswered(question, draftFor(question.id)))
+  const done = open === undefined
+    ? 0
+    : open.questions.filter(question => isAnswered(question, draftFor(question.id))).length
+  const complete = open !== undefined && done === open.questions.length
 
   return (
     <div className={css.tabContent}>
-      {open !== undefined && (
-        <section className={css.planSection}>
-          <div className={css.planHeader}>
-            <h3 className={css.planTitle}>{`Clarification round ${String(open.round)}`}</h3>
-            <p className={css.planSubtitle}>
-              The agent read the requirement and the repository, and needs these answers before it
-              plans.
-            </p>
-          </div>
+      <WorkingStrip run={run} label="Deciding what to ask" />
 
-          <div className={css.clarifyList}>
-            {open.questions.map(question => (
+      {open !== undefined && (
+        <>
+          <header className={css.cqHead}>
+            <div className={css.cqRoundChip}>
+              Round
+              <span className={css.cqRoundNum}>{open.round}</span>
+            </div>
+            <div className={css.cqHeadText}>
+              <h3 className={css.cqTitle}>
+                {`${String(open.questions.length)} question${open.questions.length === 1 ? '' : 's'} before it plans`}
+              </h3>
+              <p className={css.cqSubtitle}>
+                The agent read your requirement and the checked-out repository. It asks only what it
+                cannot settle from the code — a round is not a quota, so some runs ask once and some
+                not at all.
+              </p>
+            </div>
+          </header>
+
+          <div className={css.cqList}>
+            {open.questions.map((question, index) => (
               <QuestionCard
                 key={question.id}
+                index={index + 1}
                 question={question}
                 draft={draftFor(question.id)}
                 onChange={(next) => { setDraft(question.id, next) }}
@@ -135,15 +150,20 @@ export function StoryClarifyTab({ run, onAnswer }: StoryClarifyTabProps) {
 
           {error !== undefined && <p className={css.clarifyError}>{error}</p>}
 
-          <button
-            type="button"
-            className={css.approvedBtn}
-            disabled={submitting || !complete}
-            onClick={() => { void handleSubmit(open) }}
-          >
-            {submitting ? 'Submitting…' : complete ? 'Submit answers' : 'Answer every question to continue'}
-          </button>
-        </section>
+          <div className={css.cqFooter}>
+            <span className={clsx(css.cqProgress, complete && css.cqProgressReady)}>
+              {`${String(done)} of ${String(open.questions.length)} answered`}
+            </span>
+            <button
+              type="button"
+              className={css.cqSubmit}
+              disabled={submitting || !complete}
+              onClick={() => { void handleSubmit(open) }}
+            >
+              {submitting ? 'Submitting…' : 'Submit answers'}
+            </button>
+          </div>
+        </>
       )}
 
       {answered.length > 0 && (
@@ -152,16 +172,19 @@ export function StoryClarifyTab({ run, onAnswer }: StoryClarifyTabProps) {
             <h3 className={css.planTitle}>Answered</h3>
           </div>
           {answered.map(round => (
-            <div key={round.round} className={css.phaseCard}>
-              <div className={css.phaseCardHeader}>
-                <span className={css.phaseName}>{`Round ${String(round.round)}`}</span>
+            <div key={round.round} className={css.cqAnswered}>
+              <div className={css.cqAnsweredHead}>
+                <span className={css.cqAnsweredRound}>{`Round ${String(round.round)}`}</span>
+                <span className={css.feedCount}>
+                  {`${String(round.questions.length)} question${round.questions.length === 1 ? '' : 's'}`}
+                </span>
               </div>
               {round.questions.map((question) => {
                 const answer = round.answers?.find(item => item.questionId === question.id)
                 return (
-                  <div key={question.id} className={css.checkItem}>
-                    <span className={css.checkDesc}>{question.prompt}</span>
-                    <span className={css.sectionText}>{describeAnswer(question, answer)}</span>
+                  <div key={question.id} className={css.cqAnsweredRow}>
+                    <p className={css.cqAnsweredQ}>{question.prompt}</p>
+                    <p className={css.cqAnsweredA}>{describeAnswer(question, answer)}</p>
                   </div>
                 )
               })}
@@ -191,19 +214,21 @@ function describeAnswer(question: StoryQuestion, answer: StoryAnswer | undefined
       ? id
       : question.control.options.find(option => option.id === id)?.label ?? id)
   const parts = [...labels, ...answer.text === undefined || answer.text.length === 0 ? [] : [answer.text]]
-  return parts.length > 0 ? parts.join('; ') : '(no answer given)'
+  return parts.length > 0 ? parts.join(' · ') : '(no answer given)'
 }
 
 /** Props of one question card. */
 interface QuestionCardProps {
+  index: number
   question: StoryQuestion
   draft: Draft
   onChange: (draft: Draft) => void
 }
 
 /** One question with the control the model chose for it. */
-function QuestionCard({ question, draft, onChange }: QuestionCardProps) {
+function QuestionCard({ index, question, draft, onChange }: QuestionCardProps) {
   const control = question.control
+  const answered = isAnswered(question, draft)
 
   const toggle = (optionId: string): void => {
     if (control.kind === 'single') {
@@ -217,36 +242,48 @@ function QuestionCard({ question, draft, onChange }: QuestionCardProps) {
   }
 
   return (
-    <div className={css.clarifyCard}>
-      <p className={css.clarifyPrompt}>{question.prompt}</p>
-      {question.rationale !== undefined && (
-        <p className={css.clarifyRationale}>{question.rationale}</p>
-      )}
+    <div className={clsx(css.cqCard, answered && css.cqCardAnswered)}>
+      <div className={css.cqCardTop}>
+        <span className={clsx(css.cqIndex, answered && css.cqIndexAnswered)}>
+          {answered ? '✓' : String(index)}
+        </span>
+        <div className={css.cqPromptText}>
+          <p className={css.cqPrompt}>{question.prompt}</p>
+          {question.rationale !== undefined && (
+            <p className={css.cqWhy}>{question.rationale}</p>
+          )}
+        </div>
+      </div>
 
       {control.kind === 'text'
         ? (
-          <input
-            type="text"
-            className={css.chatInput}
-            placeholder={control.placeholder ?? 'Type your answer'}
-            value={draft.text}
-            onChange={(event) => { onChange({ ...draft, text: event.target.value }) }}
-          />
+          <div className={css.cqOtherWrap}>
+            <input
+              type="text"
+              className={css.cqInput}
+              placeholder={control.placeholder ?? 'Type your answer'}
+              value={draft.text}
+              onChange={(event) => { onChange({ ...draft, text: event.target.value }) }}
+            />
+          </div>
         )
         : (
-          <div className={css.clarifyOptions}>
+          <div className={css.cqOptions}>
             {control.options.map(option => (
-              <label key={option.id} className={css.clarifyOption}>
+              <label
+                key={option.id}
+                className={clsx(css.cqOption, draft.selected.includes(option.id) && css.cqOptionPicked)}
+              >
                 <input
                   type={control.kind === 'single' ? 'radio' : 'checkbox'}
                   name={question.id}
                   checked={draft.selected.includes(option.id)}
                   onChange={() => { toggle(option.id) }}
                 />
-                <span className={css.clarifyOptionLabel}>
-                  {option.label}
+                <span className={css.cqOptionText}>
+                  <span className={css.cqOptionLabel}>{option.label}</span>
                   {option.detail !== undefined && (
-                    <span className={css.clarifyOptionDetail}>{option.detail}</span>
+                    <span className={css.cqOptionDetail}>{option.detail}</span>
                   )}
                 </span>
               </label>
@@ -255,13 +292,16 @@ function QuestionCard({ question, draft, onChange }: QuestionCardProps) {
         )}
 
       {question.allowCustom && control.kind !== 'text' && (
-        <input
-          type="text"
-          className={css.chatInput}
-          placeholder="Other — describe it in your own words"
-          value={draft.text}
-          onChange={(event) => { onChange({ ...draft, text: event.target.value }) }}
-        />
+        <div className={css.cqOtherWrap}>
+          <label className={css.cqOtherLabel}>Or answer in your own words</label>
+          <input
+            type="text"
+            className={css.cqInput}
+            placeholder="Something other than the options above"
+            value={draft.text}
+            onChange={(event) => { onChange({ ...draft, text: event.target.value }) }}
+          />
+        </div>
       )}
     </div>
   )

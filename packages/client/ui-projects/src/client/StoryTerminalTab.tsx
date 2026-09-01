@@ -1,15 +1,20 @@
 /**
- * StoryTerminalTab: the commands this run's pipeline itself ran on the sandbox.
+ * StoryTerminalTab: everything the run has executed on the sandbox, with the
+ * output each command produced, newest at the bottom and following the tail as
+ * the run works.
  *
- * The phase agents' own shell calls are not here — those live in each phase
- * session's transcript, which the workspace links to. What this shows is the
- * pipeline's own work: the clone, the commit, and the diff read-back.
+ * This is the run's whole command history: the pipeline's own git work AND
+ * every `bash` call the phase agents made in the checkout. Showing only the
+ * former is what once made a working coding phase look idle.
  *
  * @module @deepseek-ai/dsh-client-ui-projects/StoryTerminalTab
  */
 
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
+import { isWorking } from './phase-view.ts'
+import { WorkingStrip } from './WorkingStrip.tsx'
 import css from './StoryWorkspace.module.css'
 
 /** Props of the terminal surface. */
@@ -21,51 +26,91 @@ export interface StoryTerminalTabProps {
 /**
  * The terminal tab.
  * @param props - the run to read commands from.
- * @returns the command lines with their exit status.
+ * @returns the command history with its output.
  */
 export function StoryTerminalTab({ run }: StoryTerminalTabProps) {
-  const commands = (run?.events ?? []).filter(event => event.kind === 'command' || event.kind === 'error')
+  const entries = (run?.events ?? []).filter(event =>
+    event.kind === 'command' || event.kind === 'error' || event.kind === 'note')
+  const body = useRef<HTMLDivElement>(null)
+  const [pinned, setPinned] = useState(true)
+
+  // Follow the tail, but stop following the moment a reader scrolls up: an
+  // auto-scroll that fights the person reading older output is worse than none.
+  useLayoutEffect(() => {
+    const element = body.current
+    if (element === null || !pinned) return
+    element.scrollTop = element.scrollHeight
+  }, [entries.length, pinned])
+
+  useEffect(() => {
+    const element = body.current
+    if (element === null) return
+    const onScroll = (): void => {
+      const distance = element.scrollHeight - element.scrollTop - element.clientHeight
+      setPinned(distance < 40)
+    }
+    element.addEventListener('scroll', onScroll)
+    return () => { element.removeEventListener('scroll', onScroll) }
+  }, [])
+
+  const live = isWorking(run)
 
   return (
-    <div className={css.terminalContainer}>
-      <div className={css.terminalTopBar}>
-        <span className={css.terminalDotRed} />
-        <span className={css.terminalDotYellow} />
-        <span className={css.terminalDotGreen} />
-        <div className={css.terminalTitleRow}>
-          <span className={css.terminalTitle}>
+    <div className={css.tabContent}>
+      <WorkingStrip run={run} />
+
+      <div className={css.tmShell}>
+        <div className={css.tmBar}>
+          <span className={clsx(css.tmDot, css.tmDotRed)} />
+          <span className={clsx(css.tmDot, css.tmDotYellow)} />
+          <span className={clsx(css.tmDot, css.tmDotGreen)} />
+          <span className={css.tmWhere}>
             {run?.sandbox !== undefined && run.sandbox.workdir.length > 0
               ? `${run.sandbox.sandboxName}:${run.sandbox.workdir}`
               : 'sandbox'}
           </span>
-          {run?.sandbox !== undefined && run.sandbox.workBranch.length > 0 && (
-            <span className={css.sandboxStatus}>{run.sandbox.workBranch}</span>
+          {live && (
+            <span className={css.tmLive}>
+              <span className={css.tmLiveDot} />
+              live
+            </span>
           )}
         </div>
-      </div>
 
-      <div className={css.terminalBody}>
-        {commands.length === 0
-          ? (
-            <div className={css.commandOutput}>
-              {run === undefined
-                ? 'No run has been started for this story.'
-                : 'The pipeline has not run a command on the sandbox yet.'}
-            </div>
-          )
-          : commands.map(event => (
-            <div key={event.seq} className={css.terminalStep}>
-              <div className={css.commandLine}>
-                <span className={css.promptSymbol}>{event.kind === 'error' ? '!' : '$'}</span>
-                <span className={clsx(css.commandText, event.kind === 'error' && css.statDel)}>
-                  {event.text}
-                </span>
+        <div className={css.tmBody} ref={body}>
+          {entries.length === 0
+            ? (
+              <div className={css.tmEmpty}>
+                {run === undefined
+                  ? 'No run has been started for this story.'
+                  : 'Nothing has run on the sandbox yet.'}
               </div>
-              {event.exitCode !== undefined && (
-                <div className={css.commandOutput}>{`exit ${String(event.exitCode)}`}</div>
-              )}
+            )
+            : entries.map(event => (
+              <div key={event.seq} className={css.tmEntry}>
+                <div className={css.tmCmd}>
+                  <span className={clsx(css.tmPrompt, event.kind === 'error' && css.tmPromptErr)}>
+                    {event.kind === 'command' ? '$' : event.kind === 'error' ? '!' : '#'}
+                  </span>
+                  <span className={css.tmCmdText}>{event.text}</span>
+                </div>
+                {event.output !== undefined && event.output.length > 0 && (
+                  <pre className={css.tmOut}>{event.output}</pre>
+                )}
+                {event.exitCode !== undefined && event.exitCode !== 0 && (
+                  <div className={clsx(css.tmExit, css.tmExitBad)}>
+                    {`[exit code: ${String(event.exitCode)}]`}
+                  </div>
+                )}
+              </div>
+            ))}
+          {live && (
+            <div className={css.tmCmd}>
+              <span className={css.tmPrompt}>$</span>
+              <span className={css.tmCaret} />
             </div>
-          ))}
+          )}
+        </div>
       </div>
     </div>
   )
