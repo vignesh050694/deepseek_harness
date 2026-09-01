@@ -172,8 +172,10 @@ export function StoryClarifyTab({ run, onAnswer }: StoryClarifyTabProps) {
 
       {open === undefined && answered.length === 0 && (
         <p className={css.sectionText}>
-          The agent asked nothing: it judged the requirement clear enough to plan against the
-          repository directly.
+          {run.phase === 'clarifying'
+            ? 'The agent is reading the checkout to decide what it needs to ask.'
+            : 'The agent asked nothing: it judged the requirement clear enough to plan against the '
+              + 'repository directly.'}
         </p>
       )}
     </div>

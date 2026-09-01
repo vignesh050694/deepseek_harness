@@ -20,6 +20,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { FinishReason, GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { deadline } from '@deepseek-ai/dsh-timeout'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 // Type-only: resolves ctx.agents, ctx.llm, ctx.github, ctx.remoteHosts, ctx.projects,
@@ -29,6 +30,8 @@ import type {} from '@deepseek-ai/dsh-github'
 import type {} from '@deepseek-ai/dsh-remote-host'
 import type {} from '@deepseek-ai/dsh-project-management'
 import type {} from '@deepseek-ai/dsh-tools'
+// Type-only: resolves the optional ctx.agentDefaultModel the route falls back to.
+import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type { ProjectStory, StoryStatus } from '@deepseek-ai/dsh-project-management'
 import { RemoteHostId } from '@deepseek-ai/dsh-remote-host'
 import type { RemoteExecutionRef, SshConnection } from '@deepseek-ai/dsh-remote-host'
@@ -57,7 +60,7 @@ import {
   runSandboxCommand,
 } from './sandbox.ts'
 import type { SandboxCommandBudget } from './sandbox.ts'
-import { createSandboxBashTool } from './tool.ts'
+import { createSandboxBashTool, installSandboxShell } from './tool.ts'
 import type {
   ClarificationRound,
   StoryFindingSeverity,
@@ -89,10 +92,14 @@ export interface ResolvedStoryRunConfig {
   readonly localScratchRoot: string
   /** Agent preset every phase agent mounts. */
   readonly agentPreset: string
-  /** LLM provider route for the phase agents and the clarification request. */
-  readonly provider: string
-  /** Model on that provider. */
-  readonly model: string
+  /**
+   * LLM provider route for the phase agents and the clarification request.
+   * Absent inherits the deployment's default selection, read live so a change
+   * on the Models page reaches the next request without a restart.
+   */
+  readonly provider?: string
+  /** Model on that provider; absent inherits the default selection with it. */
+  readonly model?: string
   /** `user.name` stamped on the run's commits. */
   readonly committerName: string
   /** `user.email` stamped on the run's commits. */
@@ -109,6 +116,8 @@ export interface ResolvedStoryRunConfig {
   readonly adversarialBrief: string
   /** Maximum output tokens for the clarification request. */
   readonly clarifyMaxTokens: number
+  /** Deadline for one clarification request. */
+  readonly clarifyTimeoutMs: number
   /** Deadline for the clone that provisions a run's checkout. */
   readonly cloneTimeoutMs: number
   /** Deadline for one ordinary sandbox command. */
@@ -200,6 +209,26 @@ function finalText(events: readonly SessionEvent[]): string {
     .join('')
 }
 
+/**
+ * What a phase is told when its first answer carried no JSON. Deliberately
+ * blunt and repeated verbatim: a model that missed the contract once is not
+ * helped by a rephrasing of it.
+ */
+const JSON_RETRY_NUDGE = 'Your previous reply did not contain the required JSON object. Reply again with '
+  + 'ONLY that object, in a ```json fenced block, and no other text.'
+
+/**
+ * A bounded single-line excerpt of model output, for a run note or finding.
+ * @param text - the model's reply.
+ * @param limit - maximum characters to keep.
+ * @returns the excerpt, marked when it was cut.
+ */
+function excerpt(text: string, limit = 400): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (flat.length === 0) return '(nothing at all)'
+  return flat.length > limit ? `${flat.slice(0, limit)}\u2026` : flat
+}
+
 /** Map a terminal finish reason to the error the phase should report. */
 function finishError(finish: FinishReason): Error | undefined {
   switch (finish.kind) {
@@ -239,6 +268,31 @@ export class StoryRunPipeline {
 
   private get store(): StoryRunStore {
     return this.deps.store
+  }
+
+  /**
+   * The provider and model this run's next request uses: the deployment's
+   * explicit override when it configured one, otherwise the default selection
+   * every other session already runs on.
+   *
+   * Read per request, not cached at construction: `agentDefaultModel` serves
+   * the user's settings document live, so a model chosen on the Models page
+   * reaches the next phase without restarting the harness.
+   * @returns the route to send this request on.
+   * @throws {@link StoryRunError} when neither source names one.
+   */
+  private route(): { provider: string; model: string } {
+    const { provider, model } = this.config
+    if (provider !== undefined && model !== undefined) return { provider, model }
+    const fallback = this.ctx.get('agentDefaultModel')?.currentSelection()
+    if (fallback === undefined) {
+      throw new StoryRunError(
+        'no model route is available: this deployment configured none for story runs and composes no '
+        + 'default model selection',
+        'STORY_RUN_NO_MODEL_ROUTE',
+      )
+    }
+    return { provider: fallback.provider, model: fallback.model }
   }
 
   /**
@@ -361,7 +415,7 @@ export class StoryRunPipeline {
       this.config.maxQuestionsPerRound,
     )
 
-    const questions = await this.askForQuestions(prompt, signal)
+    const questions = await this.askForQuestions(run.id, prompt, signal)
     if (questions.length === 0) {
       await this.note(run.id, 'note', 'No further clarification needed; planning against the checkout')
       await this.enterPlanning(run)
@@ -381,33 +435,67 @@ export class StoryRunPipeline {
     }))
   }
 
-  /** One auxiliary model request that returns this round's questions. */
-  private async askForQuestions(prompt: string, signal: AbortSignal): Promise<readonly StoryQuestion[]> {
+  /** One auxiliary model request, bounded, returning the text it produced. */
+  private async requestText(prompt: string, signal: AbortSignal): Promise<string> {
+    const route = this.route()
+    // Bounded like every other phase: a provider that accepts the request and
+    // then never answers would otherwise park the run in `clarifying` forever,
+    // where a reader cannot tell it from a run waiting on a person.
+    using budget = deadline(signal, this.config.clarifyTimeoutMs, 'STORY_RUN_CLARIFY_TIMEOUT')
     const options: GenerateOptions = {
-      provider: this.config.provider,
-      model: this.config.model,
+      provider: route.provider,
+      model: route.model,
       messages: [createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } })],
       maxTokens: this.config.clarifyMaxTokens,
       purpose: 'story-clarification',
-      signal,
+      signal: budget.signal,
     }
     const assembler = new BlockAssembler()
     for await (const chunk of this.ctx.llm.stream(options)) {
-      signal.throwIfAborted()
+      budget.signal.throwIfAborted()
       assembler.push(chunk)
     }
     const terminal = finishError(assembler.finish)
     if (terminal !== undefined) throw terminal
-    const text = assembler.blocks()
+    return assembler.blocks()
       .filter(block => block.type === 'text')
       .map(block => block.text)
       .join('')
-    const parsed = clarificationOutputSchema.safeParse(extractJson(text))
+  }
+
+  /**
+   * Ask one round's questions.
+   *
+   * A model that answers in prose instead of the agreed JSON gets one
+   * corrective retry and then, still unparsed, yields NO questions with a note
+   * on the run. Clarification is an enhancement — the brief itself says asking
+   * nothing is a valid answer — so failing a whole run over its formatting
+   * would throw away a working checkout for the one phase the pipeline can do
+   * without. Planning and coding carry the requirement regardless.
+   * @param runId - the run a degraded round is noted against.
+   * @param prompt - the assembled clarification request.
+   * @param signal - aborts the request with the run.
+   * @returns the questions, empty when the model produced none this round.
+   */
+  private async askForQuestions(
+    runId: StoryRunId,
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<readonly StoryQuestion[]> {
+    let text = await this.requestText(prompt, signal)
+    let parsed = clarificationOutputSchema.safeParse(extractJson(text))
     if (!parsed.success) {
-      throw new StoryRunError(
-        `the clarification request did not answer with the agreed JSON: ${parsed.error.message}`,
-        'STORY_RUN_MODEL_OUTPUT_INVALID',
+      text = await this.requestText(`${prompt}\n\n${JSON_RETRY_NUDGE}`, signal)
+      parsed = clarificationOutputSchema.safeParse(extractJson(text))
+    }
+    if (!parsed.success) {
+      await this.note(
+        runId,
+        'note',
+        'The clarification request did not answer with the agreed JSON after a retry, so this run '
+        + `plans without asking. The model said: ${excerpt(text)}`,
       )
+      return []
     }
     return parsed.data.questions.map(question => normalizeQuestion(question))
   }
@@ -418,20 +506,43 @@ export class StoryRunPipeline {
     const story = await this.requireStory(run)
     await this.note(run.id, 'phase', 'Planning against the checked-out repository')
     const prompt = buildPlanPrompt(this.config.planBrief, this.briefOf(story, sandbox), run.clarifications)
-    const outcome = await this.runAgent(run, sandbox, 'plan', prompt, signal)
-    const parsed = planOutputSchema.safeParse(extractJson(outcome.text))
+    let outcome = await this.runAgent(run, sandbox, 'plan', prompt, signal)
+    let parsed = planOutputSchema.safeParse(extractJson(outcome.text))
     if (!parsed.success) {
+      await this.note(run.id, 'note', 'The plan carried no structured breakdown; asking once more')
+      outcome = await this.runAgent(run, sandbox, 'plan', `${prompt}\n\n${JSON_RETRY_NUDGE}`, signal)
+      parsed = planOutputSchema.safeParse(extractJson(outcome.text))
+    }
+    if (outcome.text.trim().length === 0) {
       throw new StoryRunError(
-        `the planning agent did not finish with the agreed JSON: ${parsed.error.message}`,
-        'STORY_RUN_MODEL_OUTPUT_INVALID',
+        outcome.timedOut
+          ? `the planning agent reached its ${String(this.config.agentTimeoutMs)}ms deadline without answering`
+          : 'the planning agent produced no answer',
+        'STORY_RUN_AGENT_FAILED',
       )
     }
-    const plan: StoryPlan = {
-      summary: parsed.data.summary,
-      steps: parsed.data.steps,
-      markdown: outcome.text,
-      producedAt: Date.now(),
-    }
+    // The markdown IS the plan the coding phase reads; `summary` and `steps`
+    // are the surface's rendering of it. A model that wrote a real plan and
+    // skipped the JSON has not failed the phase, so its own words are kept and
+    // the missing breakdown is stated rather than invented.
+    const plan: StoryPlan = parsed.success
+      ? {
+        summary: parsed.data.summary,
+        steps: parsed.data.steps,
+        markdown: outcome.text,
+        producedAt: Date.now(),
+      }
+      : {
+        summary: 'The planning agent returned no structured breakdown; its plan document is below.',
+        steps: [{
+          id: 'plan-1',
+          title: 'Implement the plan document as written',
+          detail: 'No step breakdown was returned, so the plan reaches the coding phase verbatim.',
+          files: [],
+        }],
+        markdown: outcome.text,
+        producedAt: Date.now(),
+      }
     await this.store.mutate(run.id, current => ({
       ...current,
       plan,
@@ -505,19 +616,35 @@ export class StoryRunPipeline {
         signal,
       )
       const parsed = reviewOutputSchema.safeParse(extractJson(outcome.text))
-      if (!parsed.success) {
-        throw new StoryRunError(
-          `the ${kind} agent did not finish with the agreed JSON: ${parsed.error.message}`,
-          'STORY_RUN_MODEL_OUTPUT_INVALID',
-        )
-      }
-      produced.push({
-        kind,
-        pass,
-        findings: parsed.data.findings.map(finding => normalizeFinding(finding)),
-        verdict: parsed.data.verdict,
-        completedAt: Date.now(),
-      })
+      // A review that answered in prose is recorded as one MAJOR finding, not
+      // as an approval and not as a run failure: only a blocker sends the work
+      // back, so the run still terminates while a reader sees what the reviewer
+      // said and that nothing machine-checked it.
+      produced.push(parsed.success
+        ? {
+          kind,
+          pass,
+          findings: parsed.data.findings.map(finding => normalizeFinding(finding)),
+          verdict: parsed.data.verdict,
+          completedAt: Date.now(),
+        }
+        : {
+          kind,
+          pass,
+          findings: [{
+            id: `${kind}-unparsed-${String(pass)}`,
+            severity: 'major',
+            summary: outcome.timedOut
+              ? 'This review reached its deadline before answering, so the change went unreviewed by it'
+              : 'This review did not answer with the agreed JSON, so its verdict was not machine-read',
+            detail: outcome.text.trim().length === 0
+              ? 'The agent produced no answer. The implementation is committed on the run branch and was '
+                + 'not judged by this reviewer; re-run the story or review the diff by hand.'
+              : excerpt(outcome.text, 4000),
+          }],
+          verdict: 'changes-requested',
+          completedAt: Date.now(),
+        })
     }
 
     const blockers = produced.flatMap(review => review.findings.filter(finding => finding.severity === 'blocker'))
@@ -561,7 +688,9 @@ export class StoryRunPipeline {
     phase: 'plan' | 'code' | 'review',
     prompt: string,
     signal: AbortSignal,
-  ): Promise<{ text: string; sessionId: string }> {
+  ): Promise<{ text: string; sessionId: string; timedOut: boolean }> {
+    const route = this.route()
+    let timedOut = false
     const sessionId = SessionId(`story-run-${run.id}-${phase}-${randomUUID().slice(0, 8)}`)
     const cwd = `${this.config.localScratchRoot}/${run.id}`
     await mkdir(cwd, { recursive: true })
@@ -572,18 +701,27 @@ export class StoryRunPipeline {
       handle = await this.ctx.agents.create({
         sessionId,
         meta: { cwd, agentPreset: this.config.agentPreset },
-        agentOptions: { provider: this.config.provider, model: this.config.model },
+        agentOptions: { provider: route.provider, model: route.model },
         signal,
         // The phase agent's only shell, registered on its own scoped catalog
         // before the session exists. It reads the binding made above, so the
         // agent cannot reach anything but this run's checkout — on any host
         // platform, whatever executor the deployment composed for `ctx.shell`.
-        setup: (agentCtx: Context) => {
-          agentCtx.tools.register(createSandboxBashTool(
+        setup: async (agentCtx: Context) => {
+          await installSandboxShell(agentCtx, createSandboxBashTool(
             this.ctx,
             sandbox.repository,
             sandbox.workBranch,
             { maxBytes: this.config.maxOutputBytes, timeoutMs: this.config.commandTimeoutMs },
+            // Recorded on the run, not just in the agent's session log, so the
+            // story surface can show a phase working instead of looking idle
+            // for the minutes an agent spends in the checkout. The write is
+            // deliberately not awaited: a tool call must not wait on the run's
+            // durable store, and a lost line costs a log entry, not the work.
+            (command, exitCode) => {
+              void this.record(run.id, 'command', command, exitCode)
+                .catch(() => undefined)
+            },
           ))
         },
       })
@@ -592,6 +730,7 @@ export class StoryRunPipeline {
       const onAbort = (): void => { agent.cancel({ kind: 'hook', reason: 'story-run: cancelled' }) }
       signal.addEventListener('abort', onAbort, { once: true })
       timer = setTimeout(() => {
+        timedOut = true
         agent.cancel({ kind: 'hook', reason: 'story-run: phase deadline reached' })
       }, this.config.agentTimeoutMs)
       timer.unref()
@@ -599,11 +738,12 @@ export class StoryRunPipeline {
       await idle
       signal.removeEventListener('abort', onAbort)
       signal.throwIfAborted()
-      const text = finalText([...agent.session.events])
-      if (text.trim().length === 0) {
-        throw new StoryRunError(`the ${phase} agent produced no answer`, 'STORY_RUN_AGENT_FAILED')
-      }
-      return { text, sessionId }
+      // No empty-answer check here. What an empty answer MEANS differs per
+      // phase — a coding phase is judged by its diff, a review by what it
+      // found — and a run that has already written and committed code must not
+      // be discarded because a later agent ran out of time. Each caller
+      // decides; this returns the facts.
+      return { text: finalText([...agent.session.events]), sessionId, timedOut }
     } finally {
       if (timer !== undefined) clearTimeout(timer)
       await handle?.dispose()

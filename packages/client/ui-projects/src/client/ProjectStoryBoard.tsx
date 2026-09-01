@@ -22,6 +22,7 @@ import type {
   CreateStoryRequest, DeleteStoryRequest, DependencyType, Project, ProjectStory, StoryStatus,
 } from '@deepseek-ai/dsh-project-management/client'
 import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
+import { isAwaitingAnswers } from './story-run-controller.ts'
 import type { AddStoryResult, RemoveStoryResult, StoryRunActionResult } from './slots.ts'
 import type { ProjectsKey } from './locales.ts'
 import { CreateStoryModal } from './CreateStoryModal.tsx'
@@ -75,7 +76,7 @@ function describeStoryState(
     case 'provisioning':
       return 'Cloning into sandbox'
     case 'clarifying':
-      return 'Waiting on your answers'
+      return isAwaitingAnswers(run) ? 'Waiting on your answers' : 'Deciding what to ask'
     case 'planning':
       return 'Planning against the repository'
     case 'coding':

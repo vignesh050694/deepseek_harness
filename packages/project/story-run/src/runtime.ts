@@ -28,6 +28,7 @@ export type StoryRunErrorCode =
   | 'STORY_RUN_AGENT_FAILED'
   | 'STORY_RUN_CANCELLED'
   | 'STORY_RUN_SHELL_NOT_ROUTED'
+  | 'STORY_RUN_NO_MODEL_ROUTE'
 
 /**
  * Brand a string as a story-run id.

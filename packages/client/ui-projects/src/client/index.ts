@@ -26,7 +26,7 @@ import { en, NS, type ProjectsKey } from './locales.ts'
 type PageActions = BoundActions<ReturnType<typeof createProjectsPageStore>>
 
 export { ProjectController } from './controller.ts'
-export { StoryRunController, isAdvancing } from './story-run-controller.ts'
+export { StoryRunController, isAdvancing, isAwaitingAnswers } from './story-run-controller.ts'
 export type { StoryRunView } from './story-run-controller.ts'
 export type {
   ProjectsInjected, ProjectsPageInjected, ProjectRemote, ProjectView,
@@ -41,16 +41,17 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-export const inject = ['slots', 'remote', 'remote.projects', 'remote.github', 'locale']
+export const inject = ['slots', 'remote', 'remote.projects', 'remote.github', 'remote.storyRuns', 'locale']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { en }), 'ui-projects: dictionaries')
 
   const remoteProjects = (ctx.remote as unknown as { projects?: ProjectRemote }).projects
   const controller = new ProjectController(remoteProjects)
-  // The pipeline is an optional composition: a deployment may serve the
-  // Projects board without it, and every run verb then refuses with NO_REMOTE
-  // rather than the surface failing to mount.
+  // Declared in `inject` beside the other two namespaces: the cordis property
+  // proxy refuses `ctx.remote.<name>` that no injection names, so a cast alone
+  // satisfies the compiler and then fails at load. The controller still accepts
+  // an absent Remote — that path serves its tests, not a deployment.
   const remoteStoryRuns = (ctx.remote as unknown as { storyRuns?: StoryRunRemote }).storyRuns
   const storyRuns = new StoryRunController(remoteStoryRuns)
   const pageStore = createProjectsPageStore()

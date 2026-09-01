@@ -64,11 +64,19 @@ interface CommandValue {
 }
 
 /**
+ * Told what one phase agent ran, so a surface can show the work as it happens.
+ * The agent's own session log already holds every call, but that log is not
+ * what a story surface reads — the run's activity is.
+ */
+export type SandboxCommandReporter = (command: string, exitCode: number) => void
+
+/**
  * Build the run-scoped shell tool for one phase agent.
  * @param ctx - the host context carrying `ctx.remoteHosts`.
  * @param repository - `owner/name` of the checkout, for the model-facing description.
  * @param workBranch - the branch the run works on, for the same description.
  * @param budget - capture and deadline budgets for one command.
+ * @param report - told about each completed command; failures inside it are the caller's.
  * @returns the tool definition to register on the agent's scoped catalog.
  */
 export function createSandboxBashTool(
@@ -76,6 +84,7 @@ export function createSandboxBashTool(
   repository: string,
   workBranch: string,
   budget: SandboxToolBudget,
+  report?: SandboxCommandReporter,
 ): ToolDefinition {
   return defineTool({
     name: SANDBOX_BASH_NAME,
@@ -138,8 +147,10 @@ export function createSandboxBashTool(
           signal: exec.signal,
         },
       )
+      const exitCode = outcome.exitCode ?? -1
+      report?.(args.command, exitCode)
       return {
-        exitCode: outcome.exitCode ?? -1,
+        exitCode,
         stdout: outcome.stdout,
         stderr: outcome.stderr,
         truncated: outcome.stdout.length >= budget.maxBytes || outcome.stderr.length >= budget.maxBytes,
@@ -153,5 +164,28 @@ export function createSandboxBashTool(
       description: args.description,
       cwd: `${repository} (${workBranch}) on the run sandbox`,
     }),
+  })
+}
+
+/**
+ * Mount the run-scoped shell on one phase agent's world.
+ *
+ * The tool is registered by a plugin rather than by touching `agentCtx.tools`
+ * directly: the cordis property proxy serves `ctx.<service>` only to a fiber
+ * whose `inject` names it, and the agent's own scope declares no such set. A
+ * one-row plugin declaring `inject: ['tools']` is the same path every preset's
+ * tool rows take, and its registration is an effect, so the tool unwinds with
+ * the agent.
+ * @param agentCtx - the agent's scoped context, as `CreateAgentOptions.setup` receives it.
+ * @param tool - the shell built by {@link createSandboxBashTool}.
+ * @returns resolution once the tool is registered on that agent's catalog.
+ */
+export async function installSandboxShell(agentCtx: Context, tool: ToolDefinition): Promise<void> {
+  await agentCtx.plugin({
+    name: 'story-run-sandbox-shell',
+    inject: ['tools'],
+    apply: (toolCtx: Context) => {
+      toolCtx.effect(() => toolCtx.tools.register(tool), 'story-run.sandboxShell')
+    },
   })
 }

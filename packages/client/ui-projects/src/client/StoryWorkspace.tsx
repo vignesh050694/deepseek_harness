@@ -22,6 +22,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Project, ProjectStory } from '@deepseek-ai/dsh-project-management/client'
 import type { StoryAnswer, StoryRun, StoryRunPhase } from '@deepseek-ai/dsh-story-run/client'
+import { isAwaitingAnswers } from './story-run-controller.ts'
 import type { StoryRunActionResult } from './slots.ts'
 import type { StoryTab } from './page-store.ts'
 import { StoryTimelineTab } from './StoryTimelineTab.tsx'
@@ -57,12 +58,19 @@ export interface StoryWorkspaceProps {
 /** What each phase is called in the header pill. */
 const PHASE_LABELS: Readonly<Record<StoryRunPhase, string>> = {
   provisioning: 'cloning',
-  clarifying: 'awaiting answers',
+  // `clarifying` covers both deciding what to ask and waiting for the answer;
+  // `pillFor` splits them, because only one of the two is the operator's move.
+  clarifying: 'clarifying',
   planning: 'planning',
   coding: 'coding',
   reviewing: 'reviewing',
   done: 'done',
   failed: 'stopped',
+}
+
+/** The header pill, which names the operator's move when there is one. */
+function pillFor(run: StoryRun): string {
+  return isAwaitingAnswers(run) ? 'awaiting answers' : PHASE_LABELS[run.phase]
 }
 
 /** The one-line status the workspace opens with. */
@@ -78,7 +86,12 @@ function noticeFor(run: StoryRun | undefined): { text: string; failed: boolean }
     return { text: run.failure?.message ?? 'The run stopped.', failed: true }
   }
   if (run.phase === 'clarifying') {
-    return { text: 'The agent is waiting on your answers in the Clarify tab.', failed: false }
+    return {
+      text: isAwaitingAnswers(run)
+        ? 'The agent is waiting on your answers in the Clarify tab.'
+        : 'The agent is reading the checkout to decide what it needs to ask.',
+      failed: false,
+    }
   }
   if (run.phase === 'done') {
     const blockers = run.reviews.flatMap(review =>
@@ -170,7 +183,7 @@ export function StoryWorkspace({
                 )}
             </div>
             <span className={css.stagePill}>
-              {run === undefined ? 'not started' : PHASE_LABELS[run.phase]}
+              {run === undefined ? 'not started' : pillFor(run)}
             </span>
           </div>
         </div>

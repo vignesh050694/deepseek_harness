@@ -35,6 +35,10 @@ Nothing here deploys. `done` means the work is committed on the run's branch in 
 
 `advance()` is re-entrant rather than one long function: it reads the run's stored phase and drives forward from it. That is what lets `clarifying` — the only phase that waits on a person — survive a process restart and resume from the durable record instead of a live closure.
 
+## The model route
+
+A run's phases go out on the deployment's default model selection — the one the Models page writes and `ctx.agentDefaultModel` serves — unless the `story-run` row states `provider` and `model` itself. The selection is read per request rather than cached at construction, so changing the model in Settings reaches the next phase without restarting the harness. Stating one field without the other fails at load with `STORY_RUN_NO_MODEL_ROUTE` rather than resolving half a route at the first phase of the first run.
+
 ## What the model decides, and what the domain decides
 
 The domain owns the sequence, the budgets, and the parse. The model owns every piece of content: which questions are worth asking and what control each one needs, what the plan is, what the code becomes, and what the reviews object to. No brief names a language, framework, test runner, or file layout; each agent reads those facts off the checkout, which is what makes one pipeline correct for every repository a project links.

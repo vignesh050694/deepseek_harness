@@ -2330,10 +2330,16 @@ export interface Config {
   localScratchRoot?: string
   /** Agent preset every phase agent mounts. */
   agentPreset?: string
-  /** LLM provider route for the phase agents and the clarification request. */
-  provider: string
-  /** Model on that provider. */
-  model: string
+  /**
+   * LLM provider route for the phase agents and the clarification request.
+   * Omitted inherits the deployment's default model selection, which is what a
+   * deployment wants unless it deliberately runs unattended work on a
+   * different route from its conversations. Stating one without the other
+   * fails at load.
+   */
+  provider?: string
+  /** Model on that provider; omitted inherits the default selection with it. */
+  model?: string
   /** `user.name` stamped on a run's commits. */
   committerName?: string
   /** `user.email` stamped on a run's commits. */
@@ -2365,7 +2371,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/project/story-run/src/index.ts:119`](../packages/project/story-run/src/index.ts)
+Source: [`packages/project/story-run/src/index.ts:120`](../packages/project/story-run/src/index.ts)
 
 <a id="deepseek-aidsh-subagent-acp"></a>
 

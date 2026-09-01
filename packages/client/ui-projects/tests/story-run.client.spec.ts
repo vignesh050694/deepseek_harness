@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
-import { StoryRunController, isAdvancing } from '../src/client/story-run-controller.ts'
+import { StoryRunController, isAdvancing, isAwaitingAnswers } from '../src/client/story-run-controller.ts'
 import type { StoryRunRemote } from '../src/client/slots.ts'
 import { diffTotals, parseUnifiedDiff } from '../src/client/diff.ts'
 
@@ -80,10 +80,10 @@ describe('StoryRunController', () => {
     controller.dispose()
   })
 
-  it('polls while a run is advancing and stops once none is', async () => {
-    let phase: StoryRun['phase'] = 'coding'
+  it('polls while a run is advancing and stops once it parks on a person', async () => {
+    let current = run({ phase: 'coding' })
     const { remote, calls } = fakeRemote({
-      list: async () => ({ ok: true, value: { runs: [run({ phase })] } }),
+      list: async () => ({ ok: true, value: { runs: [current] } }),
     })
     const controller = new StoryRunController(remote, 1000)
     controller.open('proj-1')
@@ -93,9 +93,19 @@ describe('StoryRunController', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(calls.filter(call => call === 'list')).toHaveLength(2)
 
-    // A run parked on a person is NOT advancing: the surface itself will submit
-    // the answers, so polling would learn nothing.
-    phase = 'clarifying'
+    // `clarifying` with NO open round is the host deciding what to ask, which
+    // is work in flight — reading must continue or the surface freezes on a
+    // snapshot the host has already moved past.
+    current = run({ phase: 'clarifying' })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls.filter(call => call === 'list')).toHaveLength(3)
+
+    // An open round IS the operator's move, and nothing changes until this
+    // surface submits it.
+    current = run({
+      phase: 'clarifying',
+      clarifications: [{ round: 1, questions: [], askedAt: 0 }],
+    })
     await vi.advanceTimersByTimeAsync(1000)
     const settled = calls.filter(call => call === 'list').length
     await vi.advanceTimersByTimeAsync(5000)
@@ -134,10 +144,26 @@ describe('StoryRunController', () => {
   })
 
   it('classifies which phases are still being advanced by the host', () => {
+    const asking = run({ phase: 'clarifying' })
+    const parked = run({
+      phase: 'clarifying',
+      clarifications: [{ round: 1, questions: [], askedAt: 0 }],
+    })
+    const answered = run({
+      phase: 'clarifying',
+      clarifications: [{ round: 1, questions: [], askedAt: 0, answers: [], answeredAt: 1 }],
+    })
+
     expect(isAdvancing(run({ phase: 'coding' }))).toBe(true)
-    expect(isAdvancing(run({ phase: 'clarifying' }))).toBe(false)
+    expect(isAdvancing(asking)).toBe(true)
+    expect(isAdvancing(answered)).toBe(true)
+    expect(isAdvancing(parked)).toBe(false)
     expect(isAdvancing(run({ phase: 'done' }))).toBe(false)
     expect(isAdvancing(run({ phase: 'failed' }))).toBe(false)
+
+    expect(isAwaitingAnswers(parked)).toBe(true)
+    expect(isAwaitingAnswers(asking)).toBe(false)
+    expect(isAwaitingAnswers(answered)).toBe(false)
   })
 })
 

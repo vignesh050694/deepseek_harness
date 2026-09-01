@@ -31,7 +31,7 @@ export interface StoryRunView {
   readonly error?: string
 }
 
-/** The phases that are still moving, and therefore worth polling for. */
+/** The phases the host always drives without waiting on anyone. */
 const ACTIVE_PHASES: ReadonlySet<StoryRunPhase> = new Set<StoryRunPhase>([
   'provisioning',
   'planning',
@@ -40,13 +40,28 @@ const ACTIVE_PHASES: ReadonlySet<StoryRunPhase> = new Set<StoryRunPhase>([
 ])
 
 /**
- * Whether a run is still being advanced by the host. `clarifying` is not
- * active: the run is parked on a person, and nothing will change until this
- * surface itself submits the answers.
+ * Whether a run is parked on a person: the `clarifying` phase WITH a round
+ * that has no answers yet. The phase alone does not say — a run is also in
+ * `clarifying` while the host is deciding what to ask, and nothing about that
+ * is waiting on anyone.
+ * @param run - the run to classify.
+ * @returns true when the next move is the operator's.
+ */
+export function isAwaitingAnswers(run: StoryRun): boolean {
+  return run.phase === 'clarifying'
+    && run.clarifications.some(round => round.answers === undefined)
+}
+
+/**
+ * Whether the host is still advancing a run, and it is therefore worth reading
+ * again. `clarifying` counts unless a round is open: the model deciding what to
+ * ask is work in flight, and treating the whole phase as parked freezes the
+ * surface on a snapshot the host has already moved past.
  * @param run - the run to classify.
  * @returns true while the host is still working on it.
  */
 export function isAdvancing(run: StoryRun): boolean {
+  if (run.phase === 'clarifying') return !isAwaitingAnswers(run)
   return ACTIVE_PHASES.has(run.phase)
 }
 

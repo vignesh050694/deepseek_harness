@@ -84,7 +84,7 @@ export {
 } from './sandbox.ts'
 export type { ProvisionRequest, SandboxCommandBudget, SandboxCommandOutcome } from './sandbox.ts'
 export { StoryRunPipeline, normalizeQuestion, storyStatusFor, validateAnswers } from './pipeline.ts'
-export { SANDBOX_BASH_NAME, createSandboxBashTool } from './tool.ts'
+export { SANDBOX_BASH_NAME, createSandboxBashTool, installSandboxShell } from './tool.ts'
 export type { SandboxToolBudget } from './tool.ts'
 export type { PipelineDeps, ResolvedStoryRunConfig, StoryRunStore } from './pipeline.ts'
 
@@ -130,10 +130,16 @@ export interface Config {
   localScratchRoot?: string
   /** Agent preset every phase agent mounts. */
   agentPreset?: string
-  /** LLM provider route for the phase agents and the clarification request. */
-  provider: string
-  /** Model on that provider. */
-  model: string
+  /**
+   * LLM provider route for the phase agents and the clarification request.
+   * Omitted inherits the deployment's default model selection, which is what a
+   * deployment wants unless it deliberately runs unattended work on a
+   * different route from its conversations. Stating one without the other
+   * fails at load.
+   */
+  provider?: string
+  /** Model on that provider; omitted inherits the default selection with it. */
+  model?: string
   /** `user.name` stamped on a run's commits. */
   committerName?: string
   /** `user.email` stamped on a run's commits. */
@@ -150,6 +156,8 @@ export interface Config {
   adversarialBrief?: string
   /** Maximum output tokens for the clarification request. */
   clarifyMaxTokens?: number
+  /** Deadline for one clarification request. */
+  clarifyTimeoutMs?: number
   /** Deadline for the clone that provisions a checkout. */
   cloneTimeoutMs?: number
   /** Deadline for one ordinary sandbox command. */
@@ -172,8 +180,8 @@ export const Config: z<Config> = z.object({
   sandboxRoot: z.string().default('/tmp/cadence-runs'),
   localScratchRoot: z.string().default(''),
   agentPreset: z.string().default('standard'),
-  provider: z.string().required(),
-  model: z.string().required(),
+  provider: z.string(),
+  model: z.string(),
   committerName: z.string().default('Cadence Factory'),
   committerEmail: z.string().default('cadence-factory@localhost'),
   clarifyBrief: z.string().default(DEFAULT_CLARIFY_BRIEF),
@@ -181,10 +189,11 @@ export const Config: z<Config> = z.object({
   codeBrief: z.string().default(DEFAULT_CODE_BRIEF),
   reviewBrief: z.string().default(DEFAULT_REVIEW_BRIEF),
   adversarialBrief: z.string().default(DEFAULT_ADVERSARIAL_BRIEF),
-  clarifyMaxTokens: z.number().step(1).min(256).default(2048),
+  clarifyMaxTokens: z.number().step(1).min(256).default(8192),
+  clarifyTimeoutMs: z.number().step(1).min(1000).default(180_000),
   cloneTimeoutMs: z.number().step(1).min(1000).default(180_000),
   commandTimeoutMs: z.number().step(1).min(1000).default(60_000),
-  agentTimeoutMs: z.number().step(1).min(1000).default(900_000),
+  agentTimeoutMs: z.number().step(1).min(1000).default(2_700_000),
   maxOutputBytes: z.number().step(1).min(1024).default(262_144),
   maxDiffBytes: z.number().step(1).min(1024).default(262_144),
   maxEvents: z.number().step(1).min(1).default(500),
@@ -497,8 +506,18 @@ export class StoryRunService extends TypertRemoteService {
   }
 }
 
-/** Apply the schema defaults that cannot be literals. */
+/**
+ * Apply the schema defaults that cannot be literals, and reject a half-stated
+ * route at load rather than at the first phase of the first run.
+ */
 function resolveConfig(config: Config): ResolvedStoryRunConfig {
+  if ((config.provider === undefined) !== (config.model === undefined)) {
+    throw new StoryRunError(
+      'story-run: provider and model are set together or not at all; omitting both inherits the '
+      + "deployment's default model selection",
+      'STORY_RUN_NO_MODEL_ROUTE',
+    )
+  }
   return {
     maxClarificationRounds: config.maxClarificationRounds ?? 2,
     maxQuestionsPerRound: config.maxQuestionsPerRound ?? 5,
@@ -511,8 +530,8 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
       ? config.localScratchRoot
       : `${tmpdir().replace(/\\/g, '/')}/dsh-story-runs`,
     agentPreset: config.agentPreset ?? 'standard',
-    provider: config.provider,
-    model: config.model,
+    ...config.provider === undefined ? {} : { provider: config.provider },
+    ...config.model === undefined ? {} : { model: config.model },
     committerName: config.committerName ?? 'Cadence Factory',
     committerEmail: config.committerEmail ?? 'cadence-factory@localhost',
     clarifyBrief: config.clarifyBrief ?? DEFAULT_CLARIFY_BRIEF,
@@ -520,10 +539,11 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
     codeBrief: config.codeBrief ?? DEFAULT_CODE_BRIEF,
     reviewBrief: config.reviewBrief ?? DEFAULT_REVIEW_BRIEF,
     adversarialBrief: config.adversarialBrief ?? DEFAULT_ADVERSARIAL_BRIEF,
-    clarifyMaxTokens: config.clarifyMaxTokens ?? 2048,
+    clarifyMaxTokens: config.clarifyMaxTokens ?? 8192,
+    clarifyTimeoutMs: config.clarifyTimeoutMs ?? 180_000,
     cloneTimeoutMs: config.cloneTimeoutMs ?? 180_000,
     commandTimeoutMs: config.commandTimeoutMs ?? 60_000,
-    agentTimeoutMs: config.agentTimeoutMs ?? 900_000,
+    agentTimeoutMs: config.agentTimeoutMs ?? 2_700_000,
     maxOutputBytes: config.maxOutputBytes ?? 262_144,
     maxDiffBytes: config.maxDiffBytes ?? 262_144,
     maxEvents: config.maxEvents ?? 500,

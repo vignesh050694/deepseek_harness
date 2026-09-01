@@ -71,12 +71,15 @@ function harness(script: HarnessScript = {}) {
   })
   ctx.provide('agents', { create: async () => { throw new Error('not reached') } })
   ctx.provide('llm', { stream: () => { throw new Error('not reached') } })
+  ctx.provide('agentDefaultModel', {
+    currentSelection: () => ({ provider: 'openrouter', model: 'stealth/ox-alpha' }),
+  })
   return { ctx, handle }
 }
 
 async function service(script: HarnessScript = {}): Promise<StoryRunService> {
   const { ctx } = harness(script)
-  const instance = new StoryRunService(ctx, { provider: 'p', model: 'm' })
+  const instance = new StoryRunService(ctx, {})
   // `Service.init` is the protocol slot the runtime calls; a test drives it
   // directly rather than booting a Loader tree around one Remote surface.
   const init = (instance as unknown as Record<symbol, () => Promise<void>>)[Service.init]
@@ -435,5 +438,22 @@ describe('the run-scoped sandbox shell', () => {
     )
     await expect(tool.execute({ command: 'ls', description: 'list' }, { signal: new AbortController().signal } as never))
       .rejects.toThrow(/nowhere on the sandbox to run/)
+  })
+})
+
+describe('the model route', () => {
+  // A service registers itself on construction, so each case needs its own
+  // context rather than a shared one.
+  const construct = (config: ConstructorParameters<typeof StoryRunService>[1]) =>
+    () => new StoryRunService(harness().ctx, config)
+
+  it('refuses a half-stated route at load rather than at the first phase', () => {
+    expect(construct({ provider: 'openrouter' })).toThrow(/set together or not at all/)
+    expect(construct({ model: 'stealth/ox-alpha' })).toThrow(/set together or not at all/)
+  })
+
+  it('accepts a deployment that states both, and one that states neither', () => {
+    expect(construct({})).not.toThrow()
+    expect(construct({ provider: 'openrouter', model: 'stealth/ox-alpha' })).not.toThrow()
   })
 })

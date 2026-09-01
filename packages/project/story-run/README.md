@@ -31,7 +31,7 @@ A blocking finding sends the run back to `coding` with the findings as its task,
 
 ## Configuration
 
-`provider` and `model` are required — the route a run's phases take is a deployment's choice, and there is no defensible default. Everything else defaults: `maxClarificationRounds` (2), `maxQuestionsPerRound` (5), `maxCodingPasses` (2), `sandboxRoot` (`/tmp/cadence-runs`), `localScratchRoot` (this machine's temp area), `agentPreset` (`standard`), the committer identity, the five briefs, and the deadline and size budgets.
+`provider` and `model` are optional and are set together or not at all; a half-stated route fails at load. Omitting both inherits the deployment's default model selection through `ctx.agentDefaultModel`, read live per request so a model chosen on the Models page reaches the next phase without a restart. State both only for a deployment that deliberately runs unattended work on a different route from its conversations. Everything else defaults: `maxClarificationRounds` (2), `maxQuestionsPerRound` (5), `maxCodingPasses` (2), `sandboxRoot` (`/tmp/cadence-runs`), `localScratchRoot` (this machine's temp area), `agentPreset` (`standard`), the committer identity, the five briefs, and the deadline and size budgets.
 
 ## Model Experience
 
