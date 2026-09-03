@@ -35,6 +35,8 @@
     {
       "path": "../../project/project-management"
     },
+    { "path": "../../project/spec-packet" },
+    { "path": "../../project/story-preview" },
     {
       "path": "../../project/story-run"
     },

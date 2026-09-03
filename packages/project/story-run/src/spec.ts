@@ -77,6 +77,24 @@ export const storyPlanSchema = z.object({
   producedAt: nonNegativeSafeInteger,
 }) as unknown as z.ZodType<StoryPlan>
 
+/** Runtime schema for one acceptance verdict. */
+export const storyAcceptanceVerdictSchema = z.object({
+  id: z.string().min(1),
+  status: z.union([z.literal('pass'), z.literal('fail'), z.literal('unverified')]),
+  note: z.string(),
+})
+
+/** Runtime schema for the packet a run realizes. */
+export const storyRunSpecSchema = z.object({
+  packetId: z.string().min(1),
+  packetKey: z.string().min(1),
+  title: z.string(),
+  directory: z.string(),
+  paths: z.array(z.string()),
+  acceptanceIds: z.array(z.string()),
+  goldenSet: z.array(z.string()),
+})
+
 /** Runtime schema for one review finding. */
 export const storyReviewFindingSchema = z.object({
   id: z.string().min(1),
@@ -85,6 +103,7 @@ export const storyReviewFindingSchema = z.object({
   line: z.number().int().min(1).optional(),
   summary: z.string().min(1),
   detail: z.string(),
+  acceptanceId: z.string().optional(),
 })
 
 /** Runtime schema for one completed review pass. */
@@ -93,6 +112,8 @@ export const storyReviewSchema = z.object({
   pass: z.number().int().min(1),
   findings: z.array(storyReviewFindingSchema),
   verdict: z.enum(['approved', 'changes-requested']),
+  incomplete: z.string().optional(),
+  acceptance: z.array(storyAcceptanceVerdictSchema).optional(),
   completedAt: nonNegativeSafeInteger,
 })
 
@@ -131,14 +152,30 @@ export const storyRunPullRequestSchema = z.object({
 })
 
 /** Runtime schema for a run's sandbox checkout. */
+/**
+ * Runtime schema for a run's checkout, which is stamped in TWO stages.
+ *
+ * `start` records the machine as soon as it is chosen — that is what lets a
+ * clone that never happened still say which sandbox refused it — and leaves
+ * the checkout's own facts empty until provisioning creates it. Requiring a
+ * non-empty `workdir` here therefore rejected every run that failed before its
+ * clone, and because the whole run list is parsed as one document at open, a
+ * single such run made the domain — and with it the whole harness — refuse to
+ * boot.
+ *
+ * So the provisioning-time fields are defaulted rather than required. Only the
+ * two `start` itself stamps are non-empty by contract; the rest are empty
+ * exactly while the checkout does not yet exist, which is the truth the record
+ * is supposed to carry.
+ */
 export const storyRunSandboxSchema = z.object({
   sandboxId: z.string().min(1),
   sandboxName: z.string().min(1),
-  workdir: z.string().min(1),
-  repository: z.string().min(1),
-  remoteUrl: z.string().min(1),
-  baseBranch: z.string().min(1),
-  workBranch: z.string().min(1),
+  workdir: z.string().default(''),
+  repository: z.string().default(''),
+  remoteUrl: z.string().default(''),
+  baseBranch: z.string().default(''),
+  workBranch: z.string().default(''),
 })
 
 /** Runtime schema for one activity-log line. */
@@ -160,6 +197,7 @@ export const storyRunSchema = z.object({
   phase: z.enum(['provisioning', 'clarifying', 'planning', 'coding', 'reviewing', 'publishing', 'done', 'failed']),
   sandbox: storyRunSandboxSchema.optional(),
   clarifications: z.array(clarificationRoundSchema).default([]),
+  spec: storyRunSpecSchema.optional(),
   plan: storyPlanSchema.optional(),
   reviews: z.array(storyReviewSchema).default([]),
   // `.default([])` is what lets a run recorded before fix passes existed load
@@ -221,6 +259,9 @@ export const fixOutputSchema = z.object({
 export const reviewOutputSchema = z.object({
   verdict: z.enum(['approved', 'changes-requested']),
   findings: z.array(storyReviewFindingSchema),
+  // Absent for a run with no packet: a reviewer given no criteria to judge
+  // must not be required to invent a table of them.
+  acceptance: z.array(storyAcceptanceVerdictSchema).optional(),
 })
 
 /** The root-scoped story-run domain: one global list, no per-session rows. */

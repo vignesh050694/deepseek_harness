@@ -106,6 +106,11 @@ describe('ProjectsAction (Sidebar trigger)', () => {
     const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [sampleProject] })
     const useStoryRuns = (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {}, all: [], pricing: {} })
+    const useStoryPreviews = (selector: (v: Readonly<Record<string, unknown>>) => unknown) => selector({})
+    const useSpecBundles = (selector: (v: Record<string, unknown>) => unknown) =>
+      selector({ status: 'idle', packets: [], history: [] })
+    const useStorySpec = (selector: (v: Record<string, unknown>) => unknown) =>
+      selector({ documents: [], loading: false })
     const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
     const onAnswerClarification = vi.fn(async () => ({ ok: true as const }))
     const onCancelStoryRun = vi.fn(async () => ({ ok: true as const }))
@@ -119,6 +124,18 @@ describe('ProjectsAction (Sidebar trigger)', () => {
           actions,
           useProjects,
           useStoryRuns,
+          useStoryPreviews,
+          useSpecBundles,
+          useStorySpec,
+          onOpenSpecBundles: () => {},
+          onImportSpecBundle: async () => ({ ok: true as const }),
+          onCreateSpecStories: async () => ({ ok: true as const }),
+          onSelectSpecBundle: async () => ({ ok: true as const }),
+          onClearSpecBundle: () => {},
+          onOpenStorySpec: () => {},
+          onOpenStoryPreview: () => {},
+          onStartStoryPreview: async () => ({ ok: true as const }),
+          onStopStoryPreview: async () => ({ ok: true as const }),
           onStartStoryRun,
           onAnswerClarification,
           onCancelStoryRun,
@@ -147,6 +164,11 @@ describe('ProjectsPage', () => {
     const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [sampleProject] })
     const useStoryRuns = (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {}, all: [], pricing: {} })
+    const useStoryPreviews = (selector: (v: Readonly<Record<string, unknown>>) => unknown) => selector({})
+    const useSpecBundles = (selector: (v: Record<string, unknown>) => unknown) =>
+      selector({ status: 'idle', packets: [], history: [] })
+    const useStorySpec = (selector: (v: Record<string, unknown>) => unknown) =>
+      selector({ documents: [], loading: false })
     const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
     const onAnswerClarification = vi.fn(async () => ({ ok: true as const }))
     const onCancelStoryRun = vi.fn(async () => ({ ok: true as const }))
@@ -179,6 +201,18 @@ describe('ProjectsPage', () => {
           onGithubBranches,
           useProjects,
           useStoryRuns,
+          useStoryPreviews,
+          useSpecBundles,
+          useStorySpec,
+          onOpenSpecBundles: () => {},
+          onImportSpecBundle: async () => ({ ok: true as const }),
+          onCreateSpecStories: async () => ({ ok: true as const }),
+          onSelectSpecBundle: async () => ({ ok: true as const }),
+          onClearSpecBundle: () => {},
+          onOpenStorySpec: () => {},
+          onOpenStoryPreview: () => {},
+          onStartStoryPreview: async () => ({ ok: true as const }),
+          onStopStoryPreview: async () => ({ ok: true as const }),
           onStartStoryRun,
           onAnswerClarification,
           onCancelStoryRun,
@@ -198,6 +232,11 @@ describe('ProjectsPage', () => {
     const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [sampleProject] })
     const useStoryRuns = (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {}, all: [], pricing: {} })
+    const useStoryPreviews = (selector: (v: Readonly<Record<string, unknown>>) => unknown) => selector({})
+    const useSpecBundles = (selector: (v: Record<string, unknown>) => unknown) =>
+      selector({ status: 'idle', packets: [], history: [] })
+    const useStorySpec = (selector: (v: Record<string, unknown>) => unknown) =>
+      selector({ documents: [], loading: false })
     const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
     const onAnswerClarification = vi.fn(async () => ({ ok: true as const }))
     const onCancelStoryRun = vi.fn(async () => ({ ok: true as const }))
@@ -227,6 +266,18 @@ describe('ProjectsPage', () => {
           onGithubBranches,
           useProjects,
           useStoryRuns,
+          useStoryPreviews,
+          useSpecBundles,
+          useStorySpec,
+          onOpenSpecBundles: () => {},
+          onImportSpecBundle: async () => ({ ok: true as const }),
+          onCreateSpecStories: async () => ({ ok: true as const }),
+          onSelectSpecBundle: async () => ({ ok: true as const }),
+          onClearSpecBundle: () => {},
+          onOpenStorySpec: () => {},
+          onOpenStoryPreview: () => {},
+          onStartStoryPreview: async () => ({ ok: true as const }),
+          onStopStoryPreview: async () => ({ ok: true as const }),
           onStartStoryRun,
           onAnswerClarification,
           onCancelStoryRun,
@@ -253,6 +304,11 @@ describe('ProjectsPage', () => {
     const actions = mockActions()
     const useProjects = (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [] })
     const useStoryRuns = (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {}, all: [], pricing: {} })
+    const useStoryPreviews = (selector: (v: Readonly<Record<string, unknown>>) => unknown) => selector({})
+    const useSpecBundles = (selector: (v: Record<string, unknown>) => unknown) =>
+      selector({ status: 'idle', packets: [], history: [] })
+    const useStorySpec = (selector: (v: Record<string, unknown>) => unknown) =>
+      selector({ documents: [], loading: false })
     const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
     const onAnswerClarification = vi.fn(async () => ({ ok: true as const }))
     const onCancelStoryRun = vi.fn(async () => ({ ok: true as const }))
@@ -285,6 +341,18 @@ describe('ProjectsPage', () => {
           onGithubBranches,
           useProjects,
           useStoryRuns,
+          useStoryPreviews,
+          useSpecBundles,
+          useStorySpec,
+          onOpenSpecBundles: () => {},
+          onImportSpecBundle: async () => ({ ok: true as const }),
+          onCreateSpecStories: async () => ({ ok: true as const }),
+          onSelectSpecBundle: async () => ({ ok: true as const }),
+          onClearSpecBundle: () => {},
+          onOpenStorySpec: () => {},
+          onOpenStoryPreview: () => {},
+          onStartStoryPreview: async () => ({ ok: true as const }),
+          onStopStoryPreview: async () => ({ ok: true as const }),
           onStartStoryRun,
           onAnswerClarification,
           onCancelStoryRun,

@@ -79,6 +79,9 @@ function snapshotStory(story: ProjectStory): ProjectStory {
     ...story.repository !== undefined ? { repository: story.repository } : {},
     ...story.branch !== undefined ? { branch: story.branch } : {},
     ...story.baseBranch !== undefined ? { baseBranch: story.baseBranch } : {},
+    ...story.specBundleId !== undefined ? { specBundleId: story.specBundleId } : {},
+    ...story.specPacketId !== undefined ? { specPacketId: story.specPacketId } : {},
+    ...story.specPacketKey !== undefined ? { specPacketKey: story.specPacketKey } : {},
     createdAt: story.createdAt,
     updatedAt: story.updatedAt,
   })
@@ -214,6 +217,21 @@ export class ProjectService extends TypertRemoteService {
     const baseBranch = resolveOptional(request.baseBranch)
     const moduleId = resolveOptional(request.moduleId)
     const moduleName = resolveOptional(request.moduleName)
+    const specBundleId = resolveOptional(request.specBundleId)
+    const specPacketId = resolveOptional(request.specPacketId)
+    const specPacketKey = resolveOptional(request.specPacketKey)
+
+    // A story must carry a requirement from exactly one of the two sources: a
+    // description a person typed, or a specification packet. Enforced here
+    // rather than in the form because both surfaces reach this method and a
+    // story with neither states no work at all — the pipeline would plan
+    // against a title.
+    if (description === undefined && specPacketId === undefined) {
+      throw new ProjectError(
+        'a story needs a requirement: either a description, or an imported specification packet',
+        'PROJECT_STORY_NO_REQUIREMENT',
+      )
+    }
     const dependsOn = Array.isArray(request.dependsOn) ? request.dependsOn.filter(d => typeof d === 'string' && d.trim().length > 0) : undefined
     const dependencyType = request.dependencyType ?? 'finish_to_start'
 
@@ -232,6 +250,9 @@ export class ProjectService extends TypertRemoteService {
       ...repository !== undefined ? { repository } : {},
       ...branch !== undefined ? { branch } : {},
       ...baseBranch !== undefined ? { baseBranch } : {},
+      ...specBundleId !== undefined ? { specBundleId } : {},
+      ...specPacketId !== undefined ? { specPacketId } : {},
+      ...specPacketKey !== undefined ? { specPacketKey } : {},
       createdAt: now,
       updatedAt: now,
     })

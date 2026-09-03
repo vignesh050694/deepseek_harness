@@ -67,6 +67,41 @@ export class ProjectController {
     return this.inFlight
   }
 
+  /**
+   * Re-read the project list, whatever state it is already in.
+   *
+   * Distinct from {@link ensure}, which loads once and returns early when the
+   * list is already `ready`. Every mutation this controller performs itself
+   * folds its own result into the state, so only a change made through ANOTHER
+   * service needs this — creating stories from a specification bundle is one:
+   * the rows land host-side and this controller would otherwise keep drawing a
+   * board that no longer matches the database.
+   *
+   * @returns after the read settles.
+   */
+  async reload(): Promise<void> {
+    if (this.remote === undefined) return
+    if (this.inFlight !== undefined) {
+      await this.inFlight
+      return
+    }
+    this.inFlight = (async () => {
+      try {
+        const res = await this.remote?.list()
+        if (res?.ok === true) this.state = { status: 'ready', projects: res.value.projects }
+      } catch {
+        // A refresh that fails leaves the last good listing on screen: the
+        // board a person is looking at is still the one they acted on, and
+        // blanking it would lose more than the stale row costs. Nothing else
+        // can reach this catch — `list` is the only call in the try.
+      } finally {
+        this.inFlight = undefined
+        this.emit()
+      }
+    })()
+    await this.inFlight
+  }
+
   async create(request: CreateProjectRequest): Promise<AddProjectResult> {
     if (this.remote === undefined) {
       return { ok: false, error: { code: 'NO_REMOTE', message: 'Projects remote service is unavailable' } }

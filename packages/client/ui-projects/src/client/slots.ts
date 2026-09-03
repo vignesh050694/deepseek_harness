@@ -18,8 +18,17 @@ import type {
   AnswerClarificationRequest, AnswerClarificationResult, CancelStoryRunResult,
   GetStoryRunResult, ListStoryRunsResult, ModelPricingResult, StartStoryRunResult,
 } from '@deepseek-ai/dsh-story-run/client'
+import type {
+  GetStoryPreviewResult, StartStoryPreviewResult, StopStoryPreviewResult,
+} from '@deepseek-ai/dsh-story-preview/client'
+import type {
+  CreateSpecStoriesResult, GetSpecBundleResult, GetSpecPacketFilesResult,
+  ImportSpecBundleResult, ListSpecBundlesResult, SpecStorySelection,
+} from '@deepseek-ai/dsh-spec-packet/client'
 import type { ProjectView } from './controller.ts'
 import type { StoryRunView } from './story-run-controller.ts'
+import type { StoryPreviewView } from './story-preview-controller.ts'
+import type { SpecBundleView, StorySpecView } from './spec-packet-controller.ts'
 
 export interface ProjectRemote {
   list: () => Promise<RemoteResult<ProjectListResult>>
@@ -64,6 +73,51 @@ export interface StoryRunRemote {
   pricing: (request: Record<string, never>) => Promise<RemoteResult<ModelPricingResult>>
 }
 
+/** The spec-packet Remote as this surface calls it. */
+export interface SpecPacketRemote {
+  list: (request: { projectId?: string }) => Promise<RemoteResult<ListSpecBundlesResult>>
+  import: (request: {
+    projectId: string
+    name: string
+    dataBase64: string
+  }) => Promise<RemoteResult<ImportSpecBundleResult>>
+  createStories: (request: {
+    bundleId: string
+    selections: readonly SpecStorySelection[]
+  }) => Promise<RemoteResult<CreateSpecStoriesResult>>
+  get: (request: { bundleId: string }) => Promise<RemoteResult<GetSpecBundleResult>>
+  files: (request: { packetId: string }) => Promise<RemoteResult<GetSpecPacketFilesResult>>
+}
+
+/**
+ * The outcome of one bundle operation. Refusals carry the host's own message —
+ * "no packet.yaml was found anywhere in the archive", "the archive expands past
+ * the ceiling" — because each names a thing about the upload itself.
+ */
+export type SpecPacketActionResult =
+  | { ok: true }
+  | { ok: false; error: { code: string; message: string } }
+
+/** The story-preview Remote as this surface calls it. */
+export interface StoryPreviewRemote {
+  get: (request: { runId: string }) => Promise<RemoteResult<GetStoryPreviewResult>>
+  start: (request: {
+    runId: string
+    command?: string
+    remotePort?: number
+  }) => Promise<RemoteResult<StartStoryPreviewResult>>
+  stop: (request: { runId: string }) => Promise<RemoteResult<StopStoryPreviewResult>>
+}
+
+/**
+ * The outcome of one preview mutation. Refusals carry the host's own message —
+ * "nothing in this checkout names a way to run it", "nothing accepted a
+ * connection" — because each one names a thing the operator must decide about.
+ */
+export type StoryPreviewActionResult =
+  | { ok: true }
+  | { ok: false; error: { code: string; message: string } }
+
 /**
  * The outcome of one run mutation. Refusals carry the host's own message —
  * "no sandbox is configured", "this story names no repository" — because each
@@ -90,12 +144,27 @@ export interface ProjectsInjected {
   onAnswerClarification: (request: AnswerClarificationRequest) => Promise<StoryRunActionResult>
   onCancelStoryRun: (runId: string) => Promise<StoryRunActionResult>
   onOpenStoryRuns: (projectId?: string) => void
+  onOpenSpecBundles: (projectId: string | undefined) => void
+  onImportSpecBundle: (file: File) => Promise<SpecPacketActionResult>
+  onCreateSpecStories: (selections: readonly SpecStorySelection[]) => Promise<SpecPacketActionResult>
+  onSelectSpecBundle: (bundleId: string) => Promise<SpecPacketActionResult>
+  onClearSpecBundle: () => void
+  onOpenStorySpec: (bundleId: string | undefined, packetId: string | undefined) => void
+  onOpenStoryPreview: (runId: string | undefined) => void
+  onStartStoryPreview: (runId: string, command: string) => Promise<StoryPreviewActionResult>
+  onStopStoryPreview: (runId: string) => Promise<StoryPreviewActionResult>
   hooks: {
     projects: HostObservable<ProjectView>
     storyRuns: HostObservable<StoryRunView>
+    storyPreviews: HostObservable<Readonly<Record<string, StoryPreviewView>>>
+    specBundles: HostObservable<SpecBundleView>
+    storySpec: HostObservable<StorySpecView>
   }
 }
 
 export type ProjectsPageInjected = ProjectsInjected
 export type { ProjectView }
 export type { StoryRunView }
+export type { StoryPreviewView }
+export type { SpecBundleView }
+export type { StorySpecView }

@@ -79,6 +79,8 @@
     "@deepseek-ai/dsh-session-changeset": "workspace:^",
     "@deepseek-ai/dsh-session-persistence": "workspace:^",
     "@deepseek-ai/dsh-settings": "workspace:^",
+    "@deepseek-ai/dsh-spec-packet": "workspace:^",
+    "@deepseek-ai/dsh-story-preview": "workspace:^",
     "@deepseek-ai/dsh-story-run": "workspace:^",
     "@deepseek-ai/dsh-typert-registry": "workspace:^",
     "@deepseek-ai/dsh-user-story": "workspace:^"
@@ -105,6 +107,8 @@
     "@deepseek-ai/dsh-session-changeset": "workspace:^",
     "@deepseek-ai/dsh-session-persistence": "workspace:^",
     "@deepseek-ai/dsh-settings": "workspace:^",
+    "@deepseek-ai/dsh-spec-packet": "workspace:^",
+    "@deepseek-ai/dsh-story-preview": "workspace:^",
     "@deepseek-ai/dsh-story-run": "workspace:^",
     "@deepseek-ai/dsh-typert-registry": "workspace:^",
     "@deepseek-ai/dsh-user-story": "workspace:^"

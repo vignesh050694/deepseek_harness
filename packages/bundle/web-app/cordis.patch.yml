@@ -117,6 +117,22 @@
           deepseek/deepseek-v3.2: { input: 0.27, output: 0.4 }
           z-ai/glm-5.3-flash: { input: 0.6, output: 2 }
 
+    # SpecWiz packet bundles: an uploaded archive of authored specifications
+    # becomes the stories the board runs. Importing only stores; nothing is
+    # scheduled until an operator selects packets, which is why no ceiling here
+    # is a policy about what may be built — only about what one upload may cost.
+    - id: spec-packet
+      name: '@deepseek-ai/dsh-spec-packet'
+
+    # Live preview of a run's checkout, for the operator who has to judge the
+    # change the pipeline produced. It adds no pipeline phase: it starts the
+    # repository's own dev command in the checkout the run already owns and
+    # forwards one loopback port back over the same SSH connection. No command
+    # is stated here on purpose — each repository is detected from its own
+    # checkout, and an operator can override per run.
+    - id: story-preview
+      name: '@deepseek-ai/dsh-story-preview'
+
     # GitHub connection and repo provisioning behind the Settings surface and
     # the story Develop flow — both web-only consumers.
     # The client id is the feature's opt-in: unset, the Settings section

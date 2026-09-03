@@ -7,6 +7,7 @@ export type ProjectErrorCode =
   | 'PROJECT_INVALID_NAME'
   | 'PROJECT_NOT_FOUND'
   | 'PROJECT_STORAGE_ERROR'
+  | 'PROJECT_STORY_NO_REQUIREMENT'
 
 export class ProjectError extends Error {
   readonly code: ProjectErrorCode

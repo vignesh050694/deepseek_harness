@@ -1,0 +1,183 @@
+/**
+ * Proposing a dev command from what a checkout contains.
+ *
+ * Detection PROPOSES and never starts: every function here is pure over
+ * {@link PreviewCheckoutFacts}, so what a sandbox would be asked to run is
+ * decided — and tested — without a machine. The service reads the facts off
+ * the checkout, calls this, and shows the proposal to a person.
+ *
+ * The order of the rules is the order of specificity, not popularity: a
+ * repository that is both a Django project and an npm workspace is a Django
+ * project whose npm scripts build assets, and previewing it means running
+ * Django. A rule claims a repository only when it can also name the port,
+ * because a preview whose port is a guess is a preview that silently shows
+ * nothing.
+ *
+ * @module @deepseek-ai/dsh-story-preview/src/detect
+ */
+
+import type { DetectedPreviewCommand, PreviewCheckoutFacts } from './types.ts'
+
+/** The port a proposal falls back to when nothing in the checkout names one. */
+export const DEFAULT_PREVIEW_PORT = 5173
+
+/**
+ * Substitute the placeholders a command template may carry.
+ * @param template - the command, possibly containing `{{port}}`.
+ * @param port - the loopback port the command must bind.
+ * @returns the command with every placeholder replaced.
+ */
+export function renderCommand(template: string, port: number): string {
+  return template.replaceAll('{{port}}', String(port))
+}
+
+/** One detection rule: a predicate over the facts, and the command it proposes. */
+interface Rule {
+  /** Whether this rule claims the checkout. */
+  readonly claims: (facts: PreviewCheckoutFacts) => boolean
+  /** The proposal this rule makes for a checkout it claimed. */
+  readonly propose: (facts: PreviewCheckoutFacts) => DetectedPreviewCommand
+}
+
+/** Whether a dependency is declared, matched on the exact package name. */
+function has(facts: PreviewCheckoutFacts, dependency: string): boolean {
+  return facts.dependencies.includes(dependency)
+}
+
+/** Whether a root entry exists, compared as the filesystem stores it. */
+function entry(facts: PreviewCheckoutFacts, name: string): boolean {
+  return facts.entries.includes(name)
+}
+
+/** The first script name present from an ordered preference list. */
+function firstScript(facts: PreviewCheckoutFacts, names: readonly string[]): string | undefined {
+  return names.find(name => facts.scripts[name] !== undefined)
+}
+
+/**
+ * The rules, most specific first.
+ *
+ * Each binds the server to `127.0.0.1` explicitly rather than accepting a
+ * framework default: several of these bind `0.0.0.0` when left alone, which
+ * would publish a run's in-progress code to every machine that can reach the
+ * sandbox. The tunnel needs no routable bind, and this domain offers none.
+ */
+const RULES: readonly Rule[] = [
+  {
+    // Django: manage.py is definitive, and runserver takes addr:port directly.
+    claims: facts => entry(facts, 'manage.py'),
+    propose: () => ({
+      command: 'python manage.py runserver 127.0.0.1:{{port}}',
+      remotePort: 8000,
+      evidence: 'manage.py at the repository root (Django)',
+      confidence: 'high',
+    }),
+  },
+  {
+    // Vite: --host/--port/--strictPort are honoured after the `--` split.
+    // strictPort matters most: without it Vite silently walks to the next free
+    // port and the tunnel lands on nothing.
+    claims: facts => has(facts, 'vite') && firstScript(facts, ['dev', 'start']) !== undefined,
+    propose: (facts) => {
+      const script = firstScript(facts, ['dev', 'start']) ?? 'dev'
+      return {
+        command: `npm run ${script} -- --host 127.0.0.1 --port {{port}} --strictPort`,
+        remotePort: DEFAULT_PREVIEW_PORT,
+        evidence: `vite dependency and a "${script}" script in package.json`,
+        confidence: 'high',
+      }
+    },
+  },
+  {
+    // Next: `next dev` takes -H/-p; the script name is conventionally `dev`.
+    claims: facts => has(facts, 'next') && firstScript(facts, ['dev']) !== undefined,
+    propose: () => ({
+      command: 'npm run dev -- -H 127.0.0.1 -p {{port}}',
+      remotePort: 3000,
+      evidence: 'next dependency and a "dev" script in package.json',
+      confidence: 'high',
+    }),
+  },
+  {
+    // Flask: the app factory is conventional but the entry file name is not,
+    // so this claims only the two names that are.
+    claims: facts => entry(facts, 'app.py') || entry(facts, 'wsgi.py'),
+    propose: facts => ({
+      command: `flask --app ${entry(facts, 'app.py') ? 'app' : 'wsgi'} run --host 127.0.0.1 --port {{port}}`,
+      remotePort: 5000,
+      evidence: `${entry(facts, 'app.py') ? 'app.py' : 'wsgi.py'} at the repository root (Flask)`,
+      confidence: 'low',
+    }),
+  },
+  {
+    // A dev script with no framework fingerprint: runnable, but the port is
+    // whatever the script hard-codes, so this cannot promise the tunnel lands
+    // on it. Offered at low confidence for a person to correct.
+    claims: facts => firstScript(facts, ['dev', 'start', 'serve']) !== undefined,
+    propose: (facts) => {
+      const script = firstScript(facts, ['dev', 'start', 'serve']) ?? 'dev'
+      return {
+        command: `PORT={{port}} npm run ${script}`,
+        remotePort: DEFAULT_PREVIEW_PORT,
+        evidence: `a "${script}" script in package.json, with no recognised framework`,
+        confidence: 'low',
+      }
+    },
+  },
+]
+
+/**
+ * Propose the command that would preview this checkout.
+ * @param facts - what the checkout contains.
+ * @returns the proposal, or `undefined` when nothing in the checkout is runnable.
+ */
+export function detectPreviewCommand(facts: PreviewCheckoutFacts): DetectedPreviewCommand | undefined {
+  return RULES.find(rule => rule.claims(facts))?.propose(facts)
+}
+
+/**
+ * Read the facts detection needs out of a repository listing and a
+ * `package.json` text.
+ *
+ * Split from the reading of those two so the parse is testable, and so a
+ * malformed manifest degrades to "no scripts, no dependencies" instead of
+ * failing a preview: a repository whose `package.json` does not parse can
+ * still be the Django project this detector recognises.
+ *
+ * @param entries - repository-root entry names.
+ * @param packageJson - the raw `package.json` text, absent when there is none.
+ * @returns the facts, with empty script and dependency sets when the manifest is unusable.
+ */
+export function checkoutFacts(
+  entries: readonly string[],
+  packageJson: string | undefined,
+): PreviewCheckoutFacts {
+  const bare: PreviewCheckoutFacts = { entries, scripts: {}, dependencies: [] }
+  if (packageJson === undefined || packageJson.trim().length === 0) return bare
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(packageJson)
+  } catch {
+    return bare
+  }
+  if (typeof parsed !== 'object' || parsed === null) return bare
+
+  const record = parsed as Record<string, unknown>
+  const scripts: Record<string, string> = {}
+  const rawScripts = record['scripts']
+  if (typeof rawScripts === 'object' && rawScripts !== null) {
+    for (const [key, value] of Object.entries(rawScripts as Record<string, unknown>)) {
+      if (typeof value === 'string') scripts[key] = value
+    }
+  }
+
+  const dependencies: string[] = []
+  for (const field of ['dependencies', 'devDependencies'] as const) {
+    const block = record[field]
+    if (typeof block !== 'object' || block === null) continue
+    dependencies.push(...Object.keys(block))
+  }
+
+  return { entries, scripts, dependencies }
+}

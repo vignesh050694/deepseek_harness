@@ -19,9 +19,35 @@ import type {
   ClarificationRound,
   StoryFindingSeverity,
   StoryPlan,
+  StoryQuestion,
   StoryReview,
   StoryReviewFinding,
 } from './types.ts'
+
+/**
+ * The specification packet a run realizes, as a phase prompt sees it.
+ *
+ * Deliberately a DIGEST plus paths, never the specification itself. One real
+ * packet's `SPEC.md` is forty kilobytes and its bundle carries a dozen more
+ * documents; inlining that would crowd out the checkout the agent is supposed
+ * to read, and would still be a summary of the scenarios file the reviewer
+ * needs verbatim. The documents are in the working copy, so the prompt says
+ * what the packet is and where to read the rest.
+ */
+export interface SpecBrief {
+  /** The packet's own `packet_id`. */
+  readonly key: string
+  /** The packet title. */
+  readonly title: string
+  /** The structured essentials, already rendered. */
+  readonly digest: string
+  /** Checkout-relative paths of the packet's documents, with their roles. */
+  readonly documents: readonly { readonly role: string; readonly path: string }[]
+  /** Every acceptance criterion the packet declared. */
+  readonly acceptanceIds: readonly string[]
+  /** The subset a reviewer must treat as blocking. */
+  readonly goldenSet: readonly string[]
+}
 
 /** The story fields every phase is given. */
 export interface StoryBrief {
@@ -35,6 +61,8 @@ export interface StoryBrief {
   readonly repository: string
   /** The branch the work is based on. */
   readonly baseBranch: string
+  /** The packet this run realizes, absent when a person typed the requirement. */
+  readonly spec?: SpecBrief
 }
 
 /** What the clarification phase knows about the repository when it asks. */
@@ -151,19 +179,257 @@ export const REVIEW_OUTPUT_CONTRACT = [
   'Use an empty findings array and "approved" when you found nothing.',
 ].join('\n')
 
-/** Render the story fields as the block every phase opens with. */
+/**
+ * The output contract for a review that also judges a packet's acceptance
+ * criteria. Separate from {@link REVIEW_OUTPUT_CONTRACT} rather than always
+ * appended: a reviewer with no criteria in front of it must not be asked for a
+ * table of them, because it would invent one.
+ */
+export const REVIEW_ACCEPTANCE_CONTRACT = [
+  'Finish your reply with one JSON object in a ```json fenced block:',
+  '{"verdict":"approved|changes-requested","findings":[{"id":"finding-1",',
+  '"severity":"blocker|major|minor","file":"repo/relative/path","line":12,',
+  '"acceptanceId":"AC-XXX-01","summary":"one sentence",',
+  '"detail":"the reasoning and the failure it predicts"}],',
+  '"acceptance":[{"id":"AC-XXX-01","status":"pass|fail|unverified","note":"why"}]}',
+  'Set `acceptanceId` on a finding that falsifies one criterion; omit it otherwise.',
+  'The `acceptance` array must carry EVERY id listed above, exactly once.',
+  'Use an empty findings array and "approved" when you found nothing.',
+].join('\n')
+
+/**
+ * Render the story fields as the block every phase opens with.
+ *
+ * With a packet, the requirement IS the packet and the story description is an
+ * addendum, so the packet is stated first and the precedence between the two is
+ * stated explicitly. A model handed two descriptions of the same work with no
+ * ordering between them will average the pair rather than follow either.
+ */
 function storyBlock(story: StoryBrief): string {
+  if (story.spec === undefined) {
+    return [
+      '## Story',
+      `Title: ${story.title}`,
+      `Repository: ${story.repository} (base branch ${story.baseBranch})`,
+      '',
+      '### Requirement',
+      story.description.length > 0 ? story.description : '(none supplied)',
+      '',
+      '### Acceptance criteria',
+      story.acceptanceCriteria.length > 0 ? story.acceptanceCriteria : '(none supplied)',
+    ].join('\n')
+  }
+
+  const spec = story.spec
   return [
     '## Story',
     `Title: ${story.title}`,
     `Repository: ${story.repository} (base branch ${story.baseBranch})`,
     '',
-    '### Requirement',
-    story.description.length > 0 ? story.description : '(none supplied)',
+    `## Requirement: specification packet ${spec.key}`,
+    spec.title,
     '',
-    '### Acceptance criteria',
-    story.acceptanceCriteria.length > 0 ? story.acceptanceCriteria : '(none supplied)',
+    spec.digest,
+    '',
+    '### The specification is IN THIS WORKING COPY. Read it before deciding anything:',
+    ...spec.documents.map(document => `- ${document.path}  (${document.role})`),
+    '',
+    'Build exactly what the packet specifies — no more, and nothing it did not ask for.',
+    'Where this note and the packet disagree, the packet wins: it is the authored',
+    'requirement, and this note is only an index to it.',
+    ...story.description.length > 0
+      ? [
+        '',
+        '### Additional note from the requester',
+        story.description,
+        '',
+        'This is an ADDENDUM to the packet, not a replacement for it. Where it conflicts',
+        'with the packet, follow the packet and say so in your answer.',
+      ]
+      : [],
   ].join('\n')
+}
+
+/**
+ * Render the acceptance criteria a review must return a verdict on.
+ * @param spec - the packet being judged.
+ * @returns the block naming every criterion and which of them block a release.
+ */
+export function acceptanceBlock(spec: SpecBrief): string {
+  const golden = new Set(spec.goldenSet)
+  const scenarios = spec.documents.find(document => document.role === 'scenarios')?.path
+  return [
+    "## Acceptance criteria (the packet's own completion condition)",
+    'Return one verdict per id below in the `acceptance` array. Judge each against the',
+    'diff and the checked-out code, not against the plan.',
+    '',
+    'Use "pass" only where the change demonstrably satisfies the criterion, "fail" where',
+    'it demonstrably does not, and "unverified" where you cannot tell from what you can',
+    'see — a criterion needing a running system, a delayed observation, or a person.',
+    '"unverified" is a correct and expected answer; never use "pass" to avoid it.',
+    ...scenarios === undefined
+      ? ['', 'This packet ships no scenarios file, so the ids below are all you have to judge on.']
+      : [
+        '',
+        `The normative scenarios are in the working copy: ${scenarios}`,
+        'Read it. Its given/when/then bodies are what each id actually means.',
+      ],
+    '',
+    ...spec.acceptanceIds.map(id =>
+      `- ${id}${golden.has(id) ? '   [GOLDEN — a failure here blocks the change]' : ''}`),
+  ].join('\n')
+}
+
+/**
+ * The packet fields the digest is rendered from.
+ *
+ * Declared structurally rather than imported from `dsh-spec-packet` so this
+ * module stays a pure prompt builder: the digest is testable from a literal,
+ * and the packet domain is free to grow fields this rendering does not want.
+ */
+export interface SpecDigestSource {
+  /** The packet's own `packet_id`. */
+  readonly key: string
+  /** The packet title. */
+  readonly title: string
+  /** Lifecycle status, if stated. */
+  readonly status?: string
+  /** The packet's primary shape, if stated. */
+  readonly shape?: string
+  /** Risk tier, if stated. */
+  readonly riskTier?: string
+  /** Transactions and the criteria each is judged by. */
+  readonly transactions: readonly {
+    readonly id: string
+    readonly name: string
+    readonly endpoints: readonly string[]
+    readonly ac: readonly string[]
+  }[]
+  /** Guards declared or cited. */
+  readonly guards: readonly {
+    readonly id: string
+    readonly mode: string
+    readonly on: readonly string[]
+    readonly rule: string
+  }[]
+  /** Entity lifecycles declared or cited. */
+  readonly stateMachines: readonly {
+    readonly entity: string
+    readonly states: readonly string[]
+    readonly terminal: readonly string[]
+  }[]
+  /** Screens specified. */
+  readonly screens: readonly string[]
+  /** Paths the packet marks as protected. */
+  readonly protectedPaths: readonly string[]
+  /** Decisions the packet left open. */
+  readonly openDecisions: readonly {
+    readonly id: string
+    readonly decision: string
+    readonly loadBearing: boolean
+    readonly ruling?: string
+  }[]
+  /** The packet's own completion condition. */
+  readonly doneWhen?: string
+}
+
+/**
+ * Render the structured essentials of one packet.
+ *
+ * Transactions and guards are given in full because they are the contract the
+ * change is judged by and each is one line. The prose behind them is not: it is
+ * in the checkout, and the block that carries this digest says where.
+ *
+ * @param packet - the packet to summarize.
+ * @returns the digest block.
+ */
+export function specDigest(packet: SpecDigestSource): string {
+  const tags = [
+    ...packet.status === undefined ? [] : [`status ${packet.status}`],
+    ...packet.shape === undefined ? [] : [`shape ${packet.shape}`],
+    ...packet.riskTier === undefined ? [] : [`risk ${packet.riskTier}`],
+  ]
+  const settled = packet.openDecisions.filter(decision => decision.ruling !== undefined)
+  return [
+    ...tags.length === 0 ? [] : [tags.join(' · '), ''],
+    ...packet.transactions.length === 0
+      ? []
+      : [
+        '### Transactions',
+        ...packet.transactions.map(transaction =>
+          `- ${transaction.id} ${transaction.name}`
+          + (transaction.endpoints.length === 0 ? '' : ` — ${transaction.endpoints.join(', ')}`)
+          + (transaction.ac.length === 0 ? '' : `  [${transaction.ac.join(', ')}]`)),
+        '',
+      ],
+    ...packet.guards.length === 0
+      ? []
+      : [
+        '### Guards (a `hard` guard must refuse; a `warn` guard proceeds and records)',
+        ...packet.guards.map(guard =>
+          `- ${guard.id} (${guard.mode}${guard.on.length === 0 ? '' : ` on ${guard.on.join(', ')}`}): ${guard.rule}`),
+        '',
+      ],
+    ...packet.stateMachines.length === 0
+      ? []
+      : [
+        '### State machines — these states are DECIDED; never invent or rename one',
+        ...packet.stateMachines.map(machine =>
+          `- ${machine.entity}: ${machine.states.join(' | ')}`
+          + (machine.terminal.length === 0 ? '' : `  (terminal: ${machine.terminal.join(', ')})`)),
+        '',
+      ],
+    ...packet.screens.length === 0 ? [] : [`### Screens\n${packet.screens.join(', ')}`, ''],
+    ...packet.protectedPaths.length === 0
+      ? []
+      : [
+        '### Protected paths — change these only where the packet explicitly asks',
+        packet.protectedPaths.join(', '),
+        '',
+      ],
+    ...settled.length === 0
+      ? []
+      : [
+        '### Decisions already settled — follow the ruling, do not reopen it',
+        ...settled.map(decision => `- ${decision.id}: ${decision.decision} → ${decision.ruling ?? ''}`),
+        '',
+      ],
+    ...packet.doneWhen === undefined ? [] : [`### Done when\n${packet.doneWhen}`],
+  ].join('\n').trimEnd()
+}
+
+/**
+ * Turn a packet's unsettled load-bearing decisions into questions.
+ *
+ * A packet already states what it does not know, and which of those answers
+ * change the build (`load_bearing`). Asking a model to invent questions when
+ * the author wrote them down is worse than asking the author's own: it burns a
+ * clarification round on something the packet already settled, and it can miss
+ * the one thing genuinely undecided.
+ *
+ * Decisions that are NOT load-bearing are deliberately left out. The packets
+ * mark them so precisely because they are buildable either way, and asking
+ * about them spends a person's attention to change nothing.
+ *
+ * @param decisions - the packet's open-decision register.
+ * @param limit - ceiling on questions this round may ask.
+ * @returns one free-text question per unsettled load-bearing decision.
+ */
+export function openDecisionQuestions(
+  decisions: readonly SpecDigestSource['openDecisions'][number][],
+  limit: number,
+): readonly StoryQuestion[] {
+  return decisions
+    .filter(decision => decision.loadBearing && decision.ruling === undefined)
+    .slice(0, limit)
+    .map(decision => ({
+      id: decision.id,
+      prompt: decision.decision,
+      rationale: 'The packet records this as load-bearing: the answer changes the transactions, '
+        + 'guards or acceptance criteria, so it cannot be decided while building.',
+      control: { kind: 'text' as const, placeholder: 'the ruling to build against' },
+      allowCustom: false,
+    }))
 }
 
 /**
@@ -207,6 +473,7 @@ export function buildClarifyPrompt(
   repository: RepositoryContext,
   previous: readonly ClarificationRound[],
   maxQuestions: number,
+  specText = '',
 ): string {
   const answers = renderClarifications(previous)
   return [
@@ -215,6 +482,25 @@ export function buildClarifyPrompt(
     `Ask at most ${String(maxQuestions)} questions.`,
     '',
     storyBlock(story),
+    // The clarification request is an auxiliary model call with NO tools: unlike
+    // every later phase it cannot open the documents written into the checkout.
+    // So the specification is inlined here, and the instruction is blunt about
+    // what that means — a question this text already answers is a question the
+    // requester cannot act on, and it costs them a round to say "read it".
+    ...specText.length === 0
+      ? []
+      : [
+        '',
+        '## The specification itself — READ IT BEFORE ASKING ANYTHING',
+        'This is the authored specification for this story. You cannot open files; everything',
+        'you are entitled to know is below. Do NOT ask about anything it states, however',
+        'indirectly — a normative table, a state list, a guard rule, and a scope note deferring',
+        'something to another packet are all answers. Ask ONLY where implementing this text',
+        'would need a decision the text genuinely does not make and the repository cannot',
+        'settle either.',
+        '',
+        specText,
+      ],
     '',
     '## Repository',
     '### Top-level entries',
@@ -305,6 +591,7 @@ export function buildReviewPrompt(
   plan: StoryPlan,
   diff: string,
 ): string {
+  const spec = story.spec
   return [
     brief,
     '',
@@ -317,8 +604,11 @@ export function buildReviewPrompt(
     '```diff',
     diff.length > 0 ? diff : '(the change is empty)',
     '```',
+    ...spec === undefined || spec.acceptanceIds.length === 0 ? [] : ['', acceptanceBlock(spec)],
     '',
-    REVIEW_OUTPUT_CONTRACT,
+    spec === undefined || spec.acceptanceIds.length === 0
+      ? REVIEW_OUTPUT_CONTRACT
+      : REVIEW_ACCEPTANCE_CONTRACT,
   ].join('\n')
 }
 

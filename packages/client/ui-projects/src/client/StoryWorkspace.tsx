@@ -23,7 +23,9 @@ import {
 import type { Project, ProjectStory } from '@deepseek-ai/dsh-project-management/client'
 import type { StoryAnswer, StoryRun, StoryRunPhase } from '@deepseek-ai/dsh-story-run/client'
 import { isAwaitingAnswers } from './story-run-controller.ts'
-import type { StoryRunActionResult } from './slots.ts'
+import type { StoryPreviewActionResult, StoryRunActionResult } from './slots.ts'
+import type { DetectedPreviewCommand, StoryPreview } from '@deepseek-ai/dsh-story-preview/client'
+import type { StorySpecView } from './spec-packet-controller.ts'
 import type { StoryTab } from './page-store.ts'
 import { StoryTimelineTab } from './StoryTimelineTab.tsx'
 import { StoryClarifyTab } from './StoryClarifyTab.tsx'
@@ -31,6 +33,8 @@ import { StoryPlanTab } from './StoryPlanTab.tsx'
 import { StoryReviewsTab } from './StoryReviewsTab.tsx'
 import { StoryTerminalTab } from './StoryTerminalTab.tsx'
 import { StoryDiffTab } from './StoryDiffTab.tsx'
+import { StoryPreviewTab } from './StoryPreviewTab.tsx'
+import { StorySpecTab } from './StorySpecTab.tsx'
 import css from './StoryWorkspace.module.css'
 
 /** Props of the story workspace. */
@@ -53,6 +57,18 @@ export interface StoryWorkspaceProps {
   onCancelRun: (runId: string) => Promise<StoryRunActionResult>
   /** Submits the answers to the open clarification round. */
   onAnswer: (round: number, answers: readonly StoryAnswer[]) => Promise<StoryRunActionResult>
+  /** The run's preview session, absent when none was ever started. */
+  preview: StoryPreview | undefined
+  /** What the host would run to preview this checkout, absent when it found nothing. */
+  previewProposal: DetectedPreviewCommand | undefined
+  /** Whether a preview start or stop is in flight. */
+  previewBusy: boolean
+  /** Starts a preview of this run's checkout. */
+  onStartPreview: (command: string) => Promise<StoryPreviewActionResult>
+  /** Stops the running preview. */
+  onStopPreview: () => Promise<StoryPreviewActionResult>
+  /** The packet this story realizes, and its documents. */
+  spec: StorySpecView
 }
 
 /** What each phase is called in the header pill. */
@@ -94,9 +110,10 @@ function peekOf(description: string): string {
  * @param props.story - the story whose description is shown.
  * @returns the panel, which states an absent description rather than hiding.
  */
-function StoryRequirement({ story }: { story: ProjectStory }) {
+function StoryRequirement({ story, spec }: { story: ProjectStory; spec: StorySpecView }) {
   const [open, setOpen] = useState(true)
   const description = story.description?.trim() ?? ''
+  const packet = spec.packet
 
   return (
     <section className={css.reqPanel}>
@@ -110,17 +127,36 @@ function StoryRequirement({ story }: { story: ProjectStory }) {
         <span className={css.reqLabel}>Requirement</span>
         {!open && (
           <span className={css.reqPeek}>
-            {description.length === 0 ? 'none given' : peekOf(description)}
+            {packet !== undefined
+              ? `specification packet ${packet.key}`
+              : description.length === 0 ? 'none given' : peekOf(description)}
           </span>
         )}
       </button>
-      {open && (description.length === 0
-        ? (
-          <p className={css.reqEmpty}>
-            This story carries no description, so every phase worked from its title alone.
-          </p>
-        )
-        : <p className={css.reqText}>{description}</p>)}
+      {open && (
+        // A packet-backed story HAS a requirement — the packet — and saying it
+        // has none because nobody typed a description would misreport what
+        // every phase actually worked from.
+        packet !== undefined
+          ? (
+            <p className={css.reqText}>
+              {`This story is built from specification packet ${packet.key} — ${packet.title}. `}
+              {`${String(packet.transactions.length)} transactions, `}
+              {`${String(packet.guards.length)} guards, `}
+              {`${String(packet.acceptanceIds.length)} acceptance criteria `}
+              {`(${String(packet.goldenSet.length)} of them blocking). `}
+              {'Its documents are written into the checkout for every phase to read; the Spec tab shows them.'}
+              {description.length === 0 ? '' : ` The requester also added: ${description}`}
+            </p>
+          )
+          : description.length === 0
+            ? (
+              <p className={css.reqEmpty}>
+                This story carries no description, so every phase worked from its title alone.
+              </p>
+            )
+            : <p className={css.reqText}>{description}</p>
+      )}
     </section>
   )
 }
@@ -140,6 +176,12 @@ export function StoryWorkspace({
   onStartRun,
   onCancelRun,
   onAnswer,
+  preview,
+  previewProposal,
+  previewBusy,
+  onStartPreview,
+  onStopPreview,
+  spec,
 }: StoryWorkspaceProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -159,6 +201,10 @@ export function StoryWorkspace({
     { key: 'reviews', label: 'Reviews', icon: IconAgentPresetOutline16 },
     { key: 'terminal', label: 'Terminal', icon: IconSearchOutline16 },
     { key: 'diff', label: 'Diff', icon: IconBranchOutline16 },
+    { key: 'preview', label: 'Preview', icon: IconBrowseOutline16 },
+    ...spec.packet === undefined
+      ? []
+      : [{ key: 'spec' as const, label: 'Spec', icon: IconAgentPresetOutline16 }],
   ]
 
   const running = run !== undefined && run.phase !== 'done' && run.phase !== 'failed'
@@ -229,7 +275,7 @@ export function StoryWorkspace({
           )}
         </div>
 
-        <StoryRequirement story={story} />
+        <StoryRequirement story={story} spec={spec} />
 
         <nav className={css.tabBar}>
           {tabs.map((tab) => {
@@ -258,6 +304,24 @@ export function StoryWorkspace({
         {activeTab === 'reviews' && <StoryReviewsTab run={run} />}
         {activeTab === 'terminal' && <StoryTerminalTab run={run} />}
         {activeTab === 'diff' && <StoryDiffTab run={run} />}
+        {activeTab === 'spec' && (
+          <StorySpecTab
+            run={run}
+            packet={spec.packet}
+            documents={spec.documents}
+            loading={spec.loading}
+          />
+        )}
+        {activeTab === 'preview' && (
+          <StoryPreviewTab
+            run={run}
+            preview={preview}
+            proposal={previewProposal}
+            busy={previewBusy}
+            onStart={onStartPreview}
+            onStop={onStopPreview}
+          />
+        )}
       </main>
     </div>
   )

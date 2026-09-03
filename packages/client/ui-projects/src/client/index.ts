@@ -17,8 +17,14 @@ import type {
 import type { AnswerClarificationRequest } from '@deepseek-ai/dsh-story-run/client'
 import { ProjectController } from './controller.ts'
 import { StoryRunController } from './story-run-controller.ts'
+import { StoryPreviewController } from './story-preview-controller.ts'
+import { SpecPacketController } from './spec-packet-controller.ts'
 import { createProjectsPageStore } from './page-store.ts'
-import type { ProjectRemote, ProjectsInjected, ProjectsPageInjected, StoryRunRemote } from './slots.ts'
+import type {
+  ProjectRemote, ProjectsInjected, ProjectsPageInjected, SpecPacketRemote,
+  StoryPreviewRemote, StoryRunRemote,
+} from './slots.ts'
+import type { SpecStorySelection } from '@deepseek-ai/dsh-spec-packet/client'
 import { ProjectsAction } from './ProjectsAction.tsx'
 import { ProjectsPage } from './ProjectsPage.tsx'
 import { en, NS, type ProjectsKey } from './locales.ts'
@@ -28,9 +34,16 @@ type PageActions = BoundActions<ReturnType<typeof createProjectsPageStore>>
 export { ProjectController } from './controller.ts'
 export { StoryRunController, isAdvancing, isAwaitingAnswers } from './story-run-controller.ts'
 export type { StoryRunView } from './story-run-controller.ts'
+export { StoryPreviewController } from './story-preview-controller.ts'
+export type { StoryPreviewView } from './story-preview-controller.ts'
+export { StoryPreviewTab } from './StoryPreviewTab.tsx'
+export { SpecPacketController, fileToBase64 } from './spec-packet-controller.ts'
+export type { SpecBundleView } from './spec-packet-controller.ts'
+export { SpecImportModal } from './SpecImportModal.tsx'
 export type {
   ProjectsInjected, ProjectsPageInjected, ProjectRemote, ProjectView,
-  StoryRunActionResult, StoryRunRemote,
+  SpecPacketActionResult, SpecPacketRemote,
+  StoryPreviewActionResult, StoryPreviewRemote, StoryRunActionResult, StoryRunRemote,
 } from './slots.ts'
 export { ProjectsAction } from './ProjectsAction.tsx'
 export { ProjectsPage } from './ProjectsPage.tsx'
@@ -41,7 +54,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-export const inject = ['slots', 'remote', 'remote.projects', 'remote.github', 'remote.storyRuns', 'locale']
+export const inject = [
+  'slots', 'remote', 'remote.projects', 'remote.github', 'remote.storyRuns',
+  'remote.storyPreviews', 'remote.specPackets', 'locale',
+]
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { en }), 'ui-projects: dictionaries')
@@ -54,10 +70,16 @@ export function apply(ctx: ClientContext): void {
   // an absent Remote — that path serves its tests, not a deployment.
   const remoteStoryRuns = (ctx.remote as unknown as { storyRuns?: StoryRunRemote }).storyRuns
   const storyRuns = new StoryRunController(remoteStoryRuns)
+  const remoteStoryPreviews = (ctx.remote as unknown as { storyPreviews?: StoryPreviewRemote }).storyPreviews
+  const storyPreviews = new StoryPreviewController(remoteStoryPreviews)
+  const remoteSpecPackets = (ctx.remote as unknown as { specPackets?: SpecPacketRemote }).specPackets
+  const specBundles = new SpecPacketController(remoteSpecPackets)
   const pageStore = createProjectsPageStore()
   ctx.effect(() => () => {
     controller.dispose()
     storyRuns.dispose()
+    storyPreviews.dispose()
+    specBundles.dispose()
   }, 'ui-projects: controllers')
 
   const githubStatus = async () => await ctx.remote.github.status()
@@ -122,7 +144,32 @@ export function apply(ctx: ClientContext): void {
         await storyRuns.answer(request),
       onCancelStoryRun: async runId => await storyRuns.cancel(runId),
       onOpenStoryRuns: (projectId?: string) => { storyRuns.open(projectId) },
-      hooks: { projects: controller, storyRuns },
+      onOpenSpecBundles: (projectId: string | undefined) => { specBundles.open(projectId) },
+      onImportSpecBundle: async (file: File) => await specBundles.importArchive(file),
+      onCreateSpecStories: async (selections: readonly SpecStorySelection[]) => {
+        const result = await specBundles.createStories(selections)
+        // The rows were created through the spec-packet service, so the project
+        // controller never saw them; without this the board keeps drawing the
+        // story list it last read.
+        if (result.ok) await controller.reload()
+        return result
+      },
+      onSelectSpecBundle: async (bundleId: string) => await specBundles.selectBundle(bundleId),
+      onClearSpecBundle: () => { specBundles.clear() },
+      onOpenStorySpec: (bundleId: string | undefined, packetId: string | undefined) => {
+        specBundles.openStory(bundleId, packetId)
+      },
+      onOpenStoryPreview: (runId: string | undefined) => { storyPreviews.open(runId) },
+      onStartStoryPreview: async (runId: string, command: string) =>
+        await storyPreviews.start(runId, command),
+      onStopStoryPreview: async (runId: string) => await storyPreviews.stop(runId),
+      hooks: {
+        projects: controller, storyRuns, storyPreviews, specBundles,
+        storySpec: {
+          getSnapshot: specBundles.getSpecSnapshot,
+          subscribe: specBundles.subscribeSpec,
+        },
+      },
     }),
   }, ProjectsAction))
 
@@ -151,7 +198,32 @@ export function apply(ctx: ClientContext): void {
         await storyRuns.answer(request),
       onCancelStoryRun: async runId => await storyRuns.cancel(runId),
       onOpenStoryRuns: (projectId?: string) => { storyRuns.open(projectId) },
-      hooks: { projects: controller, storyRuns },
+      onOpenSpecBundles: (projectId: string | undefined) => { specBundles.open(projectId) },
+      onImportSpecBundle: async (file: File) => await specBundles.importArchive(file),
+      onCreateSpecStories: async (selections: readonly SpecStorySelection[]) => {
+        const result = await specBundles.createStories(selections)
+        // The rows were created through the spec-packet service, so the project
+        // controller never saw them; without this the board keeps drawing the
+        // story list it last read.
+        if (result.ok) await controller.reload()
+        return result
+      },
+      onSelectSpecBundle: async (bundleId: string) => await specBundles.selectBundle(bundleId),
+      onClearSpecBundle: () => { specBundles.clear() },
+      onOpenStorySpec: (bundleId: string | undefined, packetId: string | undefined) => {
+        specBundles.openStory(bundleId, packetId)
+      },
+      onOpenStoryPreview: (runId: string | undefined) => { storyPreviews.open(runId) },
+      onStartStoryPreview: async (runId: string, command: string) =>
+        await storyPreviews.start(runId, command),
+      onStopStoryPreview: async (runId: string) => await storyPreviews.stop(runId),
+      hooks: {
+        projects: controller, storyRuns, storyPreviews, specBundles,
+        storySpec: {
+          getSnapshot: specBundles.getSpecSnapshot,
+          subscribe: specBundles.subscribeSpec,
+        },
+      },
     }),
   }, ProjectsPage))
 }

@@ -47,6 +47,12 @@ export interface ProjectStory {
   readonly repository?: string
   readonly branch?: string
   readonly baseBranch?: string
+  /** The imported bundle this story's requirement came from, absent when a person typed it. */
+  readonly specBundleId?: string
+  /** The stored packet this story realizes, absent when there is none. */
+  readonly specPacketId?: string
+  /** That packet's own `packet_id`, kept for surfaces that show it. */
+  readonly specPacketKey?: string
   readonly createdAt: number
   readonly updatedAt: number
 }
@@ -98,6 +104,12 @@ export interface CreateStoryRequest {
   readonly repository?: string
   readonly branch?: string
   readonly baseBranch?: string
+  /** The imported bundle this requirement came from. */
+  readonly specBundleId?: string
+  /** The stored packet this story realizes. */
+  readonly specPacketId?: string
+  /** That packet's own `packet_id`. */
+  readonly specPacketKey?: string
 }
 
 /** Response payload from creating a story. */

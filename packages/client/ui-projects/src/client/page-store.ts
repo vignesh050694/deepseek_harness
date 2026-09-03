@@ -20,6 +20,8 @@ export type StoryTab =
   | 'reviews'
   | 'terminal'
   | 'diff'
+  | 'preview'
+  | 'spec'
 
 /** Open/closed state of the Cadence surface, active tab, active project, and modals. */
 export interface ProjectsPageState {

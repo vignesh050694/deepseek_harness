@@ -14,6 +14,8 @@ import remoteHostsRemote from '@deepseek-ai/dsh-remote-host/remote'
 import sessionChangesetRemote from '@deepseek-ai/dsh-session-changeset/remote'
 import projectManagementRemote from '@deepseek-ai/dsh-project-management/remote'
 import storyRunRemote from '@deepseek-ai/dsh-story-run/remote'
+import storyPreviewRemote from '@deepseek-ai/dsh-story-preview/remote'
+import specPacketRemote from '@deepseek-ai/dsh-spec-packet/remote'
 import type { TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 
 export type { TypertClientRemote as ClientRemote } from '@deepseek-ai/dsh-typert-protocol'
@@ -30,6 +32,8 @@ export type {} from '@deepseek-ai/dsh-remote-host/remote'
 export type {} from '@deepseek-ai/dsh-session-changeset/remote'
 export type {} from '@deepseek-ai/dsh-project-management/remote'
 export type {} from '@deepseek-ai/dsh-story-run/remote'
+export type {} from '@deepseek-ai/dsh-story-preview/remote'
+export type {} from '@deepseek-ai/dsh-spec-packet/remote'
 // The forwarded-event allowlist's selection seat: without it in the consumer's
 // compilation face `TypertRemoteEvent` is `never` and every `$on` call fails.
 export type { ApiRemoteForwardedEvent } from '../types.ts'
@@ -131,6 +135,8 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       sessionChangesetRemote,
       projectManagementRemote,
       storyRunRemote,
+      storyPreviewRemote,
+      specPacketRemote,
     ]) {
       disposers.push(await ctx.remote.$mount(contribution))
     }

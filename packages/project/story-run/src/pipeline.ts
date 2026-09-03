@@ -29,6 +29,8 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-github'
 import type {} from '@deepseek-ai/dsh-remote-host'
 import type {} from '@deepseek-ai/dsh-project-management'
+// Type-only: resolves the optional ctx.specPackets a packet-backed run reads.
+import type {} from '@deepseek-ai/dsh-spec-packet'
 import type {} from '@deepseek-ai/dsh-tools'
 // Type-only: resolves the optional ctx.agentDefaultModel the route falls back to.
 import type {} from '@deepseek-ai/dsh-agent-default-model'
@@ -50,16 +52,20 @@ import {
   buildReviewPrompt,
   extractJson,
   findingsToFix,
+  openDecisionQuestions,
+  specDigest,
 } from './prompts.ts'
-import type { RepositoryContext, StoryBrief } from './prompts.ts'
+import type { RepositoryContext, SpecBrief, StoryBrief } from './prompts.ts'
 import {
   commitWork,
+  excludeFromGit,
   joinRemote,
   pathSegment,
   provisionCheckout,
   pushBranch,
   readDiff,
   runSandboxCommand,
+  writeRemoteFile,
 } from './sandbox.ts'
 import type { SandboxCommandBudget } from './sandbox.ts'
 import { createSandboxBashTool, installSandboxShell } from './tool.ts'
@@ -74,9 +80,11 @@ import type {
   StoryReview,
   StoryReviewFinding,
   StoryReviewKind,
+  StoryAcceptanceVerdict,
   StoryRun,
   StoryRunEvent,
   StoryRunId,
+  StoryRunSpec,
   StoryRunPhase,
   StoryRunSandbox,
   StoryRunUsage,
@@ -148,6 +156,8 @@ export interface ResolvedStoryRunConfig {
   readonly maxOutputBytes: number
   /** Ceiling on the stored diff; a larger diff is truncated for the record and the reviews. */
   readonly maxDiffBytes: number
+  /** Ceiling on specification text inlined into the clarification request. */
+  readonly maxSpecPromptBytes: number
   /** Ceiling on a run's own activity log; the oldest lines are dropped past it. */
   readonly maxEvents: number
   /** Ceiling on the output tail stored beside one command line. */
@@ -389,6 +399,15 @@ function finishError(finish: FinishReason): Error | undefined {
   }
 }
 
+/**
+ * Directory inside a run's checkout the specification packet is written to.
+ *
+ * Under `.dsh/` rather than at the root so it reads as harness bookkeeping
+ * beside the preview domain's own files, and so one `.git/info/exclude` entry
+ * covers everything this harness puts in a working copy.
+ */
+export const SPEC_DIR = '.dsh/spec'
+
 /** The phase machine for one deployment's runs. */
 export class StoryRunPipeline {
   /**
@@ -531,7 +550,14 @@ export class StoryRunPipeline {
       workBranch,
     }
     await this.note(run.id, 'note', `Checked out ${workBranch} at ${head}`)
-    await this.store.mutate(run.id, current => ({ ...current, sandbox, phase: 'clarifying' }))
+
+    const spec = await this.materializeSpec(run, story, connection, workdir, signal)
+    await this.store.mutate(run.id, current => ({
+      ...current,
+      sandbox,
+      ...spec === undefined ? {} : { spec },
+      phase: 'clarifying',
+    }))
     await this.publishStatus(run, 'clarifying')
   }
 
@@ -547,13 +573,24 @@ export class StoryRunPipeline {
       return
     }
     const story = await this.requireStory(run)
+
+    // A packet states what it does not know, and which of those answers change
+    // the build. On the first round those are asked verbatim instead of asking
+    // a model to guess at questions their author already wrote down.
+    const authored = await this.openDecisionRound(run)
+    if (authored !== undefined) {
+      await this.recordRound(run, authored)
+      return
+    }
+
     const repository = await this.readRepositoryContext(sandbox, signal)
     const prompt = buildClarifyPrompt(
       this.config.clarifyBrief,
-      this.briefOf(story, sandbox),
+      await this.briefOf(run, story, sandbox),
       repository,
       run.clarifications,
       this.config.maxQuestionsPerRound,
+      await this.specTextFor(run),
     )
 
     const questions = await this.askForQuestions(run.id, prompt, signal)
@@ -563,6 +600,16 @@ export class StoryRunPipeline {
       return
     }
 
+    await this.recordRound(run, questions)
+  }
+
+  /**
+   * Open one clarification round and park the run on it.
+   * @param run - the run asking.
+   * @param questions - what to ask, in the order to ask it.
+   * @returns after the round is durable.
+   */
+  private async recordRound(run: StoryRun, questions: readonly StoryQuestion[]): Promise<void> {
     const round: ClarificationRound = {
       round: run.clarifications.length + 1,
       questions,
@@ -574,6 +621,36 @@ export class StoryRunPipeline {
       phase: 'clarifying',
       clarifications: [...current.clarifications, round],
     }))
+  }
+
+  /**
+   * The packet's own unsettled load-bearing decisions, as a first round.
+   *
+   * Only ever the FIRST round: after it, the run has answers and any further
+   * question is about what those answers left open, which is what the model is
+   * for. Returns nothing when there is no packet, when its decisions are all
+   * settled, or when none of the open ones are load-bearing — the packets mark
+   * that precisely because those are buildable either way.
+   *
+   * @param run - the run being clarified.
+   * @returns the questions to ask, or `undefined` to fall through to the model.
+   */
+  private async openDecisionRound(run: StoryRun): Promise<readonly StoryQuestion[] | undefined> {
+    if (run.clarifications.length > 0 || run.spec === undefined) return undefined
+    const service = this.ctx.get('specPackets')
+    const story = await this.requireStory(run)
+    if (service === undefined || story.specBundleId === undefined) return undefined
+    const { packets } = await service.get({ bundleId: story.specBundleId })
+    const packet = packets.find(candidate => candidate.id === run.spec?.packetId)
+    if (packet === undefined) return undefined
+    const questions = openDecisionQuestions(packet.openDecisions, this.config.maxQuestionsPerRound)
+    if (questions.length === 0) return undefined
+    await this.note(
+      run.id,
+      'note',
+      `Packet ${packet.key} leaves ${String(questions.length)} load-bearing decision(s) open; asking its own questions`,
+    )
+    return questions
   }
 
   /**
@@ -675,7 +752,7 @@ export class StoryRunPipeline {
     const sandbox = this.requireCheckout(run)
     const story = await this.requireStory(run)
     await this.note(run.id, 'phase', 'Planning against the checked-out repository')
-    const prompt = buildPlanPrompt(this.config.planBrief, this.briefOf(story, sandbox), run.clarifications)
+    const prompt = buildPlanPrompt(this.config.planBrief, await this.briefOf(run, story, sandbox), run.clarifications)
     let outcome = await this.runAgent(run, sandbox, 'plan', prompt, signal)
     let parsed = planOutputSchema.safeParse(extractJson(outcome.text))
     if (!parsed.success) {
@@ -745,7 +822,7 @@ export class StoryRunPipeline {
     // work it has already accounted for.
     const outstanding = findingsToFix(run.reviews, this.config.fixSeverity, pass - 1)
     const prompt = outstanding.length === 0
-      ? buildCodePrompt(this.config.codeBrief, this.briefOf(story, sandbox), run.clarifications, plan)
+      ? buildCodePrompt(this.config.codeBrief, await this.briefOf(run, story, sandbox), run.clarifications, plan)
       : buildFixPrompt(outstanding)
     await this.note(
       run.id,
@@ -797,7 +874,7 @@ export class StoryRunPipeline {
       throw new StoryRunError('the review phase was reached with no plan', 'STORY_RUN_PHASE_CONFLICT')
     }
     const pass = Math.floor(run.reviews.length / 2) + 1
-    const brief = this.briefOf(story, sandbox)
+    const brief = await this.briefOf(run, story, sandbox)
     const diff = run.diff ?? ''
 
     const produced: StoryReview[] = []
@@ -813,11 +890,18 @@ export class StoryRunPipeline {
       )
       const parsed = reviewOutputSchema.safeParse(extractJson(outcome.text))
       if (parsed.success) {
+        // Kept only for the ids the packet actually declared. A reviewer that
+        // invents a criterion, or renames one, must not be able to add it to
+        // the table the release gate reads.
+        const declared = new Set(brief.spec?.acceptanceIds ?? [])
+        const acceptance = (parsed.data.acceptance ?? [])
+          .filter(verdict => declared.has(verdict.id))
         produced.push({
           kind,
           pass,
           findings: parsed.data.findings.map(finding => normalizeFinding(finding)),
           verdict: parsed.data.verdict,
+          ...acceptance.length === 0 ? {} : { acceptance },
           completedAt: Date.now(),
         })
         continue
@@ -858,6 +942,15 @@ export class StoryRunPipeline {
         verdict: 'changes-requested',
         completedAt: Date.now(),
       })
+    }
+
+    const goldenFailures = goldenSetFailures(run.spec, [...run.reviews, ...produced])
+    if (goldenFailures.length > 0) {
+      await this.note(
+        run.id,
+        'note',
+        `Packet ${run.spec?.packetKey ?? ''} golden criteria not met: ${goldenFailures.join(', ')}`,
+      )
     }
 
     const toFix = findingsToFix(produced, this.config.fixSeverity)
@@ -958,11 +1051,39 @@ export class StoryRunPipeline {
       .map(review => `- ${review.kind === 'adversarial' ? 'Adversarial review' : 'Code review'}, `
         + `pass ${String(review.pass)}: ${review.incomplete ?? ''}`)
     const fixed = run.fixes.flatMap(pass => pass.fixed.map(item => `- ${item.note}`))
+    const spec = run.spec
+    // The packet's own completion condition, answered per criterion. An
+    // unverified id is listed as unverified rather than folded into either
+    // column: whoever merges this is owed the difference between "checked and
+    // fine" and "nobody could check from a diff".
+    const acceptance = spec === undefined
+      ? []
+      : spec.acceptanceIds.map((id) => {
+        const verdict = latestAcceptance(run.reviews, id)
+        const mark = verdict?.status === 'pass' ? 'x' : ' '
+        const label = verdict === undefined
+          ? 'not judged'
+          : `${verdict.status}${verdict.note.length === 0 ? '' : ` — ${verdict.note}`}`
+        const golden = spec.goldenSet.includes(id) ? ' **(golden)**' : ''
+        return `- [${mark}] \`${id}\`${golden} — ${label}`
+      })
+    const unmet = goldenSetFailures(spec, run.reviews)
     return [
       `Opened by Cadence Factory for story “${title}”.`,
       '',
       `Run \`${run.id}\` · plan of ${String(run.plan?.steps.length ?? 0)} step(s) · `
       + `${String(run.reviews.length)} review pass(es).`,
+      ...spec === undefined
+        ? []
+        : [
+          '',
+          `Built from specification packet \`${spec.packetKey}\` — ${spec.title}.`,
+          ...unmet.length === 0
+            ? []
+            : ['', `> **Golden acceptance criteria not met: ${unmet.join(', ')}.** `
+              + "The packet's completion condition is not satisfied by this branch."],
+        ],
+      ...acceptance.length > 0 ? ['', '## Acceptance criteria', ...acceptance] : [],
       ...answers.length > 0 ? ['', '## Decisions taken from the requester', ...answers] : [],
       ...unreviewed.length > 0 ? ['', '## Reviews that did not complete', ...unreviewed] : [],
       ...findings.length > 0 ? ['', '## What the reviews found', ...findings] : [],
@@ -1195,13 +1316,182 @@ export class StoryRunPipeline {
   }
 
   /** The story fields every phase's prompt opens with. */
-  private briefOf(story: ProjectStory, sandbox: StoryRunSandbox): StoryBrief {
+  private async briefOf(
+    run: StoryRun,
+    story: ProjectStory,
+    sandbox: StoryRunSandbox,
+  ): Promise<StoryBrief> {
+    const spec = await this.specBriefOf(run)
     return {
       title: story.title,
       description: story.description ?? '',
       acceptanceCriteria: '',
       repository: sandbox.repository,
       baseBranch: sandbox.baseBranch,
+      ...spec === undefined ? {} : { spec },
+    }
+  }
+
+  /**
+   * The packet brief for one run, rebuilt from the stored packet each phase.
+   *
+   * Rebuilt rather than stored on the run because the digest is a rendering,
+   * and a rendering improved after a run started should reach that run's next
+   * phase. What IS stored on the run is the fact of the packet and the criteria
+   * it declared, so a run whose packet was later deleted stays readable.
+   *
+   * @returns the brief, or `undefined` for a run with no packet or whose
+   * packet has since been deleted.
+   */
+  private async specBriefOf(run: StoryRun): Promise<SpecBrief | undefined> {
+    const recorded = run.spec
+    if (recorded === undefined) return undefined
+    const packets = this.ctx.get('specPackets')
+    if (packets === undefined) return undefined
+    const story = await this.requireStory(run)
+    if (story.specBundleId === undefined) return undefined
+    const { packets: stored } = await packets.get({ bundleId: story.specBundleId })
+    const packet = stored.find(candidate => candidate.id === recorded.packetId)
+    if (packet === undefined) return undefined
+    return {
+      key: packet.key,
+      title: packet.title,
+      digest: specDigest(packet),
+      documents: recorded.paths.map(path => ({
+        role: packet.files.find(file => path.endsWith(`/${file.name}`))?.role ?? 'other',
+        path,
+      })),
+      acceptanceIds: recorded.acceptanceIds,
+      goldenSet: recorded.goldenSet,
+    }
+  }
+
+  /**
+   * The specification documents, as text, for the one phase that cannot read
+   * them off the checkout.
+   *
+   * Clarification is an auxiliary model request with no tools, so a packet's
+   * prose is invisible to it unless it travels in the prompt. Only the
+   * normative documents are inlined — the specification, the scenarios and the
+   * task checklist — because those are what a question could be answered by;
+   * the review, confirmations and technical log are commentary a later phase
+   * reads from the checkout.
+   *
+   * Bounded per document AND in total: a packet is authored prose and nothing
+   * stops one being enormous, while the request that carries it has a finite
+   * window. A truncated document says so in place, so the model treats the tail
+   * as unread rather than absent.
+   *
+   * @param run - the run being clarified.
+   * @returns the concatenated documents, or `''` for a run with no packet.
+   */
+  private async specTextFor(run: StoryRun): Promise<string> {
+    if (run.spec === undefined) return ''
+    const service = this.ctx.get('specPackets')
+    if (service === undefined) return ''
+    try {
+      const { files } = await service.files({
+        packetId: run.spec.packetId,
+        roles: ['spec', 'scenarios', 'task'],
+      })
+      const budget = this.config.maxSpecPromptBytes
+      const parts: string[] = []
+      let spent = 0
+      for (const entry of files) {
+        if (entry.file.binary || spent >= budget) continue
+        const room = budget - spent
+        const body = entry.content.length > room
+          ? `${entry.content.slice(0, room)}\n\n[… truncated at ${String(room)} bytes; `
+            + 'the rest of this document is in the checkout]'
+          : entry.content
+        spent += body.length
+        parts.push(`### ${entry.file.name}\n\n${body}`)
+      }
+      return parts.join('\n\n')
+    } catch {
+      // A packet that cannot be read leaves clarification working from the
+      // digest, which is what it did before this existed. Nothing else can
+      // reach this catch: `files` is the only call in the try.
+      return ''
+    }
+  }
+
+  /**
+   * Write one run's packet documents into its checkout, and keep them out of
+   * the diff.
+   *
+   * The agents get the specification as FILES rather than as prompt text: the
+   * bundle this was built against carries about a megabyte across a hundred
+   * documents, and a phase agent with a shell can read exactly the part it
+   * needs. `.git/info/exclude` keeps them out of the pull request, because the
+   * requirement is not the change.
+   *
+   * A run whose packet cannot be read is NOT failed. The story still names the
+   * work, and a run that builds from the title with a loud note beats a run
+   * that refused because a bundle was deleted.
+   *
+   * @returns what was written, or `undefined` when this story has no packet.
+   */
+  private async materializeSpec(
+    run: StoryRun,
+    story: ProjectStory,
+    connection: SshConnection,
+    workdir: string,
+    signal: AbortSignal,
+  ): Promise<StoryRunSpec | undefined> {
+    const bundleId = story.specBundleId
+    const packetId = story.specPacketId
+    if (bundleId === undefined || packetId === undefined) return undefined
+
+    const service = this.ctx.get('specPackets')
+    if (service === undefined) {
+      await this.note(run.id, 'note', 'this story names a specification packet, but no packet domain is composed')
+      return undefined
+    }
+
+    try {
+      const { packets } = await service.get({ bundleId })
+      const packet = packets.find(candidate => candidate.id === packetId)
+      if (packet === undefined) {
+        await this.note(run.id, 'note', `specification packet ${packetId} is no longer stored; building from the story alone`)
+        return undefined
+      }
+
+      const { files } = await service.files({ packetId })
+      const directory = joinRemote(SPEC_DIR, pathSegment(packet.key, 'packet'))
+      const budget = this.commandBudget(signal)
+      const written: string[] = []
+      for (const entry of files) {
+        const relative = joinRemote(directory, entry.file.name)
+        const base64 = entry.file.binary
+          ? entry.content
+          : Buffer.from(entry.content, 'utf8').toString('base64')
+        await writeRemoteFile(connection, joinRemote(workdir, relative), base64, budget)
+        written.push(relative)
+      }
+      await excludeFromGit(connection, workdir, `/${SPEC_DIR}/`, budget)
+      await this.note(
+        run.id,
+        'note',
+        `Wrote specification packet ${packet.key} (${String(written.length)} documents) to ${directory}`,
+      )
+
+      return {
+        packetId: packet.id,
+        packetKey: packet.key,
+        title: packet.title,
+        directory,
+        paths: written,
+        acceptanceIds: packet.acceptanceIds,
+        goldenSet: packet.goldenSet,
+      }
+    } catch (error) {
+      await this.note(
+        run.id,
+        'error',
+        `could not write the specification packet into the checkout: ${error instanceof Error ? error.message : String(error)}`,
+      )
+      return undefined
     }
   }
 
@@ -1316,6 +1606,48 @@ export class StoryRunPipeline {
   private commandBudget(signal: AbortSignal): SandboxCommandBudget {
     return { maxBytes: this.config.maxOutputBytes, timeoutMs: this.config.commandTimeoutMs, signal }
   }
+}
+
+/**
+ * The newest verdict recorded for one acceptance criterion.
+ *
+ * Newest wins because a later review pass judged a later state of the branch:
+ * a criterion that failed in pass one and passed in pass two is met, and
+ * folding the two would report a defect the fix already closed.
+ *
+ * @param reviews - every completed review of the run, in order.
+ * @param id - the criterion to look up.
+ * @returns its latest verdict, or `undefined` when no review judged it.
+ */
+export function latestAcceptance(
+  reviews: readonly StoryReview[],
+  id: string,
+): StoryAcceptanceVerdict | undefined {
+  let found: StoryAcceptanceVerdict | undefined
+  for (const review of reviews) {
+    const verdict = review.acceptance?.find(candidate => candidate.id === id)
+    if (verdict !== undefined) found = verdict
+  }
+  return found
+}
+
+/**
+ * The packet's blocking criteria that the reviews did not find met.
+ *
+ * `unverified` counts as unmet, and so does a criterion no review judged at
+ * all. The packet nominates its golden set as the evidence a release needs;
+ * treating "nobody checked" as "fine" would turn the gate into decoration.
+ *
+ * @param spec - the packet the run realizes, absent for a run with none.
+ * @param reviews - every completed review of the run.
+ * @returns the unmet golden ids, empty when the set is satisfied or absent.
+ */
+export function goldenSetFailures(
+  spec: StoryRunSpec | undefined,
+  reviews: readonly StoryReview[],
+): readonly string[] {
+  if (spec === undefined || spec.goldenSet.length === 0) return []
+  return spec.goldenSet.filter(id => latestAcceptance(reviews, id)?.status !== 'pass')
 }
 
 /**

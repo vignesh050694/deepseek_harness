@@ -29,6 +29,20 @@ A blocking finding sends the run back to `coding` with the findings as its task,
 
 `clarifying` is the only phase that waits on a person, which is why the machine is re-entrant: `advance()` reads the stored phase and drives forward from it, so a run resumes from its record rather than from a live closure.
 
+## Runs built from a specification packet
+
+A story whose requirement came from `dsh-spec-packet` rather than a person's sentence changes four of these phases. A story with no packet is unaffected — every difference below is behind `run.spec`.
+
+**`provisioning` writes the packet into the checkout.** Its documents land under `.dsh/spec/<packet_key>/` and the directory is added to `.git/info/exclude`, so the agents can read the specification and the pull request still contains only the change. A packet that cannot be read is a note on the run, not a failure: the story still names the work.
+
+**Prompts carry a digest, not the specification.** One real packet's `SPEC.md` is forty kilobytes and its bundle a dozen documents more; inlining that would crowd out the checkout the agent is meant to read. So each phase gets the transactions, guards, protected paths, settled decisions and completion condition — each one line — plus the paths to read the rest at. Where a story also carries a typed description, the packet is stated first and the description is marked an addendum, because a model handed two descriptions of the same work with no ordering will average them.
+
+**`clarifying` asks the packet's own questions.** A packet records what its author did not settle and which of those answers change the build (`load_bearing`). On the first round those are asked verbatim instead of asking a model to invent questions the author already wrote down. Decisions marked not load-bearing are never asked: the packets mark them precisely because they are buildable either way. With no unsettled load-bearing decision, the round is skipped entirely.
+
+**`reviewing` judges each acceptance criterion.** Both reviewers return a verdict per id — `pass`, `fail`, or `unverified` — against the packet's own `scenarios.yaml`, which is in the checkout. `unverified` is a first-class answer for a criterion needing a running system or a person; recording it as a pass would manufacture evidence. Verdicts for ids the packet never declared are discarded, so a reviewer cannot add to the set it is judged by. The newest verdict wins, since a later pass judged a later branch.
+
+The packet's `golden_set` is then the release gate. Its ids must all be `pass`; unjudged and `unverified` both count as unmet, because treating "nobody checked" as "fine" would make the gate decoration. Unmet golden criteria are recorded on the run and stated at the top of the pull request, whose body carries the full criterion-by-criterion table.
+
 ## Configuration
 
 `provider` and `model` are optional and are set together or not at all; a half-stated route fails at load. Omitting both inherits the deployment's default model selection through `ctx.agentDefaultModel`, read live per request so a model chosen on the Models page reaches the next phase without a restart. State both only for a deployment that deliberately runs unattended work on a different route from its conversations. Everything else defaults: `maxClarificationRounds` (2), `maxQuestionsPerRound` (5), `maxCodingPasses` (2), `sandboxRoot` (`/tmp/cadence-runs`), `localScratchRoot` (this machine's temp area), `agentPreset` (`standard`), the committer identity, the five briefs, and the deadline and size budgets.

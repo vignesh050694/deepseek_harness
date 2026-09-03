@@ -125,6 +125,71 @@ export async function requireSandboxCommand(
 }
 
 /**
+ * Write one file into the checkout, content-safe.
+ *
+ * The content travels base64-encoded on stdin and is decoded on the machine,
+ * so a specification document containing quotes, backticks, `$`, or newlines
+ * lands byte-for-byte instead of being re-interpreted by a shell. Interpolating
+ * it into a heredoc would be a command-injection seam pointed at a file the
+ * operator uploaded.
+ *
+ * @param connection - the pooled SSH connection to that machine.
+ * @param path - absolute path on the sandbox to write.
+ * @param contentBase64 - the file's bytes, base64-encoded.
+ * @param budget - capture, deadline, and cancellation for this call.
+ * @returns after the write succeeds.
+ * @throws {@link SandboxCommandError} when the write fails.
+ */
+export async function writeRemoteFile(
+  connection: SshConnection,
+  path: string,
+  contentBase64: string,
+  budget: SandboxCommandBudget,
+): Promise<void> {
+  const quoted = shellQuote(path)
+  await requireSandboxCommand(
+    connection,
+    `mkdir -p "$(dirname ${quoted})" && base64 -d > ${quoted}`,
+    undefined,
+    budget,
+    contentBase64,
+  )
+}
+
+/**
+ * Keep a path out of the run's commits without touching the repository's own
+ * `.gitignore`.
+ *
+ * `.git/info/exclude` is the right seam: it is local to the clone, is never
+ * committed, and so cannot appear in the pull request as a change nobody asked
+ * for. The specification a run was built from belongs in the checkout for the
+ * agents to read and NOT in the diff a person reviews.
+ *
+ * @param connection - the pooled SSH connection to that machine.
+ * @param workdir - absolute path of the checkout.
+ * @param pattern - the path pattern to exclude, checkout-relative.
+ * @param budget - capture, deadline, and cancellation for this call.
+ * @returns after the exclude is in place.
+ */
+export async function excludeFromGit(
+  connection: SshConnection,
+  workdir: string,
+  pattern: string,
+  budget: SandboxCommandBudget,
+): Promise<void> {
+  const dir = shellQuote(workdir)
+  const value = shellQuote(pattern)
+  await runSandboxCommand(
+    connection,
+    `cd ${dir} && mkdir -p .git/info && `
+    + `grep -qxF -- ${value} .git/info/exclude 2>/dev/null || printf '%s
+' ${value} >> .git/info/exclude`,
+    undefined,
+    budget,
+  )
+}
+
+/**
  * The git credential helper the clone authenticates with: it answers from the
  * shell variable the script read off stdin, so the token is never an argument
  * and never reaches `.git/config`.

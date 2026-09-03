@@ -54,6 +54,8 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/client/ui-agent-preset': { kind: 'indirect', reason: 'Browser-side settings row; the preset it selects owns every model-facing effect.' },
   'packages/core/agent-default-model': { kind: 'indirect', reason: 'The service supplies a ModelSelection; request assembly and adapters own the model-visible request.' },
   'packages/preset/agent-presets': { kind: 'indirect', reason: 'The mount installs a preset\'s own plugins, which own every model-facing registration it makes visible.' },
+  'packages/project/spec-packet': { kind: 'none', reason: 'The domain reads and stores authored specification files for an operator to schedule; dsh-story-run owns every model-facing rendering of them.' },
+  'packages/project/story-preview': { kind: 'none', reason: 'The domain launches a dev server for an operator to look at; it registers no prompt, schema, result, or session event, and no agent can reach it.' },
   'packages/remote-host/remote-host': { kind: 'none', reason: 'The domain stores machines and opens SSH connections; the routed bash executor and its tool own every model-facing effect.' },
   'packages/remote-host/bash-remote': { kind: 'indirect', reason: 'The executor backend delegates model rendering to dsh-tool-bash.' },
   'packages/client/ui-remote-host': { kind: 'none', reason: 'Browser-side settings surface and workspace-creation step for remote sandboxes; it registers no prompt, schema, or result.' },

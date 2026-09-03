@@ -1,0 +1,535 @@
+/**
+ * Root-scoped story-preview domain: running a story run's checkout and showing
+ * it to the operator who has to judge it.
+ *
+ * The pipeline ends at a pull request and deliberately never deploys, which
+ * leaves whoever approves the work reading a diff to decide whether a screen
+ * is right. This service closes that gap without widening the pipeline's
+ * authority — it adds no phase, writes nothing into the checkout, and cannot
+ * be reached by an agent. An operator asks for a preview; the repository's own
+ * dev command runs in the checkout the run already owns; one port comes back
+ * over the connection the run already uses.
+ *
+ * Three ownership rules run through the package.
+ *
+ * **The command belongs to a person.** It is the deployment's configuration,
+ * or the operator's own text, or a proposal a person accepted. Detection is
+ * offered through `get` precisely so it can be shown before it is run — this
+ * service never starts something it inferred on its own.
+ *
+ * **Nothing is exposed.** The dev server binds the sandbox's loopback, the
+ * tunnel binds the harness machine's loopback, and the port between them is an
+ * SSH channel. A preview is reachable from a browser on the harness machine
+ * and from nowhere else.
+ *
+ * **A preview is never confused with a result.** It is not recorded on the
+ * run, does not appear in the pull request, and stopping it changes nothing
+ * the run produced.
+ *
+ * @module @deepseek-ai/dsh-story-preview
+ */
+
+import { randomUUID } from 'node:crypto'
+import { Context, Service } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
+import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
+// Type-only: resolves ctx.storageDomain for the service inject.
+import type {} from '@deepseek-ai/dsh-storage-domain'
+// Type-only: resolves the services this domain reads and routes through.
+import type {} from '@deepseek-ai/dsh-story-run'
+import type {} from '@deepseek-ai/dsh-remote-host'
+import type { SshConnection } from '@deepseek-ai/dsh-remote-host'
+import { executionAddress, runSandboxCommand } from '@deepseek-ai/dsh-story-run'
+import type { StoryRunSandbox } from '@deepseek-ai/dsh-story-run/types'
+import { storyPreviewDomainSpec } from './spec.ts'
+import { StoryPreviewError, StoryPreviewId } from './runtime.ts'
+import { checkoutFacts, detectPreviewCommand, renderCommand } from './detect.ts'
+import { launchScript, logScript, stopScript, PREVIEW_LOG } from './script.ts'
+import { LOOPBACK, openTunnel, waitForPort } from './tunnel.ts'
+import type { PreviewTunnel } from './tunnel.ts'
+import type {
+  DetectedPreviewCommand,
+  GetStoryPreviewRequest,
+  GetStoryPreviewResult,
+  StartStoryPreviewRequest,
+  StartStoryPreviewResult,
+  StopStoryPreviewRequest,
+  StopStoryPreviewResult,
+  StoryPreview,
+  StoryPreviewCommandSource,
+} from './types.ts'
+
+export type * from './types.ts'
+export { storyPreviewDomainSpec, storyPreviewSchema } from './spec.ts'
+export { StoryPreviewError, StoryPreviewId } from './runtime.ts'
+export type { StoryPreviewErrorCode } from './runtime.ts'
+export { DEFAULT_PREVIEW_PORT, checkoutFacts, detectPreviewCommand, renderCommand } from './detect.ts'
+export { PREVIEW_DIR, PREVIEW_LOG, PREVIEW_PID, launchScript, livenessScript, logScript, stopScript } from './script.ts'
+export type { LaunchRequest } from './script.ts'
+export { LOOPBACK, openTunnel, probePort, waitForPort } from './tunnel.ts'
+export type { PreviewTunnel } from './tunnel.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    storyPreviews: StoryPreviewService
+  }
+
+  interface Events {
+    /**
+     * One preview session reached a new durable state. Fires after the write
+     * that recorded it resolves, so a listener that reads the session sees the
+     * state the payload names.
+     * @param payload.preview - the session as stored at the moment of the change.
+     * @param payload.reachable - whether this process holds an open tunnel for it.
+     * @mode emit
+     */
+    'story-preview/changed'(payload: {
+      preview: StoryPreview
+      reachable: boolean
+    }): void
+  }
+}
+
+/**
+ * Deployment configuration for story previews.
+ *
+ * `command` and `remotePort` exist so a deployment whose repositories all
+ * start the same way states it once instead of every operator retyping it.
+ * Left unset, each run is detected from its own checkout.
+ */
+export interface Config {
+  /**
+   * The dev command every preview runs, overriding detection. A `{{port}}`
+   * placeholder is substituted with the resolved port.
+   */
+  command?: string
+  /** The loopback port that command binds on the sandbox. */
+  remotePort?: number
+  /** How long to wait for the port to accept a connection before giving up. */
+  readyTimeoutMs?: number
+  /** Pause between readiness probes. */
+  probeIntervalMs?: number
+  /** Deadline for the launch, stop, and log commands themselves. */
+  commandTimeoutMs?: number
+  /** Ceiling on the stored tail of a preview's log. */
+  maxLogBytes?: number
+}
+
+/** Schemastery validator for {@link Config}. */
+export const Config: z<Config> = z.object({
+  command: z.string(),
+  remotePort: z.number().step(1).min(1).max(65_535),
+  readyTimeoutMs: z.number().step(1).min(1000).default(120_000),
+  probeIntervalMs: z.number().step(1).min(100).default(1000),
+  commandTimeoutMs: z.number().step(1).min(1000).default(60_000),
+  maxLogBytes: z.number().step(1).min(256).default(16_384),
+})
+
+/** Cordis plugin name. */
+export const name = 'story-preview'
+
+/** Services required before this domain can serve a request. */
+export const inject = ['storageDomain', 'storyRuns', 'remoteHosts']
+
+/** Freeze one session for a reader outside the domain. */
+function snapshot(preview: StoryPreview): StoryPreview {
+  return Object.freeze({ ...preview })
+}
+
+/** Whether a session is one an operator could still open. */
+function isLive(preview: StoryPreview | undefined): boolean {
+  return preview !== undefined && (preview.state === 'starting' || preview.state === 'ready')
+}
+
+/**
+ * The StoryPreviewService (`ctx.storyPreviews`): the durable session record,
+ * the launch and teardown of a run's dev server, and the tunnel that carries
+ * it to a browser.
+ */
+export class StoryPreviewService extends TypertRemoteService {
+  static inject = ['storageDomain', 'storyRuns', 'remoteHosts']
+  static Config: z<Config> = Config
+
+  private table?: KvTable<string, StoryPreview>
+  /** Live tunnels by run id; never durable, because a socket does not survive a restart. */
+  private readonly tunnels = new Map<string, PreviewTunnel>()
+
+  /**
+   * @param ctx - the host context carrying every injected service.
+   * @param config - the deployment's validated configuration.
+   */
+  constructor(ctx: Context, readonly config: Config = {}) {
+    super(ctx, 'storyPreviews')
+    ctx.effect(() => async () => {
+      // Close the listeners, not the remote processes: teardown here is often a
+      // reload, and killing a dev server an operator is mid-way through reading
+      // would cost more than the socket it saves. `start` reaps any orphan
+      // before it launches.
+      await Promise.all([...this.tunnels.values()].map(tunnel => tunnel.close()))
+      this.tunnels.clear()
+    }, 'story-preview: close tunnels')
+  }
+
+  /** Open and own the story-preview domain, and repair sessions this process cannot own. */
+  protected async [Service.init](): Promise<void> {
+    const domain = await this.ctx.storageDomain.open(storyPreviewDomainSpec)
+    this.ctx.effect(() => async () => {
+      await domain.close()
+    }, 'story-preview.domainClose')
+    this.table = domain.table('sessions')
+    await this.repairStranded()
+  }
+
+  /**
+   * Mark every session this process did not open as stopped.
+   *
+   * A tunnel is a socket in one process: after a restart, a record still
+   * saying `ready` names a URL that answers nothing. The remote process may
+   * genuinely still run, which is why the record is kept rather than deleted —
+   * {@link start} reads its checkout path to reap the orphan before launching
+   * again.
+   */
+  private async repairStranded(): Promise<void> {
+    const table = this.requireTable()
+    for (const preview of [...table.entries()].map(([, row]) => row)) {
+      if (!isLive(preview)) continue
+      await this.record({
+        ...preview,
+        state: 'stopped',
+        stoppedAt: Date.now(),
+        failure: 'the harness restarted while this preview was running',
+      })
+    }
+  }
+
+  private requireTable(): KvTable<string, StoryPreview> {
+    if (this.table === undefined) {
+      throw new Error('story-preview: durable domain is not initialized')
+    }
+    return this.table
+  }
+
+  /**
+   * Store one session and announce it.
+   *
+   * Every writer goes through here so the event fires exactly once per durable
+   * change and never before the write resolved — the same discipline
+   * `story-run` keeps around its phase transitions.
+   *
+   * @param preview - the session to store, keyed by the run it belongs to.
+   * @returns the stored session, frozen for a reader outside the domain.
+   */
+  private async record(preview: StoryPreview): Promise<StoryPreview> {
+    await this.requireTable().put(preview.runId, preview)
+    const frozen = snapshot(preview)
+    this.ctx.emit('story-preview/changed', {
+      preview: frozen,
+      reachable: this.tunnels.has(preview.runId),
+    })
+    return frozen
+  }
+
+  /** The command budget one sandbox call runs under. */
+  private budget(signal?: AbortSignal) {
+    return {
+      maxBytes: this.config.maxLogBytes ?? 16_384,
+      timeoutMs: this.config.commandTimeoutMs ?? 60_000,
+      ...signal === undefined ? {} : { signal },
+    }
+  }
+
+  /** The run's checkout, or a refusal naming what is missing. */
+  private async requireCheckout(runId: string): Promise<StoryRunSandbox> {
+    const { run } = await this.ctx.storyRuns.get({ runId })
+    if (run === undefined) {
+      throw new StoryPreviewError(`no story run "${runId}"`, 'STORY_PREVIEW_RUN_NOT_FOUND')
+    }
+    if (run.sandbox === undefined) {
+      throw new StoryPreviewError(
+        'this run has no checkout yet; a preview needs the repository on the sandbox',
+        'STORY_PREVIEW_NO_CHECKOUT',
+      )
+    }
+    return run.sandbox
+  }
+
+  /** Connect to the machine holding one run's checkout. */
+  private async connect(sandbox: StoryRunSandbox): Promise<SshConnection> {
+    const { connection } = await this.ctx.remoteHosts.connect(
+      executionAddress(sandbox.sandboxId, sandbox.sandboxName, sandbox.workdir),
+    )
+    return connection
+  }
+
+  /**
+   * Read the root listing and `package.json` of a checkout in one round trip.
+   *
+   * Both halves are optional: a repository with no `package.json` is ordinary,
+   * and the detector is written to answer from the listing alone.
+   */
+  private async readFacts(
+    connection: SshConnection,
+    sandbox: StoryRunSandbox,
+    signal?: AbortSignal,
+  ): Promise<DetectedPreviewCommand | undefined> {
+    const marker = '---dsh-preview-split---'
+    const outcome = await runSandboxCommand(
+      connection,
+      `ls -1A; echo '${marker}'; cat package.json 2>/dev/null || true`,
+      sandbox.workdir,
+      this.budget(signal),
+    )
+    if (outcome.exitCode !== 0) return undefined
+    const [listing = '', manifest] = outcome.stdout.split(`${marker}\n`)
+    const entries = listing.split('\n').map(line => line.trim()).filter(line => line.length > 0)
+    return detectPreviewCommand(checkoutFacts(entries, manifest))
+  }
+
+  /** Read the tail of a preview's log, tolerating a checkout that is already gone. */
+  private async readLog(
+    connection: SshConnection,
+    sandbox: StoryRunSandbox,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const outcome = await runSandboxCommand(
+      connection,
+      logScript(sandbox.workdir, this.config.maxLogBytes ?? 16_384),
+      undefined,
+      this.budget(signal),
+    )
+    return outcome.stdout
+  }
+
+  /**
+   * Read one run's preview and what could be started for it.
+   *
+   * The proposal is served beside the session rather than only when there is
+   * none, so a surface can show what a restart would run while the current
+   * preview is still up.
+   *
+   * @param request - the run to read.
+   * @param signal - abandons the checkout inspection.
+   * @returns the session when one exists, and the detected command when the checkout offers one.
+   */
+  @Remote('get')
+  async get(request: GetStoryPreviewRequest, signal?: AbortSignal): Promise<GetStoryPreviewResult> {
+    const preview = this.requireTable().get(request.runId)
+    let proposal: DetectedPreviewCommand | undefined
+    try {
+      const sandbox = await this.requireCheckout(request.runId)
+      const connection = await this.connect(sandbox)
+      proposal = await this.readFacts(connection, sandbox, signal)
+    } catch {
+      // A run with no checkout, or a sandbox that is down, has no proposal to
+      // offer. That is not a failure of this read: the stored session is still
+      // the thing the caller asked for, and hiding it behind an unreachable
+      // machine would lose the record of what once ran.
+      proposal = undefined
+    }
+    return {
+      ...preview === undefined ? {} : { preview: snapshot(preview) },
+      ...proposal === undefined ? {} : { proposal },
+    }
+  }
+
+  /**
+   * Start a preview of one run's checkout.
+   *
+   * Reaps any process left by an earlier session before launching: an orphan
+   * from a harness restart still holds the port, and a second launch would
+   * fail to bind against a server the operator cannot see.
+   *
+   * @param request - the run, and optionally the command and port to use.
+   * @param signal - abandons the launch; the session is recorded as failed.
+   * @returns the session, `ready` with a URL or `failed` with the reason.
+   * @throws {@link StoryPreviewError} when the run has no checkout, nothing to run, or never answers.
+   */
+  @Remote('start')
+  async start(request: StartStoryPreviewRequest, signal?: AbortSignal): Promise<StartStoryPreviewResult> {
+    const table = this.requireTable()
+    const existing = table.get(request.runId)
+    if (isLive(existing) && this.tunnels.has(request.runId)) {
+      throw new StoryPreviewError(
+        'this run already has a running preview; stop it before starting another',
+        'STORY_PREVIEW_ALREADY_RUNNING',
+      )
+    }
+
+    const sandbox = await this.requireCheckout(request.runId)
+    const connection = await this.connect(sandbox)
+
+    const resolved = await this.resolveCommand(request, connection, sandbox, signal)
+    const command = renderCommand(resolved.template, resolved.remotePort)
+
+    // Clear whatever an earlier session left behind, here rather than at
+    // teardown: this is the one moment we know a machine is reachable AND that
+    // nothing is meant to be running.
+    await this.tunnels.get(request.runId)?.close()
+    this.tunnels.delete(request.runId)
+    await runSandboxCommand(connection, stopScript(sandbox.workdir), undefined, this.budget(signal))
+
+    const startedAt = Date.now()
+    const session: StoryPreview = {
+      id: StoryPreviewId(randomUUID()),
+      runId: request.runId,
+      state: 'starting',
+      command,
+      source: resolved.source,
+      remotePort: resolved.remotePort,
+      logPath: `${sandbox.workdir}/${PREVIEW_LOG}`,
+      log: '',
+      startedAt,
+    }
+    await this.record(session)
+
+    const launched = await runSandboxCommand(
+      connection,
+      launchScript({ workdir: sandbox.workdir, command }),
+      undefined,
+      this.budget(signal),
+    )
+    if (launched.exitCode !== 0) {
+      const log = `${launched.stdout}${launched.stderr}`.trim()
+      return { preview: await this.fail(session, 'the preview command did not start', log) }
+    }
+    const pid = Number.parseInt(launched.stdout.trim().split('\n').at(-1) ?? '', 10)
+
+    const ready = await waitForPort(
+      connection,
+      resolved.remotePort,
+      this.config.readyTimeoutMs ?? 120_000,
+      this.config.probeIntervalMs ?? 1000,
+      signal,
+    )
+    if (!ready) {
+      const log = await this.readLog(connection, sandbox, signal)
+      return {
+        preview: await this.fail(
+          { ...session, ...Number.isNaN(pid) ? {} : { pid } },
+          `nothing accepted a connection on 127.0.0.1:${String(resolved.remotePort)} within the deadline`,
+          log,
+        ),
+      }
+    }
+
+    const tunnel = await openTunnel(connection, resolved.remotePort)
+    this.tunnels.set(request.runId, tunnel)
+
+    const settled: StoryPreview = {
+      ...session,
+      ...Number.isNaN(pid) ? {} : { pid },
+      state: 'ready',
+      localPort: tunnel.localPort,
+      url: `http://${LOOPBACK}:${String(tunnel.localPort)}/`,
+      log: await this.readLog(connection, sandbox, signal),
+      readyAt: Date.now(),
+    }
+    return { preview: await this.record(settled) }
+  }
+
+  /**
+   * Decide what to run, and say where the decision came from.
+   *
+   * Configuration outranks detection and the operator outranks both: a person
+   * who typed a command has just told this service the detector is wrong.
+   */
+  private async resolveCommand(
+    request: StartStoryPreviewRequest,
+    connection: SshConnection,
+    sandbox: StoryRunSandbox,
+    signal?: AbortSignal,
+  ): Promise<{ template: string; remotePort: number; source: StoryPreviewCommandSource }> {
+    if (request.command !== undefined && request.command.trim().length > 0) {
+      return {
+        template: request.command.trim(),
+        remotePort: request.remotePort ?? this.config.remotePort ?? 5173,
+        source: 'operator',
+      }
+    }
+    if (this.config.command !== undefined && this.config.command.trim().length > 0) {
+      return {
+        template: this.config.command.trim(),
+        remotePort: request.remotePort ?? this.config.remotePort ?? 5173,
+        source: 'configured',
+      }
+    }
+    const proposal = await this.readFacts(connection, sandbox, signal)
+    if (proposal === undefined) {
+      throw new StoryPreviewError(
+        'nothing in this checkout names a way to run it; supply a command to preview it',
+        'STORY_PREVIEW_NO_COMMAND',
+      )
+    }
+    return {
+      template: proposal.command,
+      remotePort: request.remotePort ?? proposal.remotePort,
+      source: 'detected',
+    }
+  }
+
+  /** Record a session that never became reachable, and say so to the caller. */
+  private async fail(
+    session: StoryPreview,
+    reason: string,
+    log: string,
+  ): Promise<StoryPreview> {
+    const failed: StoryPreview = {
+      ...session,
+      state: 'failed',
+      failure: reason,
+      log,
+      stoppedAt: Date.now(),
+    }
+    return this.record(failed)
+  }
+
+  /**
+   * Stop one run's preview: close the tunnel, then kill the process tree on
+   * the sandbox.
+   *
+   * Tolerant by design — a session whose machine is unreachable is still
+   * recorded as stopped, because the alternative is a record no one can ever
+   * clear and a run that can never be previewed again.
+   *
+   * @param request - the run whose preview to stop.
+   * @param signal - abandons the remote teardown; the session is still recorded as stopped.
+   * @returns the session in its terminal state.
+   * @throws {@link StoryPreviewError} when the run never had a preview.
+   */
+  @Remote('stop')
+  async stop(request: StopStoryPreviewRequest, signal?: AbortSignal): Promise<StopStoryPreviewResult> {
+    const table = this.requireTable()
+    const existing = table.get(request.runId)
+    if (existing === undefined) {
+      throw new StoryPreviewError(
+        `no preview has been started for story run "${request.runId}"`,
+        'STORY_PREVIEW_NOT_RUNNING',
+      )
+    }
+
+    await this.tunnels.get(request.runId)?.close()
+    this.tunnels.delete(request.runId)
+
+    let log = existing.log
+    try {
+      const sandbox = await this.requireCheckout(request.runId)
+      const connection = await this.connect(sandbox)
+      log = await this.readLog(connection, sandbox, signal)
+      await runSandboxCommand(connection, stopScript(sandbox.workdir), undefined, this.budget(signal))
+    } catch {
+      // Deliberately swallowed: see the doc comment. The tunnel is already
+      // closed, so nothing is reachable through this harness either way.
+    }
+
+    const stopped: StoryPreview = {
+      ...existing,
+      state: 'stopped',
+      log,
+      stoppedAt: Date.now(),
+    }
+    return { preview: await this.record(stopped) }
+  }
+}
+
+export default StoryPreviewService

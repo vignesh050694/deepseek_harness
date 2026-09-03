@@ -64,3 +64,66 @@ describe('ProjectService', () => {
     await expect(service.create({ name: '   ' })).rejects.toThrow('project name must be a non-empty string')
   })
 })
+
+describe('story requirements', () => {
+  /** A service with one project, ready to take stories. */
+  async function seeded() {
+    const ctx = new Context()
+    const mockHandle = new MockDomainHandle()
+    ctx.provide('storageDomain', { open: async () => mockHandle })
+    const service = new ProjectService(ctx)
+    await Reflect.get(service, Service.init).call(service)
+    const { project } = await service.create({ name: 'Demo' })
+    return { service, projectId: project.id }
+  }
+
+  it('refuses a story that carries no requirement at all', async () => {
+    const { service, projectId } = await seeded()
+    // Neither a description nor a packet: the pipeline would be left planning
+    // against a title, which is not a requirement.
+    await expect(service.createStory({ projectId, title: 'Do the thing' }))
+      .rejects.toThrow(/needs a requirement/)
+    await expect(service.createStory({ projectId, title: 'Do the thing', description: '   ' }))
+      .rejects.toThrow(/needs a requirement/)
+  })
+
+  it('accepts a typed description as the requirement', async () => {
+    const { service, projectId } = await seeded()
+    const { story } = await service.createStory({
+      projectId, title: 'Rate limiting', description: 'add a token bucket',
+    })
+    expect(story.description).toBe('add a token bucket')
+    expect(story.specPacketId).toBeUndefined()
+  })
+
+  it('accepts a specification packet INSTEAD of a description', async () => {
+    const { service, projectId } = await seeded()
+    const { story } = await service.createStory({
+      projectId,
+      title: 'pcr-builder-01 — PCR builder',
+      specBundleId: 'bundle-1',
+      specPacketId: 'packet-1',
+      specPacketKey: 'pcr-builder-01',
+    })
+    expect(story.description).toBeUndefined()
+    expect(story.specPacketKey).toBe('pcr-builder-01')
+  })
+
+  it('keeps the module and dependency edges a board draws its columns from', async () => {
+    const { service, projectId } = await seeded()
+    const { story } = await service.createStory({
+      projectId,
+      title: 'wi-builder-01',
+      specBundleId: 'b1',
+      specPacketId: 'p2',
+      moduleName: 'process-plan',
+      dependsOn: ['story-1'],
+      baseBranch: 'main',
+    })
+    // Each of these was previously dropped by the durable schema on reload.
+    expect(story.moduleName).toBe('process-plan')
+    expect(story.dependsOn).toEqual(['story-1'])
+    expect(story.dependencyType).toBe('finish_to_start')
+    expect(story.baseBranch).toBe('main')
+  })
+})

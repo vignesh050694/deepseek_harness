@@ -53,8 +53,20 @@ export function ProjectsPage({
   onAnswerClarification,
   onCancelStoryRun,
   onOpenStoryRuns,
+  onOpenStoryPreview,
+  onStartStoryPreview,
+  onStopStoryPreview,
+  onOpenSpecBundles,
+  onImportSpecBundle,
+  onCreateSpecStories,
+  onSelectSpecBundle,
+  onClearSpecBundle,
   useProjects,
   useStoryRuns,
+  useStoryPreviews,
+  useSpecBundles,
+  useStorySpec,
+  onOpenStorySpec,
   t,
 }: ProjectsPageProps) {
   const modalOpen = useStore((s: ProjectsPageState) => s.modalOpen)
@@ -65,6 +77,9 @@ export function ProjectsPage({
   const activeTab = useStore((s: ProjectsPageState) => s.activeTab)
   const view = useProjects(v => v)
   const runView = useStoryRuns(v => v)
+  const previewViews = useStoryPreviews(v => v)
+  const specView = useSpecBundles(v => v)
+  const storySpec = useStorySpec(v => v)
 
   // Seed list on mount
   useEffect(() => {
@@ -77,6 +92,31 @@ export function ProjectsPage({
     if (activeProjectId === null) return
     onOpenStoryRuns(activeProjectId)
   }, [activeProjectId, onOpenStoryRuns])
+
+  // Point the bundle controller at the open project, and clear on the way out:
+  // a preview staged for one project must never offer to schedule into another.
+  useEffect(() => {
+    onOpenSpecBundles(activeProjectId ?? undefined)
+  }, [activeProjectId, onOpenSpecBundles])
+
+  // Point the preview controller at the open story's run. Passing `undefined`
+  // on the way out stops its polling: a preview left starting on a story
+  // nobody is looking at is a timer nobody asked for.
+  const openRunId = activeStoryId === null ? undefined : runView.runs[activeStoryId]?.id
+  useEffect(() => {
+    onOpenStoryPreview(openRunId)
+  }, [openRunId, onOpenStoryPreview])
+
+  // Read the open story's packet. Keyed on the story rather than the project so
+  // a board of sixteen packets never pulls a megabyte of prose to draw cards.
+  const openStory = activeStoryId === null
+    ? undefined
+    : view.projects.flatMap((p: Project) => p.stories ?? []).find(s => s.id === activeStoryId)
+  const openBundleId = openStory?.specBundleId
+  const openPacketId = openStory?.specPacketId
+  useEffect(() => {
+    onOpenStorySpec(openBundleId, openPacketId)
+  }, [openBundleId, openPacketId, onOpenStorySpec])
 
   // Route other Cadence Factory sections
   if (activeTab === 'agents') {
@@ -113,6 +153,9 @@ export function ProjectsPage({
 
   // If a story within the active project is selected, render the full Story Execution Workspace
   const activeStory = (activeProject?.stories ?? []).find(s => s.id === activeStoryId)
+  const activeRunPreview = activeStory === undefined
+    ? { busy: false }
+    : previewViews[runView.runs[activeStory.id]?.id ?? ''] ?? { busy: false }
   if (activeProject !== undefined && activeStory !== undefined) {
     return (
       <StoryWorkspace
@@ -124,6 +167,24 @@ export function ProjectsPage({
         onBack={() => { actions.selectStory(null) }}
         onStartRun={async () => await onStartStoryRun(activeProject.id, activeStory.id)}
         onCancelRun={async runId => await onCancelStoryRun(runId)}
+        preview={activeRunPreview.preview}
+        previewProposal={activeRunPreview.proposal}
+        previewBusy={activeRunPreview.busy}
+        onStartPreview={async (command) => {
+          const run = runView.runs[activeStory.id]
+          if (run === undefined) {
+            return { ok: false, error: { code: 'NO_RUN', message: 'This story has no run to preview' } }
+          }
+          return await onStartStoryPreview(run.id, command)
+        }}
+        spec={storySpec}
+        onStopPreview={async () => {
+          const run = runView.runs[activeStory.id]
+          if (run === undefined) {
+            return { ok: false, error: { code: 'NO_RUN', message: 'This story has no run to preview' } }
+          }
+          return await onStopStoryPreview(run.id)
+        }}
         onAnswer={async (round, answers) => {
           const run = runView.runs[activeStory.id]
           if (run === undefined) {
@@ -149,6 +210,11 @@ export function ProjectsPage({
         onDeleteStory={onDeleteStory}
         onGithubBranches={onGithubBranches}
         runs={runView.runs}
+        specView={specView}
+        onImportSpec={onImportSpecBundle}
+        onCreateSpecStories={onCreateSpecStories}
+        onSelectSpec={onSelectSpecBundle}
+        onClearSpec={onClearSpecBundle}
         onStartRun={async storyId => await onStartStoryRun(activeProject.id, storyId)}
         t={t}
       />

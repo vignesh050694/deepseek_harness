@@ -166,6 +166,30 @@ export interface StoryReviewFinding {
   readonly summary: string
   /** The reasoning and the concrete failure it predicts. */
   readonly detail: string
+  /**
+   * The acceptance criterion this finding falsifies, absent when the finding
+   * is about something the packet never specified. Present only for a run
+   * built from a specification packet.
+   */
+  readonly acceptanceId?: string
+}
+
+/**
+ * Whether one acceptance criterion is met by the change under review.
+ *
+ * `unverified` is a first-class answer and not a euphemism for failure: a
+ * criterion the reviewer could not judge from the diff — one that needs a
+ * running system, a delayed field observation, or a person — is honestly
+ * unjudged, and recording it as a pass would manufacture evidence while
+ * recording it as a fail would manufacture a defect.
+ */
+export interface StoryAcceptanceVerdict {
+  /** The criterion id, as the packet declared it. */
+  readonly id: string
+  /** What the reviewer concluded. */
+  readonly status: 'pass' | 'fail' | 'unverified'
+  /** Why, in the reviewer's own words. */
+  readonly note: string
 }
 
 /**
@@ -258,8 +282,39 @@ export interface StoryReview {
    * a fabricated finding for a fix pass to chase.
    */
   readonly incomplete?: string
+  /**
+   * One verdict per acceptance criterion the packet declared, absent for a run
+   * with no packet behind it. Judged per criterion rather than folded into the
+   * overall verdict because `done_when: all AC ids green` is the packet's own
+   * completion condition, and a reader owes the operator which ones are not.
+   */
+  readonly acceptance?: readonly StoryAcceptanceVerdict[]
   /** Epoch milliseconds the review was recorded. */
   readonly completedAt: number
+}
+
+/**
+ * The specification packet a run was built from, as the run records it.
+ *
+ * Stored on the run rather than read from the story on demand: a packet can be
+ * deleted, and a finished run must stay readable — including which criteria it
+ * was judged against and where its documents were put in the checkout.
+ */
+export interface StoryRunSpec {
+  /** The stored packet this run realizes. */
+  readonly packetId: string
+  /** That packet's own `packet_id`. */
+  readonly packetKey: string
+  /** The packet title. */
+  readonly title: string
+  /** Directory inside the checkout the documents were written to. */
+  readonly directory: string
+  /** Checkout-relative paths of the documents, in the order they were written. */
+  readonly paths: readonly string[]
+  /** Every acceptance criterion the packet declared. */
+  readonly acceptanceIds: readonly string[]
+  /** The subset a reviewer must treat as blocking. */
+  readonly goldenSet: readonly string[]
 }
 
 /**
@@ -343,6 +398,8 @@ export interface StoryRun {
   readonly sandbox?: StoryRunSandbox
   /** Every clarification exchange so far, in order. */
   readonly clarifications: readonly ClarificationRound[]
+  /** The specification packet this run realizes, absent when a person typed the requirement. */
+  readonly spec?: StoryRunSpec
   /** The plan, absent until the planning phase completes. */
   readonly plan?: StoryPlan
   /** Every completed review, in order. */

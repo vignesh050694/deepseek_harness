@@ -23,12 +23,22 @@ export const projectRepositorySchema = z.object({
 export const projectStorySchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
+  // Module grouping and dependency edges are what a board renders columns and
+  // arrows from; omitting them here silently stripped both on every reload.
+  moduleId: z.string().optional(),
+  moduleName: z.string().optional(),
+  dependsOn: z.array(z.string()).optional(),
+  dependencyType: z.enum(['finish_to_start', 'start_to_start', 'finish_to_finish']).optional(),
   title: z.string().min(1),
   description: z.string().optional(),
   priority: z.enum(['high', 'medium', 'low']).default('medium'),
   status: z.enum(['backlog', 'planning', 'coding', 'testing', 'deploying', 'done']).default('backlog'),
   repository: z.string().optional(),
   branch: z.string().optional(),
+  baseBranch: z.string().optional(),
+  specBundleId: z.string().optional(),
+  specPacketId: z.string().optional(),
+  specPacketKey: z.string().optional(),
   createdAt: nonNegativeSafeInteger,
   updatedAt: nonNegativeSafeInteger,
 }) as unknown as z.ZodType<ProjectStory>

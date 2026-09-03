@@ -68,24 +68,29 @@ import type {
 export type * from './types.ts'
 export {
   clarificationOutputSchema, planOutputSchema, reviewOutputSchema,
-  storyRunDomainSpec, storyRunListSchema, storyRunSchema,
+  storyAcceptanceVerdictSchema, storyRunDomainSpec, storyRunListSchema,
+  storyRunSchema, storyRunSpecSchema,
 } from './spec.ts'
 export { StoryRunError, StoryRunId } from './runtime.ts'
 export type { StoryRunErrorCode } from './runtime.ts'
 export {
   DEFAULT_ADVERSARIAL_BRIEF, DEFAULT_CLARIFY_BRIEF, DEFAULT_CODE_BRIEF,
-  DEFAULT_PLAN_BRIEF, DEFAULT_REVIEW_BRIEF, buildClarifyPrompt,
+  DEFAULT_PLAN_BRIEF, DEFAULT_REVIEW_BRIEF, REVIEW_ACCEPTANCE_CONTRACT,
+  acceptanceBlock, buildClarifyPrompt,
   buildCodePrompt, buildFixPrompt, buildPlanPrompt, buildReviewPrompt,
-  extractJson, findingsToFix, renderClarifications,
+  extractJson, findingsToFix, openDecisionQuestions, renderClarifications, specDigest,
 } from './prompts.ts'
-export type { RepositoryContext, StoryBrief } from './prompts.ts'
+export type { RepositoryContext, SpecBrief, SpecDigestSource, StoryBrief } from './prompts.ts'
 export {
-  SandboxCommandError, commitWork, executionAddress, joinRemote, parentOf,
+  SandboxCommandError, commitWork, excludeFromGit, executionAddress, joinRemote, parentOf,
   pathSegment, provisionCheckout, provisionScript, readDiff, removeCheckout,
-  requireSandboxCommand, runSandboxCommand,
+  requireSandboxCommand, runSandboxCommand, writeRemoteFile,
 } from './sandbox.ts'
 export type { ProvisionRequest, SandboxCommandBudget, SandboxCommandOutcome } from './sandbox.ts'
-export { StoryRunPipeline, normalizeFinding, normalizeQuestion, storyStatusFor, validateAnswers } from './pipeline.ts'
+export {
+  SPEC_DIR, StoryRunPipeline, goldenSetFailures, latestAcceptance, normalizeFinding,
+  normalizeQuestion, storyStatusFor, validateAnswers,
+} from './pipeline.ts'
 export { SANDBOX_BASH_NAME, createSandboxBashTool, installSandboxShell } from './tool.ts'
 export type { SandboxToolBudget } from './tool.ts'
 export type { PipelineDeps, ResolvedStoryRunConfig, StoryRunStore } from './pipeline.ts'
@@ -199,6 +204,16 @@ export interface Config {
   maxOutputBytes?: number
   /** Ceiling on the stored diff. */
   maxDiffBytes?: number
+  /**
+   * Ceiling on the specification text inlined into the clarification request.
+   *
+   * Clarification is the one phase with no tools, so a packet's prose reaches
+   * it only through the prompt; every later phase reads the same documents off
+   * the checkout instead. Stated rather than fixed because it trades a request's
+   * window against how much of an authored specification the questions are
+   * allowed to be informed by, and both sides of that vary by deployment.
+   */
+  maxSpecPromptBytes?: number
   /** Ceiling on a run's own activity log. */
   maxEvents?: number
   /** Ceiling on the output tail stored beside one command line. */
@@ -252,6 +267,7 @@ export const Config: z<Config> = z.object({
   agentTimeoutMs: z.number().step(1).min(1000).default(2_700_000),
   maxOutputBytes: z.number().step(1).min(1024).default(262_144),
   maxDiffBytes: z.number().step(1).min(1024).default(262_144),
+  maxSpecPromptBytes: z.number().step(1).min(1024).default(196_608),
   maxEvents: z.number().step(1).min(1).default(500),
   maxCommandOutputBytes: z.number().step(1).min(0).default(4096),
   modelPricing: z.dict(z.object({
@@ -692,6 +708,7 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
     agentTimeoutMs: config.agentTimeoutMs ?? 2_700_000,
     maxOutputBytes: config.maxOutputBytes ?? 262_144,
     maxDiffBytes: config.maxDiffBytes ?? 262_144,
+    maxSpecPromptBytes: config.maxSpecPromptBytes ?? 196_608,
     maxEvents: config.maxEvents ?? 500,
     maxCommandOutputBytes: config.maxCommandOutputBytes ?? 4096,
     modelPricing: config.modelPricing ?? {},

@@ -188,6 +188,9 @@ export function CreateStoryModal({
     }
   }
 
+  // A story needs a requirement, and this form can only supply the typed kind:
+  // the packet-backed path creates its stories through the import dialog, which
+  // supplies the packet instead. The host enforces the same rule for both.
   const canSubmit = !submitting && title.trim().length > 0 && description.trim().length > 0
   const finalBranchName = customBranch.trim() || generateBranchSlug(storyCode, title)
 

@@ -903,6 +903,12 @@ importers:
       '@deepseek-ai/dsh-settings':
         specifier: workspace:^
         version: link:../../settings/settings
+      '@deepseek-ai/dsh-spec-packet':
+        specifier: workspace:^
+        version: link:../../project/spec-packet
+      '@deepseek-ai/dsh-story-preview':
+        specifier: workspace:^
+        version: link:../../project/story-preview
       '@deepseek-ai/dsh-story-run':
         specifier: workspace:^
         version: link:../../project/story-run
@@ -1486,6 +1492,9 @@ importers:
       '@deepseek-ai/dsh-session-stats':
         specifier: workspace:^
         version: link:../../session/session-stats
+      '@deepseek-ai/dsh-spec-packet':
+        specifier: workspace:^
+        version: link:../../project/spec-packet
       '@deepseek-ai/dsh-storage':
         specifier: workspace:^
         version: link:../../storage/storage
@@ -1498,6 +1507,9 @@ importers:
       '@deepseek-ai/dsh-storage-postgres':
         specifier: workspace:^
         version: link:../../storage/storage-postgres
+      '@deepseek-ai/dsh-story-preview':
+        specifier: workspace:^
+        version: link:../../project/story-preview
       '@deepseek-ai/dsh-story-run':
         specifier: workspace:^
         version: link:../../project/story-run
@@ -2564,6 +2576,12 @@ importers:
       '@deepseek-ai/dsh-project-management':
         specifier: workspace:^
         version: link:../../project/project-management
+      '@deepseek-ai/dsh-spec-packet':
+        specifier: workspace:^
+        version: link:../../project/spec-packet
+      '@deepseek-ai/dsh-story-preview':
+        specifier: workspace:^
+        version: link:../../project/story-preview
       '@deepseek-ai/dsh-story-run':
         specifier: workspace:^
         version: link:../../project/story-run
@@ -6169,6 +6187,89 @@ importers:
         specifier: workspace:^
         version: link:../../typert/protocol
 
+  packages/project/spec-packet:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      fflate:
+        specifier: ^0.8.2
+        version: 0.8.3
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.0
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
+      '@deepseek-ai/dsh-project-management':
+        specifier: workspace:^
+        version: link:../project-management
+      '@deepseek-ai/dsh-storage':
+        specifier: workspace:^
+        version: link:../../storage/storage
+      '@deepseek-ai/dsh-storage-domain':
+        specifier: workspace:^
+        version: link:../../storage/storage-domain
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../typert/protocol
+
+  packages/project/story-preview:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
+      '@deepseek-ai/dsh-project-management':
+        specifier: workspace:^
+        version: link:../project-management
+      '@deepseek-ai/dsh-remote-host':
+        specifier: workspace:^
+        version: link:../../remote-host/remote-host
+      '@deepseek-ai/dsh-storage':
+        specifier: workspace:^
+        version: link:../../storage/storage
+      '@deepseek-ai/dsh-storage-domain':
+        specifier: workspace:^
+        version: link:../../storage/storage-domain
+      '@deepseek-ai/dsh-story-run':
+        specifier: workspace:^
+        version: link:../story-run
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:^
+        version: link:../../typert/protocol
+      '@types/ssh2':
+        specifier: ^1.15.5
+        version: 1.15.5
+
   packages/project/story-run:
     dependencies:
       '@deepseek-ai/schemastery':
@@ -6208,6 +6309,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:^
         version: link:../../core/session
+      '@deepseek-ai/dsh-spec-packet':
+        specifier: workspace:^
+        version: link:../spec-packet
       '@deepseek-ai/dsh-storage':
         specifier: workspace:^
         version: link:../../storage/storage

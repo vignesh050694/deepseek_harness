@@ -23,9 +23,14 @@ import type {
 } from '@deepseek-ai/dsh-project-management/client'
 import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
 import { isAwaitingAnswers } from './story-run-controller.ts'
-import type { AddStoryResult, RemoveStoryResult, StoryRunActionResult } from './slots.ts'
+import type {
+  AddStoryResult, RemoveStoryResult, SpecPacketActionResult, StoryRunActionResult,
+} from './slots.ts'
+import type { SpecStorySelection } from '@deepseek-ai/dsh-spec-packet/client'
+import type { SpecBundleView } from './spec-packet-controller.ts'
 import type { ProjectsKey } from './locales.ts'
 import { CreateStoryModal } from './CreateStoryModal.tsx'
+import { SpecImportModal } from './SpecImportModal.tsx'
 import css from './ProjectStoryBoard.module.css'
 
 export interface ProjectStoryBoardProps {
@@ -42,6 +47,16 @@ export interface ProjectStoryBoardProps {
   runs: Readonly<Record<string, StoryRun>>
   /** Starts a run for one story. */
   onStartRun: (storyId: string) => Promise<StoryRunActionResult>
+  /** What has been imported into this project so far. */
+  specView: SpecBundleView
+  /** Reads one specification archive and stages what it holds. */
+  onImportSpec: (file: File) => Promise<SpecPacketActionResult>
+  /** Schedules the selected packets as stories. */
+  onCreateSpecStories: (selections: readonly SpecStorySelection[]) => Promise<SpecPacketActionResult>
+  /** Stages a bundle imported earlier. */
+  onSelectSpec: (bundleId: string) => Promise<SpecPacketActionResult>
+  /** Discards the staged bundle. */
+  onClearSpec: () => void
   t: (key: ProjectsKey, params?: Record<string, string | number>) => string
 }
 
@@ -116,6 +131,11 @@ export function ProjectStoryBoard({
   onGithubBranches,
   runs,
   onStartRun,
+  specView,
+  onImportSpec,
+  onCreateSpecStories,
+  onSelectSpec,
+  onClearSpec,
   t,
 }: ProjectStoryBoardProps) {
   const stories = project.stories ?? []
@@ -279,6 +299,8 @@ export function ProjectStoryBoard({
     return map
   }, [filteredStories])
 
+  const [specOpen, setSpecOpen] = useState(false)
+
   const handleDelete = async (storyId: string) => {
     await onDeleteStory({
       projectId: project.id,
@@ -314,6 +336,14 @@ export function ProjectStoryBoard({
         </div>
 
         <div className={css.headerRight}>
+          <button
+            type="button"
+            className={css.addStoryBtn}
+            onClick={() => { setSpecOpen(true) }}
+          >
+            <IconPlusOutline16 size={14} />
+            <span>Import spec bundle</span>
+          </button>
           <button type="button" className={css.addStoryBtn} onClick={onOpenModal}>
             <IconPlusOutline16 size={14} />
             <span>{t('board.addStory')}</span>
@@ -554,6 +584,18 @@ export function ProjectStoryBoard({
         onCreateStory={onCreateStory}
         onGithubBranches={onGithubBranches}
         t={t}
+      />
+
+      {/* Specification bundle import */}
+      <SpecImportModal
+        open={specOpen}
+        project={project}
+        view={specView}
+        onClose={() => { setSpecOpen(false) }}
+        onImport={onImportSpec}
+        onCreate={onCreateSpecStories}
+        onSelect={onSelectSpec}
+        onClear={onClearSpec}
       />
     </div>
   )

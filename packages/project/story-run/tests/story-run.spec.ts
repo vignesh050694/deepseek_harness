@@ -7,17 +7,25 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { StoryRunService } from '../src/index.ts'
+import { storyRunSchema } from '../src/spec.ts'
 import { StoryRunError } from '../src/runtime.ts'
 import {
   buildFixPrompt,
+  buildPlanPrompt,
+  buildReviewPrompt,
   extractJson,
   findingsToFix,
+  openDecisionQuestions,
   renderClarifications,
+  specDigest,
 } from '../src/prompts.ts'
 import { joinRemote, parentOf, pathSegment, provisionScript } from '../src/sandbox.ts'
 import { SANDBOX_BASH_NAME, createSandboxBashTool } from '../src/tool.ts'
-import { normalizeFinding, normalizeQuestion, storyStatusFor, turnFailure, validateAnswers } from '../src/pipeline.ts'
-import type { ClarificationRound, StoryRunListValue } from '../src/types.ts'
+import {
+  goldenSetFailures, latestAcceptance, normalizeFinding, normalizeQuestion,
+  storyStatusFor, turnFailure, validateAnswers,
+} from '../src/pipeline.ts'
+import type { ClarificationRound, StoryReview, StoryRunListValue } from '../src/types.ts'
 
 class MockDomainHandle {
   private state: StoryRunListValue = { runs: [] }
@@ -591,5 +599,248 @@ describe('what usage is priced at', () => {
     const instance = await priced({}, 'stealth/ox-alpha', {})
     const { pricing } = await instance.pricing()
     expect(pricing['stealth/ox-alpha']).toBeUndefined()
+  })
+})
+
+/* ------------------------------------------------- specification packets */
+
+describe('a run whose clone never happened', () => {
+  /** Exactly what `start` writes before provisioning has created anything. */
+  const unprovisioned = {
+    id: 'r9', projectId: 'p1', storyId: 's1', phase: 'failed' as const,
+    sandbox: {
+      sandboxId: 'rh-1', sandboxName: 'build-box',
+      workdir: '', repository: 'acme/erp', remoteUrl: '', baseBranch: 'main', workBranch: '',
+    },
+    clarifications: [], reviews: [], fixes: [], usage: [], events: [], sessions: {},
+    startedAt: 1, updatedAt: 2,
+  }
+
+  it('still loads, because the whole run list is parsed as one document', () => {
+    // The failure this guards: `start` stamps the machine immediately and the
+    // checkout's own facts only at provisioning, so a run that failed before
+    // its clone carries empty strings. Requiring them non-empty made ONE such
+    // run refuse the domain — and with it the entire harness — at boot.
+    const parsed = storyRunSchema.parse(unprovisioned) as { sandbox: { workdir: string } }
+    expect(parsed.sandbox.workdir).toBe('')
+  })
+
+  it('keeps the machine that refused the clone, which is why the stub is written at all', () => {
+    const parsed = storyRunSchema.parse(unprovisioned) as {
+      sandbox: { sandboxName: string; repository: string }
+    }
+    expect(parsed.sandbox.sandboxName).toBe('build-box')
+    expect(parsed.sandbox.repository).toBe('acme/erp')
+  })
+
+  it('still refuses a record naming no machine at all', () => {
+    expect(() => storyRunSchema.parse({
+      ...unprovisioned,
+      sandbox: { ...unprovisioned.sandbox, sandboxId: '' },
+    })).toThrow()
+  })
+})
+
+describe('specDigest', () => {
+  const packet = {
+    key: 'pcr-builder-01',
+    title: 'PCR builder',
+    status: 'draft',
+    shape: 'artifact-generator',
+    riskTier: 'high',
+    transactions: [
+      { id: 'T-1', name: 'open-or-create', endpoints: ['GET /builder/part/{n}'], ac: ['AC-OPEN-01'] },
+    ],
+    guards: [
+      { id: 'G-PCB-01', mode: 'hard', on: ['T-1'], rule: 'one PCR per part' },
+      { id: 'G-PP-04', mode: 'warn', on: ['T-6'], rule: 'releaser must not be the author' },
+    ],
+    stateMachines: [
+      { entity: 'document_lifecycle', states: ['draft', 'in_review', 'released'], terminal: ['released'] },
+    ],
+    screens: ['pcr-builder'],
+    protectedPaths: ['builder/migrations/'],
+    openDecisions: [
+      { id: 'OD-1', decision: 'which migration binds release', loadBearing: false, ruling: 'a new column' },
+      { id: 'OD-2', decision: 'where the queue lives', loadBearing: true },
+    ],
+    doneWhen: 'all AC ids green',
+  }
+
+  it('gives transactions and guards in full, because they are the contract', () => {
+    const digest = specDigest(packet)
+    expect(digest).toContain('T-1 open-or-create — GET /builder/part/{n}  [AC-OPEN-01]')
+    expect(digest).toContain('G-PCB-01 (hard on T-1): one PCR per part')
+    expect(digest).toContain('G-PP-04 (warn on T-6)')
+  })
+
+  it('names protected paths so the coding agent knows what not to touch', () => {
+    expect(specDigest(packet)).toContain('builder/migrations/')
+  })
+
+  it('carries a settled decision as settled, and never repeats an unsettled one as guidance', () => {
+    const digest = specDigest(packet)
+    expect(digest).toContain('OD-1: which migration binds release → a new column')
+    expect(digest).not.toContain('OD-2')
+  })
+
+  it('states the packet own completion condition', () => {
+    expect(specDigest(packet)).toContain('all AC ids green')
+  })
+
+  it('states the declared lifecycle, so no phase invents a state name', () => {
+    const digest = specDigest(packet)
+    expect(digest).toContain('document_lifecycle: draft | in_review | released')
+    expect(digest).toContain('terminal: released')
+    // Blunt on purpose: the failure this prevents is an agent answering
+    // "completed" where the packet said "done", which then fails every guard.
+    expect(digest).toContain('never invent or rename one')
+  })
+
+  it('omits every section a packet did not fill in', () => {
+    const bare = specDigest({
+      key: 'k', title: 't', transactions: [], guards: [], stateMachines: [], screens: [],
+      protectedPaths: [], openDecisions: [],
+    })
+    expect(bare).toBe('')
+  })
+})
+
+describe('openDecisionQuestions', () => {
+  const decisions = [
+    { id: 'OD-1', decision: 'settled already', loadBearing: true, ruling: 'do it this way' },
+    { id: 'OD-2', decision: 'genuinely open and load-bearing', loadBearing: true },
+    { id: 'OD-3', decision: 'open but not load-bearing', loadBearing: false },
+  ]
+
+  it('asks only the open, load-bearing decisions', () => {
+    const questions = openDecisionQuestions(decisions, 5)
+    expect(questions.map(question => question.id)).toEqual(['OD-2'])
+    expect(questions[0]?.prompt).toBe('genuinely open and load-bearing')
+  })
+
+  it('asks as free text, because a ruling is not a menu', () => {
+    const [question] = openDecisionQuestions(decisions, 5)
+    expect(question?.control.kind).toBe('text')
+    expect(question?.allowCustom).toBe(false)
+  })
+
+  it('respects the round ceiling', () => {
+    const many = Array.from({ length: 9 }, (_, index) => ({
+      id: `OD-${String(index)}`, decision: 'open', loadBearing: true,
+    }))
+    expect(openDecisionQuestions(many, 3)).toHaveLength(3)
+  })
+
+  it('asks nothing when the packet settled everything that matters', () => {
+    expect(openDecisionQuestions([decisions[0] as never, decisions[2] as never], 5)).toEqual([])
+  })
+})
+
+describe('acceptance gating', () => {
+  const spec = {
+    packetId: 'p1',
+    packetKey: 'pcr-builder-01',
+    title: 'PCR builder',
+    directory: '.dsh/spec/pcr-builder-01',
+    paths: ['.dsh/spec/pcr-builder-01/SPEC.md'],
+    acceptanceIds: ['AC-1', 'AC-2', 'AC-3'],
+    goldenSet: ['AC-1', 'AC-2'],
+  }
+
+  const review = (
+    pass: number,
+    acceptance: readonly { id: string; status: 'pass' | 'fail' | 'unverified'; note: string }[],
+  ): StoryReview => ({
+    kind: 'code-review', pass, findings: [], verdict: 'approved', acceptance, completedAt: pass,
+  })
+
+  it('takes the newest verdict, because a later pass judged a later branch', () => {
+    const reviews = [
+      review(1, [{ id: 'AC-1', status: 'fail', note: 'missing' }]),
+      review(2, [{ id: 'AC-1', status: 'pass', note: 'fixed' }]),
+    ]
+    expect(latestAcceptance(reviews, 'AC-1')?.status).toBe('pass')
+    expect(latestAcceptance(reviews, 'AC-9')).toBeUndefined()
+  })
+
+  it('treats an unjudged golden criterion as unmet, not as fine', () => {
+    const reviews = [review(1, [{ id: 'AC-1', status: 'pass', note: '' }])]
+    expect(goldenSetFailures(spec, reviews)).toEqual(['AC-2'])
+  })
+
+  it('treats an unverified criterion as unmet, because nobody could check it', () => {
+    const reviews = [review(1, [
+      { id: 'AC-1', status: 'pass', note: '' },
+      { id: 'AC-2', status: 'unverified', note: 'needs a running system' },
+    ])]
+    expect(goldenSetFailures(spec, reviews)).toEqual(['AC-2'])
+  })
+
+  it('is satisfied only when every golden id passes', () => {
+    const reviews = [review(1, [
+      { id: 'AC-1', status: 'pass', note: '' },
+      { id: 'AC-2', status: 'pass', note: '' },
+      { id: 'AC-3', status: 'fail', note: 'not golden, does not block' },
+    ])]
+    expect(goldenSetFailures(spec, reviews)).toEqual([])
+  })
+
+  it('gates nothing for a run with no packet or no golden set', () => {
+    expect(goldenSetFailures(undefined, [])).toEqual([])
+    expect(goldenSetFailures({ ...spec, goldenSet: [] }, [])).toEqual([])
+  })
+})
+
+describe('a packet-backed prompt', () => {
+  const brief = {
+    title: 'Build the PCR builder',
+    description: 'also please use tabs',
+    acceptanceCriteria: '',
+    repository: 'acme/erp',
+    baseBranch: 'main',
+    spec: {
+      key: 'pcr-builder-01',
+      title: 'PCR builder',
+      digest: '### Transactions\n- T-1 open',
+      documents: [
+        { role: 'spec', path: '.dsh/spec/pcr-builder-01/SPEC.md' },
+        { role: 'scenarios', path: '.dsh/spec/pcr-builder-01/scenarios.yaml' },
+      ],
+      acceptanceIds: ['AC-1', 'AC-2'],
+      goldenSet: ['AC-1'],
+    },
+  }
+
+  it('points the agent at the files rather than inlining the specification', () => {
+    const prompt = buildPlanPrompt('brief', brief, [])
+    expect(prompt).toContain('.dsh/spec/pcr-builder-01/SPEC.md')
+    expect(prompt).toContain('IN THIS WORKING COPY')
+    expect(prompt).toContain('### Transactions')
+  })
+
+  it('subordinates the story description to the packet instead of averaging them', () => {
+    const prompt = buildPlanPrompt('brief', brief, [])
+    expect(prompt).toContain('also please use tabs')
+    expect(prompt).toContain('ADDENDUM to the packet')
+    expect(prompt.indexOf('specification packet pcr-builder-01'))
+      .toBeLessThan(prompt.indexOf('also please use tabs'))
+  })
+
+  it('asks a review for a verdict per criterion, marking which ones block', () => {
+    const plan = { summary: 's', steps: [], markdown: '', producedAt: 0 }
+    const prompt = buildReviewPrompt('brief', brief, plan, 'diff')
+    expect(prompt).toContain('- AC-1   [GOLDEN — a failure here blocks the change]')
+    expect(prompt).toContain('- AC-2')
+    expect(prompt).toContain('"acceptance":[{"id":"AC-XXX-01"')
+    expect(prompt).toContain('scenarios.yaml')
+  })
+
+  it('never asks a packet-less review for a criteria table it would have to invent', () => {
+    const plan = { summary: 's', steps: [], markdown: '', producedAt: 0 }
+    const { spec: _dropped, ...plain } = brief
+    const prompt = buildReviewPrompt('brief', plain, plan, 'diff')
+    expect(prompt).not.toContain('"acceptance"')
+    expect(prompt).toContain('### Requirement')
   })
 })
