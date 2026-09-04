@@ -92,6 +92,11 @@ export {
   normalizeQuestion, storyStatusFor, validateAnswers,
 } from './pipeline.ts'
 export { SANDBOX_BASH_NAME, createSandboxBashTool, installSandboxShell } from './tool.ts'
+export {
+  STORY_RUN_AGENT_PHASES, STORY_RUN_ROUTES_SETTINGS_NAMESPACE, routeFor,
+} from './routes.ts'
+export type { StoryRunAgentPhase, StoryRunPhaseRoute, StoryRunRouteSettings } from './routes.ts'
+export { STORY_RUN_ROUTES_SETTINGS_SCHEMA, installStoryRunRoutes } from './routes-settings.ts'
 export type { SandboxToolBudget } from './tool.ts'
 export type { PipelineDeps, ResolvedStoryRunConfig, StoryRunStore } from './pipeline.ts'
 

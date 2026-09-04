@@ -20,6 +20,7 @@ import {
   specDigest,
 } from '../src/prompts.ts'
 import { joinRemote, parentOf, pathSegment, provisionScript, pushFailureMessage } from '../src/sandbox.ts'
+import { STORY_RUN_AGENT_PHASES, routeFor } from '../src/routes.ts'
 import { SANDBOX_BASH_NAME, createSandboxBashTool } from '../src/tool.ts'
 import {
   goldenSetFailures, latestAcceptance, noChangesMessage, normalizeFinding, normalizeQuestion,
@@ -220,6 +221,51 @@ describe('provisionScript', () => {
     const script = provisionScript(request)
     expect(script).toContain("--branch 'main'")
     expect(script).toContain("git checkout -q -b 'story/rate-limit'")
+  })
+})
+
+describe('routeFor', () => {
+  it('answers the route a phase was pinned to', () => {
+    const settings = { code: { provider: 'openrouter', model: 'poolside/laguna-s-2.1:free' } }
+
+    expect(routeFor(settings, 'code'))
+      .toEqual({ provider: 'openrouter', model: 'poolside/laguna-s-2.1:free' })
+  })
+
+  it('leaves every other phase to the caller, which is what an absent entry means', () => {
+    const settings = { code: { provider: 'openrouter', model: 'poolside/laguna-s-2.1:free' } }
+
+    expect(routeFor(settings, 'plan')).toBeUndefined()
+    expect(routeFor(settings, 'review')).toBeUndefined()
+    expect(routeFor(settings, 'adversarial')).toBeUndefined()
+    expect(routeFor({}, 'code')).toBeUndefined()
+  })
+
+  it('treats a half-written entry as unpinned rather than as a route', () => {
+    // The settings document is a file a person can edit; a provider with no
+    // model names nothing a request could be sent on.
+    expect(routeFor({ plan: { provider: 'openrouter', model: '' } }, 'plan')).toBeUndefined()
+    expect(routeFor({ plan: { provider: '', model: 'minimax/minimax-m3:free' } }, 'plan')).toBeUndefined()
+    expect(routeFor({ plan: { provider: '  ', model: '  ' } }, 'plan')).toBeUndefined()
+  })
+
+  it('trims what it answers, so stray whitespace never reaches a provider', () => {
+    expect(routeFor({ review: { provider: ' openrouter ', model: ' gpt-5.1-codex ' } }, 'review'))
+      .toEqual({ provider: 'openrouter', model: 'gpt-5.1-codex' })
+  })
+
+  it('routes the two reviewers apart, which is the point of the phase list', () => {
+    const settings = {
+      review: { provider: 'openrouter', model: 'minimax/minimax-m3:free' },
+      adversarial: { provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free' },
+    }
+
+    expect(routeFor(settings, 'review')?.model).toBe('minimax/minimax-m3:free')
+    expect(routeFor(settings, 'adversarial')?.model).toBe('nvidia/nemotron-3-ultra-550b-a55b:free')
+  })
+
+  it('lists every routable phase in the order a run reaches them', () => {
+    expect(STORY_RUN_AGENT_PHASES).toEqual(['plan', 'code', 'review', 'adversarial'])
   })
 })
 

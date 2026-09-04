@@ -165,8 +165,11 @@ describe('breakdown', () => {
   })
 
   it('groups by the agent that spent it, with reader-facing names', () => {
+    // The reviewers are named apart because they are routed apart: each can
+    // run on its own model, so one label over both would total two models'
+    // spend into a single row.
     const rows = breakdown(entriesOf(runs), 'agent', PRICING, names, titles)
-    expect(rows.map(row => row.label).sort()).toStrictEqual(['Implementer', 'Planner', 'Reviewers'])
+    expect(rows.map(row => row.label).sort()).toStrictEqual(['Code review', 'Implementer', 'Planner'])
   })
 
   it('groups by story and by model', () => {

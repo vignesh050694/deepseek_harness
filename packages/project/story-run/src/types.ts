@@ -219,8 +219,14 @@ export interface StoryFixOutcome {
   readonly note: string
 }
 
-/** Which agent of a run spent the tokens. */
-export type StoryRunUsageRole = 'clarify' | 'plan' | 'code' | 'review'
+/**
+ * Which agent of a run spent the tokens.
+ *
+ * The two reviewers are counted apart because they can now be routed apart:
+ * folding their spend into one role would hide the difference an operator
+ * splitting them is trying to measure.
+ */
+export type StoryRunUsageRole = 'clarify' | 'plan' | 'code' | 'review' | 'adversarial'
 
 /**
  * What one model call cost a run, in tokens.

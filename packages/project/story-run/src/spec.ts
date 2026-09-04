@@ -133,7 +133,7 @@ export const storyFixPassSchema = z.object({
 
 /** Runtime schema for one phase's token spend. */
 export const storyRunUsageSchema = z.object({
-  role: z.enum(['clarify', 'plan', 'code', 'review']),
+  role: z.enum(['clarify', 'plan', 'code', 'review', 'adversarial']),
   provider: z.string().min(1),
   model: z.string().min(1),
   inputTokens: nonNegativeSafeInteger,

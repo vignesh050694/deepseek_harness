@@ -70,6 +70,9 @@ import {
 } from './sandbox.ts'
 import type { SandboxCommandBudget } from './sandbox.ts'
 import { createSandboxBashTool, installSandboxShell } from './tool.ts'
+import { routeFor } from './routes.ts'
+import { installStoryRunRoutes } from './routes-settings.ts'
+import type { StoryRunAgentPhase, StoryRunRouteSettings } from './routes.ts'
 import type {
   ClarificationRound,
   StoryFindingSeverity,
@@ -433,7 +436,12 @@ export class StoryRunPipeline {
   /**
    * @param deps - the host services, resolved configuration, and durable store.
    */
-  constructor(private readonly deps: PipelineDeps) {}
+  /** Live reader over the per-phase routing settings; `{}` with no settings provider. */
+  private readonly routes: () => StoryRunRouteSettings
+
+  constructor(private readonly deps: PipelineDeps) {
+    this.routes = installStoryRunRoutes(deps.ctx)
+  }
 
   private get ctx(): Context {
     return this.deps.ctx
@@ -448,17 +456,26 @@ export class StoryRunPipeline {
   }
 
   /**
-   * The provider and model this run's next request uses: the deployment's
-   * explicit override when it configured one, otherwise the default selection
-   * every other session already runs on.
+   * The provider and model one request travels on. First match wins: the
+   * phase's own pinned route, then the deployment's explicit override, then the
+   * default selection every other session already runs on.
    *
-   * Read per request, not cached at construction: `agentDefaultModel` serves
-   * the user's settings document live, so a model chosen on the Models page
-   * reaches the next phase without restarting the harness.
+   * Read per request, not cached at construction: both the routing settings and
+   * `agentDefaultModel` serve the user's settings document live, so a model
+   * chosen on a settings screen reaches the next phase without restarting the
+   * harness.
+   *
+   * `phase` is absent for requests that are not one of the four routable agent
+   * phases — the clarification helper is the only one — and those keep the
+   * resolution they always had rather than borrowing a neighbouring phase's
+   * route.
+   * @param phase - the agent phase being routed, absent for auxiliary requests.
    * @returns the route to send this request on.
-   * @throws {@link StoryRunError} when neither source names one.
+   * @throws {@link StoryRunError} when no source names one.
    */
-  private route(): { provider: string; model: string } {
+  private route(phase?: StoryRunAgentPhase): { provider: string; model: string } {
+    const pinned = phase === undefined ? undefined : routeFor(this.routes(), phase)
+    if (pinned !== undefined) return pinned
     const { provider, model } = this.config
     if (provider !== undefined && model !== undefined) return { provider, model }
     const fallback = this.ctx.get('agentDefaultModel')?.currentSelection()
@@ -918,10 +935,14 @@ export class StoryRunPipeline {
     for (const kind of ['code-review', 'adversarial'] as const) {
       const label = kind === 'adversarial' ? 'Adversarial review' : 'Code review'
       await this.note(run.id, 'phase', `${label}, pass ${String(pass)}`)
+      // The kind IS the phase here. Both reviewers read the same diff, so the
+      // only thing separating them is the brief they read it with — and an
+      // operator who wants the adversarial pass on a stronger model than the
+      // correctness pass has no other place to say so.
       const outcome = await this.runAgent(
         run,
         sandbox,
-        'review',
+        kind === 'adversarial' ? 'adversarial' : 'review',
         buildReviewPrompt(this.briefFor(kind), brief, plan, diff),
         signal,
       )
@@ -1175,11 +1196,11 @@ export class StoryRunPipeline {
   private async runAgent(
     run: StoryRun,
     sandbox: StoryRunSandbox,
-    phase: 'plan' | 'code' | 'review',
+    phase: StoryRunAgentPhase,
     prompt: string,
     signal: AbortSignal,
   ): Promise<PhaseOutcome> {
-    const route = this.route()
+    const route = this.route(phase)
     const sessionId = SessionId(`story-run-${run.id}-${phase}-${randomUUID().slice(0, 8)}`)
     const cwd = `${this.config.localScratchRoot}/${run.id}`
     await mkdir(cwd, { recursive: true })

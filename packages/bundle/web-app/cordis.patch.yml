@@ -417,6 +417,13 @@
     - id: ui-remote-host
       name: '@deepseek-ai/dsh-client-ui-remote-host'
 
+    # Per-phase model routing for story runs: the Settings section pinning
+    # each of a run's four agent phases to a provider and model. Composing it
+    # is what makes the choice editable; without it every phase keeps falling
+    # through to the deployment default, which is the behaviour it replaces.
+    - id: ui-story-run-agents
+      name: '@deepseek-ai/dsh-client-ui-story-run-agents'
+
     # Per-message feedback: Like/Dislike plus an optional note in the
     # assistant-message action strip, over the messageFeedback Remote.
     - id: ui-message-feedback

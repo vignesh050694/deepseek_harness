@@ -57,7 +57,8 @@ export const ROLE_LABEL: Readonly<Record<StoryRunUsageRole, string>> = {
   clarify: 'Clarification',
   plan: 'Planner',
   code: 'Implementer',
-  review: 'Reviewers',
+  review: 'Code review',
+  adversarial: 'Adversarial review',
 }
 
 /** The empty accumulator. */

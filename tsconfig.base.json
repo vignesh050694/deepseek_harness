@@ -221,6 +221,7 @@
       "@deepseek-ai/dsh-client-ui-goal": ["./packages/client/ui-goal/src"],
       "@deepseek-ai/dsh-client-ui-github": ["./packages/client/ui-github/src"],
       "@deepseek-ai/dsh-client-ui-remote-host": ["./packages/client/ui-remote-host/src"],
+      "@deepseek-ai/dsh-client-ui-story-run-agents": ["./packages/client/ui-story-run-agents/src"],
       "@deepseek-ai/dsh-client-ui-projects": ["./packages/client/ui-projects/src"],
       "@deepseek-ai/dsh-client-ui-user-story": ["./packages/client/ui-user-story/src"],
       "@deepseek-ai/dsh-client-ui-message-feedback": ["./packages/client/ui-message-feedback/src"],
