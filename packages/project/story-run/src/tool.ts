@@ -38,18 +38,33 @@ export interface SandboxToolBudget {
   readonly timeoutMs: number
 }
 
-/** The description the model is given, stated from inside the checkout. */
-function describe(repository: string, workBranch: string): string {
+/** One repository the run works in, and the directory it sits in. */
+export interface SandboxRepository {
+  /** `owner/name` of the repository. */
+  readonly repository: string
+  /** Its directory name, relative to the directory every command starts in. */
+  readonly directory: string
+}
+
+/** The description the model is given, stated from inside the run's directory. */
+function describe(repositories: readonly SandboxRepository[], workBranch: string): string {
+  const listed = repositories.map(entry => `- ${entry.directory}/ — ${entry.repository}`).join('\n')
   return [
-    `Execute a bash command in the ${repository} checkout on this story's sandbox machine, on branch`,
-    `${workBranch}, and return its stdout and stderr.`,
+    `Execute a bash command on this story's sandbox machine, on branch ${workBranch}, and return`,
+    'its stdout and stderr.',
     '',
-    'Every call starts in the repository root: no state (cwd, variables, functions) carries between',
+    repositories.length === 1
+      ? "Every call starts in the directory holding this story's checkout:"
+      : "Every call starts in the directory holding this story's checkouts, one per repository:",
+    listed,
+    '',
+    'Paths are relative to that directory, so name the repository directory first. No state (cwd,',
+    'variables, functions) carries between',
     'calls, so pass an absolute path or a `cd … && …` chain rather than expecting a previous `cd` to',
     'hold. A non-zero exit is reported as `[exit code: N]` and is information, not a crash — read the',
     'output and decide.',
     '',
-    'This is the only way to reach the repository. There is no file-editing tool: read files with',
+    'This is the only way to reach them. There is no file-editing tool: read files with',
     '`cat`/`sed -n`, search with `grep`/`rg`, and write with a heredoc or `python3 -`. Long output is',
     'truncated to the capture budget.',
   ].join('\n')
@@ -89,19 +104,19 @@ export type SandboxCommandSettled = (exitCode: number, output: string) => void
  */
 export function createSandboxBashTool(
   ctx: Context,
-  repository: string,
+  repositories: readonly SandboxRepository[],
   workBranch: string,
   budget: SandboxToolBudget,
   report?: SandboxCommandReporter,
 ): ToolDefinition {
   return defineTool({
     name: SANDBOX_BASH_NAME,
-    description: describe(repository, workBranch),
+    description: describe(repositories, workBranch),
     parameters: {
       command: {
         type: 'string',
         required: true,
-        description: 'The bash command to run in the repository root.',
+        description: 'The bash command to run in the run directory holding the checkouts.',
       },
       description: {
         type: 'string',
@@ -174,7 +189,9 @@ export function createSandboxBashTool(
       card: 'terminal',
       title: args.command,
       description: args.description,
-      cwd: `${repository} (${workBranch}) on the run sandbox`,
+      cwd: repositories.length === 1
+        ? `${repositories[0]?.repository ?? ''} (${workBranch}) on the run sandbox`
+        : `${String(repositories.length)} repositories (${workBranch}) on the run sandbox`,
     }),
   })
 }

@@ -49,9 +49,36 @@ function entry(facts: PreviewCheckoutFacts, name: string): boolean {
   return facts.entries.includes(name)
 }
 
-/** The first script name present from an ordered preference list. */
-function firstScript(facts: PreviewCheckoutFacts, names: readonly string[]): string | undefined {
-  return names.find(name => facts.scripts[name] !== undefined)
+/**
+ * The `<package>/main.py` or `<package>/__main__.py` a Python module entry lives
+ * at, when the listing found one.
+ *
+ * A root listing cannot see it and no manifest names it, so the listing carries
+ * these two names from one level down for this reader alone. The first match
+ * wins on the listing's own order; a checkout with two module entries is a
+ * choice the operator makes, not one to guess at.
+ * Answers the empty string rather than `undefined` so the rule can both claim
+ * and propose from one total function, with no unreachable fallback between
+ * them.
+ * @param facts - what the checkout contains.
+ * @returns the entry path, or the empty string when the listing found none.
+ */
+export function moduleEntryOf(facts: PreviewCheckoutFacts): string {
+  return facts.entries.find(name => name.endsWith('/main.py') || name.endsWith('/__main__.py')) ?? ''
+}
+
+/**
+ * The first script name present from an ordered preference list.
+ *
+ * Total, like {@link moduleEntryOf}: the empty string when none is present, so
+ * a rule that claims on a script can name it again in its proposal without an
+ * unreachable fallback standing between the two.
+ * @param facts - what the checkout contains.
+ * @param names - script names in preference order.
+ * @returns the first present name, or the empty string when none is.
+ */
+function firstScript(facts: PreviewCheckoutFacts, names: readonly string[]): string {
+  return names.find(name => facts.scripts[name] !== undefined) ?? ''
 }
 
 /**
@@ -77,9 +104,9 @@ const RULES: readonly Rule[] = [
     // Vite: --host/--port/--strictPort are honoured after the `--` split.
     // strictPort matters most: without it Vite silently walks to the next free
     // port and the tunnel lands on nothing.
-    claims: facts => has(facts, 'vite') && firstScript(facts, ['dev', 'start']) !== undefined,
+    claims: facts => has(facts, 'vite') && firstScript(facts, ['dev', 'start']).length > 0,
     propose: (facts) => {
-      const script = firstScript(facts, ['dev', 'start']) ?? 'dev'
+      const script = firstScript(facts, ['dev', 'start'])
       return {
         command: `npm run ${script} -- --host 127.0.0.1 --port {{port}} --strictPort`,
         remotePort: DEFAULT_PREVIEW_PORT,
@@ -90,7 +117,7 @@ const RULES: readonly Rule[] = [
   },
   {
     // Next: `next dev` takes -H/-p; the script name is conventionally `dev`.
-    claims: facts => has(facts, 'next') && firstScript(facts, ['dev']) !== undefined,
+    claims: facts => has(facts, 'next') && firstScript(facts, ['dev']).length > 0,
     propose: () => ({
       command: 'npm run dev -- -H 127.0.0.1 -p {{port}}',
       remotePort: 3000,
@@ -113,13 +140,33 @@ const RULES: readonly Rule[] = [
     // A dev script with no framework fingerprint: runnable, but the port is
     // whatever the script hard-codes, so this cannot promise the tunnel lands
     // on it. Offered at low confidence for a person to correct.
-    claims: facts => firstScript(facts, ['dev', 'start', 'serve']) !== undefined,
+    claims: facts => firstScript(facts, ['dev', 'start', 'serve']).length > 0,
     propose: (facts) => {
-      const script = firstScript(facts, ['dev', 'start', 'serve']) ?? 'dev'
+      const script = firstScript(facts, ['dev', 'start', 'serve'])
       return {
         command: `PORT={{port}} npm run ${script}`,
         remotePort: DEFAULT_PREVIEW_PORT,
         evidence: `a "${script}" script in package.json, with no recognised framework`,
+        confidence: 'low',
+      }
+    },
+  },
+  {
+    // A Python package run as a module. Last because it is the weakest claim in
+    // the set: it rests on a file name rather than a framework, and nothing in
+    // the checkout says which environment variable the app reads its port from.
+    // `PORT` is the convention this pipeline's own packets are written to, and
+    // the low confidence is what tells the operator to check that before
+    // starting rather than discovering it from a server on the wrong port.
+    claims: facts => moduleEntryOf(facts).length > 0,
+    propose: (facts) => {
+      const found = moduleEntryOf(facts)
+      const pkg = found.slice(0, found.indexOf('/'))
+      const module = found.endsWith('/__main__.py') ? pkg : `${pkg}.main`
+      return {
+        command: `PORT={{port}} python3 -m ${module}`,
+        remotePort: DEFAULT_PREVIEW_PORT,
+        evidence: `${found}, run as a module`,
         confidence: 'low',
       }
     },
@@ -144,7 +191,9 @@ export function detectPreviewCommand(facts: PreviewCheckoutFacts): DetectedPrevi
  * failing a preview: a repository whose `package.json` does not parse can
  * still be the Django project this detector recognises.
  *
- * @param entries - repository-root entry names.
+ * @param entries - repository-root entry names, plus any `<dir>/main.py` or
+ * `<dir>/__main__.py` one level down, which the root listing cannot show and
+ * the Python module rule needs.
  * @param packageJson - the raw `package.json` text, absent when there is none.
  * @returns the facts, with empty script and dependency sets when the manifest is unusable.
  */

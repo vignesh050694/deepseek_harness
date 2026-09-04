@@ -391,3 +391,12 @@
   from { transform: scale(0.97); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
 }
+
+/* The repository a source-branch row belongs to. Read-only: a run works in
+   every repository the project holds, so this names one rather than picking. */
+.repoName {
+  padding: 7px 2px;
+  font-size: 12.5px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}

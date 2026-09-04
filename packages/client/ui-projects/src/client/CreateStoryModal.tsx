@@ -59,11 +59,12 @@ export function CreateStoryModal({
   const [selectedPrereqStoryId, setSelectedPrereqStoryId] = useState<string>('')
   const [dependencyType, setDependencyType] = useState<DependencyType>('finish_to_start')
 
-  // Repository & Branch states
-  const [selectedRepo, setSelectedRepo] = useState<string>('')
-  const [availableBranches, setAvailableBranches] = useState<readonly string[]>([])
+  // A run works in every repository the project holds, so the only per-repository
+  // choice a story makes is where each one branches off from. Both maps are
+  // keyed by `owner/name`.
+  const [branchesByRepo, setBranchesByRepo] = useState<Readonly<Record<string, readonly string[]>>>({})
+  const [sourceByRepo, setSourceByRepo] = useState<Readonly<Record<string, string>>>({})
   const [branchesLoading, setBranchesLoading] = useState(false)
-  const [sourceBaseBranch, setSourceBaseBranch] = useState('main')
   const [customBranch, setCustomBranch] = useState('')
 
   const [submitting, setSubmitting] = useState(false)
@@ -78,14 +79,13 @@ export function CreateStoryModal({
     return Array.from(set)
   }, [existingStories])
 
-  // Initialize repo and branches when modal opens
+  // Seed one source branch per repository when the modal opens.
   useEffect(() => {
     if (!open) return
-    const initialRepo = project.repositories[0]?.fullName ?? ''
-    const initialDefaultBranch = project.repositories[0]?.defaultBranch || 'main'
-
-    setSelectedRepo(initialRepo)
-    setSourceBaseBranch(initialDefaultBranch)
+    setSourceByRepo(Object.fromEntries(
+      project.repositories.map(repo => [repo.fullName, repo.defaultBranch || 'main']),
+    ))
+    setBranchesByRepo({})
     setStoryCode(generateStoryCode())
     setCustomBranch('')
     setTitle('')
@@ -95,8 +95,8 @@ export function CreateStoryModal({
     setSelectedPrereqStoryId('')
     setError(null)
 
-    if (initialRepo) {
-      loadBranchesForRepo(initialRepo, initialDefaultBranch)
+    for (const repo of project.repositories) {
+      loadBranchesForRepo(repo.fullName, repo.defaultBranch || 'main')
     }
   }, [open, project.repositories])
 
@@ -105,31 +105,24 @@ export function CreateStoryModal({
     setBranchesLoading(true)
     onGithubBranches(repoFullName).then((res) => {
       setBranchesLoading(false)
-      if (res.ok && Array.isArray(res.value.branches) && res.value.branches.length > 0) {
-        const branchList = res.value.branches as readonly string[]
-        setAvailableBranches(branchList)
-        const firstBranch = branchList[0]
-        if (typeof firstBranch === 'string' && !branchList.includes(sourceBaseBranch)) {
-          setSourceBaseBranch(firstBranch)
-        }
-      } else {
-        setAvailableBranches([defaultBranchFallback])
-        setSourceBaseBranch(defaultBranchFallback)
-      }
+      const branchList = res.ok && Array.isArray(res.value.branches) && res.value.branches.length > 0
+        ? res.value.branches as readonly string[]
+        : [defaultBranchFallback]
+      setBranchesByRepo(current => ({ ...current, [repoFullName]: branchList }))
+      // Keep the seeded default when the repository actually offers it; a
+      // repository whose default branch is missing from its own list would
+      // otherwise leave the select showing a branch nobody can clone.
+      setSourceByRepo((current) => {
+        const chosen = current[repoFullName]
+        if (chosen !== undefined && branchList.includes(chosen)) return current
+        return { ...current, [repoFullName]: branchList[0] ?? defaultBranchFallback }
+      })
     }).catch(() => {
       setBranchesLoading(false)
-      setAvailableBranches([defaultBranchFallback])
-      setSourceBaseBranch(defaultBranchFallback)
+      setBranchesByRepo(current => ({ ...current, [repoFullName]: [defaultBranchFallback] }))
     })
   }
 
-  const handleRepoChange = (newRepoFullName: string) => {
-    setSelectedRepo(newRepoFullName)
-    const repoObj = project.repositories.find(r => r.fullName === newRepoFullName)
-    const defBranch = repoObj?.defaultBranch || 'main'
-    setSourceBaseBranch(defBranch)
-    loadBranchesForRepo(newRepoFullName, defBranch)
-  }
 
   useEffect(() => {
     if (title.trim()) {
@@ -139,8 +132,8 @@ export function CreateStoryModal({
 
   if (!open) return null
 
-  const selectedRepoObj = project.repositories.find(r => r.fullName === selectedRepo)
-  const defaultTargetBranch = selectedRepoObj?.defaultBranch || 'main'
+  const defaultBranchOf = (fullName: string): string =>
+    project.repositories.find(r => r.fullName === fullName)?.defaultBranch || 'main'
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -167,9 +160,11 @@ export function CreateStoryModal({
         title: `[${storyCode}] ${title.trim()}`,
         description: description.trim(),
         priority,
-        repository: selectedRepo,
         branch: finalStoryBranch,
-        baseBranch: sourceBaseBranch,
+        sources: project.repositories.map(repo => ({
+          repository: repo.fullName,
+          baseBranch: sourceByRepo[repo.fullName] ?? defaultBranchOf(repo.fullName),
+        })),
         ...finalModule ? { moduleName: finalModule } : {},
         ...selectedPrereqStoryId ? { dependsOn: [selectedPrereqStoryId], dependencyType } : {},
       })
@@ -287,15 +282,25 @@ export function CreateStoryModal({
                   setSelectedPrereqStoryId(prereqId)
                   if (prereqId) {
                     const prereq = existingStories.find(s => s.id === prereqId)
+                    // A prerequisite's branch carries the work this story builds
+                    // on, and that branch has the same name in every repository
+                    // the run touched — so every repository moves onto it.
                     if (prereq?.branch) {
-                      setSourceBaseBranch(prereq.branch)
-                      if (!availableBranches.includes(prereq.branch)) {
-                        setAvailableBranches([prereq.branch, ...availableBranches])
-                      }
+                      const onto = prereq.branch
+                      setSourceByRepo(Object.fromEntries(
+                        project.repositories.map(repo => [repo.fullName, onto]),
+                      ))
+                      setBranchesByRepo(current => Object.fromEntries(
+                        project.repositories.map((repo) => {
+                          const known = current[repo.fullName] ?? []
+                          return [repo.fullName, known.includes(onto) ? known : [onto, ...known]]
+                        }),
+                      ))
                     }
                   } else {
-                    const repoObj = project.repositories.find(r => r.fullName === selectedRepo)
-                    setSourceBaseBranch(repoObj?.defaultBranch || 'main')
+                    setSourceByRepo(Object.fromEntries(
+                      project.repositories.map(repo => [repo.fullName, defaultBranchOf(repo.fullName)]),
+                    ))
                   }
                 }}
               >
@@ -365,7 +370,7 @@ export function CreateStoryModal({
             <div className={css.gitConfigHeader}>
               <div className={css.gitTitleGroup}>
                 <IconBranchOutline16 size={15} className={css.gitIcon} />
-                <span className={css.gitConfigTitle}>Target Repository &amp; Source Branch</span>
+                <span className={css.gitConfigTitle}>{project.repositories.length === 1 ? 'Source Branch' : 'Source Branch per Repository'}</span>
               </div>
               {branchesLoading && (
                 <div className={css.loadingIndicator}>
@@ -375,42 +380,48 @@ export function CreateStoryModal({
               )}
             </div>
 
-            <div className={css.repoBranchRow}>
-              {/* Repository Selector */}
-              <div className={css.selectGroup}>
-                <label className={css.smallLabel}>Repository</label>
-                <select
-                  className={css.selectInput}
-                  value={selectedRepo}
-                  onChange={(e) => { handleRepoChange(e.target.value) }}
-                >
-                  {project.repositories.map(r => (
-                    <option key={r.fullName} value={r.fullName}>
-                      {r.fullName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Source Base Branch (Branch to look after code and branch off from) */}
-              <div className={css.selectGroup}>
-                <label className={css.smallLabel}>Source Branch (Branch off from)</label>
-                <select
-                  className={css.selectInput}
-                  value={sourceBaseBranch}
-                  onChange={(e) => { setSourceBaseBranch(e.target.value) }}
-                >
-                  {availableBranches.map((b) => {
-                    const prereq = existingStories.find(s => s.branch === b)
-                    return (
-                      <option key={b} value={b}>
-                        {prereq ? `🌿 Prerequisite: ${b}` : b} {b === defaultTargetBranch ? '(default)' : ''}
-                      </option>
-                    )
-                  })}
-                </select>
-              </div>
-            </div>
+            {/* A run works in every repository the project holds; the only
+                choice here is where each one branches off from. Which of them
+                the code actually changes is decided while it is written. */}
+            {project.repositories.map((repo) => {
+              const branches = branchesByRepo[repo.fullName] ?? [defaultBranchOf(repo.fullName)]
+              const chosen = sourceByRepo[repo.fullName] ?? defaultBranchOf(repo.fullName)
+              return (
+                <div className={css.repoBranchRow} key={repo.fullName}>
+                  <div className={css.selectGroup}>
+                    <label className={css.smallLabel}>Repository</label>
+                    <div className={css.repoName}>{repo.fullName}</div>
+                  </div>
+                  <div className={css.selectGroup}>
+                    <label
+                      className={css.smallLabel}
+                      htmlFor={`source-branch-${repo.fullName}`}
+                    >
+                      Source Branch (Branch off from)
+                    </label>
+                    <select
+                      id={`source-branch-${repo.fullName}`}
+                      className={css.selectInput}
+                      value={chosen}
+                      onChange={(e) => {
+                        const next = e.target.value
+                        setSourceByRepo(current => ({ ...current, [repo.fullName]: next }))
+                      }}
+                    >
+                      {branches.map((b) => {
+                        const prereq = existingStories.find(story => story.branch === b)
+                        return (
+                          <option key={b} value={b}>
+                            {prereq ? `🌿 Prerequisite: ${b}` : b}
+                            {b === defaultBranchOf(repo.fullName) ? ' (default)' : ''}
+                          </option>
+                        )
+                      })}
+                    </select>
+                  </div>
+                </div>
+              )
+            })}
 
             {/* Feature Branch Name & PR Target Hint */}
             <div className={css.branchPreviewRow}>
@@ -419,7 +430,9 @@ export function CreateStoryModal({
                 <code>{finalBranchName}</code>
               </div>
               <span className={css.prTargetHint}>
-                (PR will target <strong>{sourceBaseBranch}</strong>)
+                {project.repositories.length === 1
+                  ? <>(PR will target <strong>{sourceByRepo[project.repositories[0]?.fullName ?? ''] ?? 'main'}</strong>)</>
+                  : <>(one PR per repository that changes, each targeting its source branch)</>}
               </span>
             </div>
           </div>

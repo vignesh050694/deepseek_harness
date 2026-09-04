@@ -90,6 +90,8 @@ import type {
   StoryRunId,
   StoryRunSpec,
   StoryRunPhase,
+  StoryRunCheckout,
+  StoryRunPullRequest,
   StoryRunSandbox,
   StoryRunUsage,
   StoryRunUsageRole,
@@ -545,50 +547,67 @@ export class StoryRunPipeline {
     }
   }
 
-  /** Clone the story's repository into this run's own directory on the sandbox. */
+  /**
+   * Clone every repository this run works in, side by side under one directory.
+   *
+   * A story that names a repository gets that one. A story that names none gets
+   * every repository its project holds, because a change spanning a front end
+   * and the service it calls is one story, and splitting it across two runs
+   * leaves neither reviewer able to see the contract between them.
+   */
   private async provision(run: StoryRun, signal: AbortSignal): Promise<void> {
     const story = await this.requireStory(run)
-    const repository = story.repository
-    if (repository === undefined || repository.length === 0) {
-      throw new StoryRunError(
-        'this story names no repository; choose one on the story before running it',
-        'STORY_RUN_NO_REPOSITORY',
-      )
-    }
+    const wanted = await this.repositoriesFor(run)
+    const sources = new Map((story.sources ?? []).map(entry => [entry.repository, entry.baseBranch]))
     const sandboxRef = await this.requireSandbox(run)
-    const checkout = await this.ctx.github.checkoutCredentials(repository)
-    const baseBranch = story.baseBranch ?? checkout.defaultBranch
     const workBranch = story.branch ?? `story/${pathSegment(story.title, run.storyId)}-${run.id.slice(0, 8)}`
-    const workdir = joinRemote(
+    const root = joinRemote(
       this.config.sandboxRoot,
       pathSegment(run.projectId, 'project'),
       `${pathSegment(story.title, 'story')}-${run.id.slice(0, 8)}`,
     )
 
-    await this.note(run.id, 'phase', `Cloning ${repository}#${baseBranch} into ${sandboxRef.name}:${workdir}`)
     const { connection } = await this.ctx.remoteHosts.connect(sandboxRef)
-    const head = await provisionCheckout(connection, {
-      workdir,
-      remoteUrl: checkout.remoteUrl,
-      baseBranch,
-      workBranch,
-      token: checkout.token,
-      committerName: this.config.committerName,
-      committerEmail: this.config.committerEmail,
-    }, this.cloneBudget(signal))
+    const repositories: StoryRunCheckout[] = []
+    for (const repository of wanted) {
+      const credentials = await this.ctx.github.checkoutCredentials(repository)
+      const baseBranch = sources.get(repository) ?? credentials.defaultBranch
+      // Each clone gets its own directory named for the repository, so two
+      // repositories with the same file at the same path stay distinct and the
+      // agent can name which one it means.
+      const workdir = joinRemote(root, pathSegment(repository.split('/').at(-1) ?? repository, 'repo'))
+
+      await this.note(
+        run.id,
+        'phase',
+        `Cloning ${repository}#${baseBranch} into ${sandboxRef.name}:${workdir}`,
+      )
+      const head = await provisionCheckout(connection, {
+        workdir,
+        remoteUrl: credentials.remoteUrl,
+        baseBranch,
+        workBranch,
+        token: credentials.token,
+        committerName: this.config.committerName,
+        committerEmail: this.config.committerEmail,
+      }, this.cloneBudget(signal))
+      await this.note(run.id, 'note', `Checked out ${repository} ${workBranch} at ${head}`)
+      repositories.push({ repository, remoteUrl: credentials.remoteUrl, baseBranch, workdir })
+    }
 
     const sandbox: StoryRunSandbox = {
       sandboxId: sandboxRef.id,
       sandboxName: sandboxRef.name,
-      workdir,
-      repository,
-      remoteUrl: checkout.remoteUrl,
-      baseBranch,
+      workdir: root,
       workBranch,
+      repositories,
     }
-    await this.note(run.id, 'note', `Checked out ${workBranch} at ${head}`)
 
-    const spec = await this.materializeSpec(run, story, connection, workdir, signal)
+    // Written at the run root rather than inside a checkout: the documents
+    // belong to the run, not to any one repository, and at the root they are
+    // outside every git tree — so no exclusion is needed to keep them out of
+    // the commits, and a second repository does not get a second copy.
+    const spec = await this.materializeSpec(run, story, connection, root, signal)
     await this.store.mutate(run.id, current => ({
       ...current,
       sandbox,
@@ -596,6 +615,34 @@ export class StoryRunPipeline {
       phase: 'clarifying',
     }))
     await this.publishStatus(run, 'clarifying')
+  }
+
+  /**
+   * The repositories one run works in: every repository its project holds.
+   *
+   * A story does not narrow this. Which repositories a change touches is a
+   * question about the code, not about the person filing the story, and the
+   * coding phase answers it by editing what the work needs — publishing then
+   * opens a pull request only where a commit landed. Narrowing here would
+   * instead decide it in advance, and get it wrong exactly when a change turns
+   * out to span a boundary nobody expected.
+   * @param run - the run being provisioned.
+   * @returns the `owner/name` list, in project order.
+   * @throws {@link StoryRunError} when the project holds none.
+   */
+  private async repositoriesFor(run: StoryRun): Promise<readonly string[]> {
+    const { projects } = await this.ctx.projects.list()
+    const project = projects.find(entry => entry.id === run.projectId)
+    const all = (project?.repositories ?? [])
+      .map(entry => entry.fullName)
+      .filter(fullName => fullName.length > 0)
+    if (all.length === 0) {
+      throw new StoryRunError(
+        'this project holds no repository; add one to the project before running a story',
+        'STORY_RUN_NO_REPOSITORY',
+      )
+    }
+    return all
   }
 
   /**
@@ -883,13 +930,19 @@ export class StoryRunPipeline {
     const fix = outstanding.length === 0 ? undefined : this.readFixPass(pass, outcome)
 
     const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
-    const commit = await commitWork(
-      connection,
-      sandbox.workdir,
-      `${story.title}\n\nStory ${run.storyId}, run ${run.id}.`,
-      this.commandBudget(signal),
-    )
-    await this.record(run.id, 'command', commit.command, commit.exitCode ?? undefined)
+    // Every checkout is committed, and a repository the agent did not touch
+    // exits non-zero with nothing staged. That is not a failure here: the
+    // empty-diff guard below judges the run as a whole, and a two-repository
+    // story that only needed to change one of them is ordinary.
+    for (const checkout of sandbox.repositories) {
+      const commit = await commitWork(
+        connection,
+        checkout.workdir,
+        `${story.title}\n\nStory ${run.storyId}, run ${run.id}.`,
+        this.commandBudget(signal),
+      )
+      await this.record(run.id, 'command', commit.command, commit.exitCode ?? undefined)
+    }
     const diff = await this.readBoundedDiff(connection, sandbox, signal)
 
     // Nothing to review and nothing to publish. `commitWork` documents its
@@ -1043,44 +1096,95 @@ export class StoryRunPipeline {
     const story = await this.requireStory(run)
     await this.note(run.id, 'phase', `Pushing ${sandbox.workBranch} and opening a pull request`)
 
-    const checkout = await this.ctx.github.checkoutCredentials(sandbox.repository)
     const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
-    const pushed = await pushBranch(
-      connection,
-      sandbox.workdir,
-      sandbox.workBranch,
-      checkout.token,
-      this.commandBudget(signal),
-    )
-    await this.record(run.id, 'command', `git push --set-upstream origin ${sandbox.workBranch}`, pushed.exitCode ?? -1)
-    if (pushed.exitCode !== 0) {
-      throw new StoryRunError(
-        `pushing ${sandbox.workBranch} failed: ${pushFailureMessage(sandbox.repository, pushed)}`,
-        'STORY_RUN_PUSH_FAILED',
-      )
-    }
+    const opened: StoryRunPullRequest[] = []
+    const unchanged: string[] = []
 
-    let opened: { url: string; number: number }
-    try {
-      opened = await this.ctx.github.openPullRequestForBranch({
-        fullName: sandbox.repository,
-        head: sandbox.workBranch,
-        base: sandbox.baseBranch,
-        title: story.title,
-        body: this.pullRequestBody(run, story.title),
+    for (const checkout of sandbox.repositories) {
+      // A repository the run never committed to has nothing to publish. Pushing
+      // its branch would create an empty one and the pull request would be
+      // refused for having no commits between it and its base, which is a
+      // confusing way to report "this story did not need that repository".
+      const ahead = await runSandboxCommand(
+        connection,
+        `git rev-list --count origin/${checkout.baseBranch}..HEAD`,
+        checkout.workdir,
+        this.commandBudget(signal),
+      )
+      if (ahead.exitCode === 0 && ahead.stdout.trim() === '0') {
+        unchanged.push(checkout.repository)
+        continue
+      }
+
+      const credentials = await this.ctx.github.checkoutCredentials(checkout.repository)
+      const pushed = await pushBranch(
+        connection,
+        checkout.workdir,
+        sandbox.workBranch,
+        credentials.token,
+        this.commandBudget(signal),
+      )
+      await this.record(
+        run.id,
+        'command',
+        `git push --set-upstream origin ${sandbox.workBranch} (${checkout.repository})`,
+        pushed.exitCode ?? -1,
+      )
+      if (pushed.exitCode !== 0) {
+        throw new StoryRunError(
+          `pushing ${sandbox.workBranch} to ${checkout.repository} failed: `
+          + pushFailureMessage(checkout.repository, pushed),
+          'STORY_RUN_PUSH_FAILED',
+        )
+      }
+
+      let pull: { url: string; number: number }
+      try {
+        pull = await this.ctx.github.openPullRequestForBranch({
+          fullName: checkout.repository,
+          head: sandbox.workBranch,
+          base: checkout.baseBranch,
+          title: story.title,
+          body: this.pullRequestBody(run, story.title),
+        })
+      } catch (error) {
+        throw new StoryRunError(
+          `opening a pull request on ${checkout.repository} failed: `
+          + (error instanceof Error ? error.message : String(error)),
+          'STORY_RUN_PULL_REQUEST_FAILED',
+        )
+      }
+      await this.note(
+        run.id,
+        'note',
+        `Opened pull request #${String(pull.number)} on ${checkout.repository}: ${pull.url}`,
+      )
+      opened.push({
+        repository: checkout.repository,
+        url: pull.url,
+        number: pull.number,
+        openedAt: Date.now(),
       })
-    } catch (error) {
+    }
+
+    if (unchanged.length > 0) {
+      await this.note(
+        run.id,
+        'note',
+        `No commits in ${unchanged.join(', ')}; nothing was pushed there.`,
+      )
+    }
+    if (opened.length === 0) {
       throw new StoryRunError(
-        error instanceof Error ? error.message : String(error),
-        'STORY_RUN_PULL_REQUEST_FAILED',
+        'no repository in this run carries a commit, so there is nothing to open a pull request for',
+        'STORY_RUN_NO_CHANGES',
       )
     }
 
-    await this.note(run.id, 'note', `Opened pull request #${String(opened.number)}: ${opened.url}`)
     await this.store.mutate(run.id, current => ({
       ...current,
       phase: 'done',
-      pullRequest: { url: opened.url, number: opened.number, openedAt: Date.now() },
+      pullRequests: opened,
     }))
     await this.publishStatus(run, 'done')
   }
@@ -1224,7 +1328,10 @@ export class StoryRunPipeline {
         setup: async (agentCtx: Context) => {
           await installSandboxShell(agentCtx, createSandboxBashTool(
             this.ctx,
-            sandbox.repository,
+            sandbox.repositories.map(checkout => ({
+              repository: checkout.repository,
+              directory: checkout.workdir.slice(sandbox.workdir.length + 1),
+            })),
             sandbox.workBranch,
             { maxBytes: this.config.maxOutputBytes, timeoutMs: this.config.commandTimeoutMs },
             // Recorded on the run, not just in the agent's session log, so the
@@ -1285,40 +1392,68 @@ export class StoryRunPipeline {
     }
   }
 
-  /** Read what the clarification request is told about the repository. */
+  /**
+   * Read what the clarification request is told about the repositories.
+   *
+   * Every checkout contributes, each labelled with the repository it came from.
+   * A run spanning a front end and a service would otherwise describe one of
+   * them and leave the model to assume the other does not exist.
+   */
   private async readRepositoryContext(
     sandbox: StoryRunSandbox,
     signal: AbortSignal,
   ): Promise<RepositoryContext> {
-    const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
     const budget = this.commandBudget(signal)
-    const [tree, readme, commits] = await Promise.all([
-      runSandboxCommand(connection, 'ls -1A', sandbox.workdir, budget),
-      runSandboxCommand(
-        connection,
-        'head -c 4000 README.md 2>/dev/null || head -c 4000 README 2>/dev/null || true',
-        sandbox.workdir,
-        budget,
-      ),
-      runSandboxCommand(connection, 'git log --format=%s -n 10', sandbox.workdir, budget),
-    ])
-    return {
-      tree: tree.exitCode === 0 ? tree.stdout.trim() : '',
-      readme: readme.stdout.trim(),
-      commits: commits.exitCode === 0 ? commits.stdout.trim() : '',
-    }
+    const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
+    const parts = await Promise.all(sandbox.repositories.map(async (checkout) => {
+      const [tree, readme, commits] = await Promise.all([
+        runSandboxCommand(connection, 'ls -1A', checkout.workdir, budget),
+        runSandboxCommand(
+          connection,
+          'head -c 4000 README.md 2>/dev/null || head -c 4000 README 2>/dev/null || true',
+          checkout.workdir,
+          budget,
+        ),
+        runSandboxCommand(connection, 'git log --format=%s -n 10', checkout.workdir, budget),
+      ])
+      return {
+        repository: checkout.repository,
+        tree: tree.exitCode === 0 ? tree.stdout.trim() : '',
+        readme: readme.stdout.trim(),
+        commits: commits.exitCode === 0 ? commits.stdout.trim() : '',
+      }
+    }))
+    const label = (field: 'tree' | 'readme' | 'commits'): string => parts
+      .filter(part => part[field].length > 0)
+      .map(part => `# ${part.repository}\n${part[field]}`)
+      .join('\n\n')
+    return { tree: label('tree'), readme: label('readme'), commits: label('commits') }
   }
 
-  /** Read the run's diff, truncated to the configured budget. */
+  /**
+   * Read the run's diff across every checkout, truncated to the configured
+   * budget.
+   *
+   * One diff per repository, each under a header naming it, because a reviewer
+   * reading a hunk has to know which repository it changes — two repositories
+   * can carry the same path. The budget applies to the joined text, so a run
+   * that changes two repositories does not get twice the diff a reviewer can
+   * read.
+   */
   private async readBoundedDiff(
     connection: SshConnection,
     sandbox: StoryRunSandbox,
     signal: AbortSignal,
   ): Promise<string> {
-    const diff = await readDiff(connection, sandbox.workdir, sandbox.baseBranch, {
-      ...this.commandBudget(signal),
-      maxBytes: this.config.maxDiffBytes,
-    })
+    const budget = { ...this.commandBudget(signal), maxBytes: this.config.maxDiffBytes }
+    const parts = await Promise.all(sandbox.repositories.map(async checkout => ({
+      repository: checkout.repository,
+      diff: await readDiff(connection, checkout.workdir, checkout.baseBranch, budget),
+    })))
+    const diff = parts
+      .filter(part => part.diff.trim().length > 0)
+      .map(part => `===== ${part.repository} =====\n${part.diff}`)
+      .join('\n')
     return diff.length > this.config.maxDiffBytes
       ? `${diff.slice(0, this.config.maxDiffBytes)}\n… diff truncated at ${String(this.config.maxDiffBytes)} bytes`
       : diff
@@ -1384,8 +1519,7 @@ export class StoryRunPipeline {
       title: story.title,
       description: story.description ?? '',
       acceptanceCriteria: '',
-      repository: sandbox.repository,
-      baseBranch: sandbox.baseBranch,
+      repositories: sandbox.repositories.map(checkout => checkout.repository),
       ...spec === undefined ? {} : { spec },
     }
   }

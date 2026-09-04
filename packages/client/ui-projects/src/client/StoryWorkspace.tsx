@@ -257,15 +257,15 @@ export function StoryWorkspace({
             <IconFolderOpen16 size={12} />
             <span>{project.name}</span>
           </span>
-          {story.repository !== undefined && (
-            <span className={css.metaBadge}>
+          {(story.sources ?? []).map(source => (
+            <span className={css.metaBadge} key={source.repository}>
               <IconBranchOutline16 size={12} />
-              <span>{story.repository}</span>
+              <span>{`${source.repository} @ ${source.baseBranch}`}</span>
             </span>
-          )}
+          ))}
           {run?.sandbox !== undefined && run.sandbox.workBranch.length > 0 && (
             <span className={css.metaBadge}>
-              <span>{`${run.sandbox.baseBranch} → ${run.sandbox.workBranch}`}</span>
+              <span>{`${[...new Set(run.sandbox.repositories.map(checkout => checkout.baseBranch))].join(', ')} → ${run.sandbox.workBranch}`}</span>
             </span>
           )}
           {openRound !== undefined && (

@@ -118,12 +118,12 @@ describe('story requirements', () => {
       specPacketId: 'p2',
       moduleName: 'process-plan',
       dependsOn: ['story-1'],
-      baseBranch: 'main',
+      sources: [{ repository: 'acme/api', baseBranch: 'release/2' }],
     })
     // Each of these was previously dropped by the durable schema on reload.
     expect(story.moduleName).toBe('process-plan')
     expect(story.dependsOn).toEqual(['story-1'])
     expect(story.dependencyType).toBe('finish_to_start')
-    expect(story.baseBranch).toBe('main')
+    expect(story.sources).toEqual([{ repository: 'acme/api', baseBranch: 'release/2' }])
   })
 })

@@ -259,6 +259,8 @@ export interface StoryRunUsage {
 
 /** The pull request a finished run opened, when the deployment opted in. */
 export interface StoryRunPullRequest {
+  /** `owner/name` of the repository it was opened against. */
+  readonly repository: string
   /** GitHub's web URL for the pull request. */
   readonly url: string
   /** Its number in the repository. */
@@ -324,25 +326,43 @@ export interface StoryRunSpec {
 }
 
 /**
- * The checkout one run owns on a sandbox machine. Every field is stamped when
- * the clone succeeds and never rewritten: a run's work must stay findable at
- * the path it was written to even after the sandbox configuration is renamed.
+ * One repository's working copy inside a run's directory. Every field is
+ * stamped when that clone succeeds and never rewritten: a run's work must stay
+ * findable at the path it was written to even after the sandbox configuration
+ * is renamed.
  */
-export interface StoryRunSandbox {
-  /** The remote-host configuration this run's commands route to. */
-  readonly sandboxId: string
-  /** Display label recorded at provisioning time. */
-  readonly sandboxName: string
-  /** Absolute path of the checkout on that machine. */
-  readonly workdir: string
+export interface StoryRunCheckout {
   /** `owner/name` identity of the cloned repository. */
   readonly repository: string
   /** Plain HTTPS remote the working copy was cloned from (never token-bearing). */
   readonly remoteUrl: string
   /** Branch the clone started from. */
   readonly baseBranch: string
-  /** Branch this run's commits land on. */
+  /** Absolute path of this repository's working copy on the sandbox. */
+  readonly workdir: string
+}
+
+/**
+ * The directory one run owns on a sandbox machine, and the repositories checked
+ * out inside it.
+ *
+ * A story that names a repository gets that one; a story that names none gets
+ * every repository its project holds, cloned side by side under {@link workdir}
+ * on one shared branch name. A change spanning a front end and the service it
+ * calls is one story either way, and the agent sees both trees because its
+ * shell is bound to the run root rather than to a single clone.
+ */
+export interface StoryRunSandbox {
+  /** The remote-host configuration this run's commands route to. */
+  readonly sandboxId: string
+  /** Display label recorded at provisioning time. */
+  readonly sandboxName: string
+  /** Absolute path of the run's own directory, the parent of every checkout. */
+  readonly workdir: string
+  /** Branch this run's commits land on, the same name in every repository. */
   readonly workBranch: string
+  /** The repositories cloned for this run, in the order they were provisioned. */
+  readonly repositories: readonly StoryRunCheckout[]
 }
 
 /** One line of a run's own activity log, distinct from the agents' session logs. */
@@ -415,7 +435,12 @@ export interface StoryRun {
   /** What each phase of this run spent, in the order the phases finished. */
   readonly usage: readonly StoryRunUsage[]
   /** The pull request this run opened, absent when it opened none. */
-  readonly pullRequest?: StoryRunPullRequest
+  /**
+   * The pull requests this run opened, one per repository that received a
+   * commit. Empty until publishing succeeds, and short of the checkout count
+   * when a repository was left unchanged.
+   */
+  readonly pullRequests: readonly StoryRunPullRequest[]
   /** Unified diff of the work branch against its base, refreshed as the run progresses. */
   readonly diff?: string
   /** The run's own activity log, oldest first and bounded by configuration. */

@@ -146,6 +146,7 @@ export const storyRunUsageSchema = z.object({
 
 /** Runtime schema for the pull request a run opened. */
 export const storyRunPullRequestSchema = z.object({
+  repository: z.string().default(''),
   url: z.string().min(1),
   number: z.number().int().min(1),
   openedAt: nonNegativeSafeInteger,
@@ -168,14 +169,20 @@ export const storyRunPullRequestSchema = z.object({
  * exactly while the checkout does not yet exist, which is the truth the record
  * is supposed to carry.
  */
+/** Runtime schema for one repository's working copy. */
+export const storyRunCheckoutSchema = z.object({
+  repository: z.string().default(''),
+  remoteUrl: z.string().default(''),
+  baseBranch: z.string().default(''),
+  workdir: z.string().default(''),
+})
+
 export const storyRunSandboxSchema = z.object({
   sandboxId: z.string().min(1),
   sandboxName: z.string().min(1),
   workdir: z.string().default(''),
-  repository: z.string().default(''),
-  remoteUrl: z.string().default(''),
-  baseBranch: z.string().default(''),
   workBranch: z.string().default(''),
+  repositories: z.array(storyRunCheckoutSchema).default([]),
 })
 
 /** Runtime schema for one activity-log line. */
@@ -205,7 +212,7 @@ export const storyRunSchema = z.object({
   // is backfilled there rather than guarded at every reader.
   fixes: z.array(storyFixPassSchema).default([]),
   usage: z.array(storyRunUsageSchema).default([]),
-  pullRequest: storyRunPullRequestSchema.optional(),
+  pullRequests: z.array(storyRunPullRequestSchema).default([]),
   diff: z.string().optional(),
   events: z.array(storyRunEventSchema).default([]),
   sessions: z.object({

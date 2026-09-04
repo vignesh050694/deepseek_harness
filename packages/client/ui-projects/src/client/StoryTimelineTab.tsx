@@ -58,7 +58,7 @@ export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
     return () => { clearInterval(timer) }
   }, [working])
 
-  const pr = run?.pullRequest
+  const pulls = run?.pullRequests ?? []
 
   return (
     <div className={css.tlWrap}>
@@ -67,9 +67,9 @@ export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
           <h3 className={css.tlTitle}>Pipeline</h3>
           <p className={css.tlWhere}>
             {run === undefined
-              ? 'No run yet. Starting one clones the repository into your sandbox.'
+              ? "No run yet. Starting one clones this story's repositories into your sandbox."
               : run.sandbox !== undefined && run.sandbox.workdir.length > 0
-                ? `${run.sandbox.repository} · ${run.sandbox.sandboxName}:${run.sandbox.workdir}`
+                ? `${run.sandbox.repositories.map(checkout => checkout.repository).join(', ')} · ${run.sandbox.sandboxName}:${run.sandbox.workdir}`
                 : 'Preparing the sandbox checkout.'}
           </p>
         </div>
@@ -87,16 +87,24 @@ export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
         />
       </div>
 
-      {pr !== undefined && (
-        <a className={css.tlPr} href={pr.url} target="_blank" rel="noopener noreferrer">
+      {pulls.map(pr => (
+        <a
+          key={pr.url}
+          className={css.tlPr}
+          href={pr.url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           <span className={css.tlPrMark}>↗</span>
           <span className={css.tlPrText}>
-            <span className={css.tlPrTitle}>{`Pull request #${String(pr.number)} is open`}</span>
+            <span className={css.tlPrTitle}>
+              {`Pull request #${String(pr.number)} is open on ${pr.repository}`}
+            </span>
             <span className={css.tlPrUrl}>{pr.url}</span>
           </span>
           <span className={css.tlPrGo}>→</span>
         </a>
-      )}
+      ))}
 
       <ol className={css.tlList}>
         {PHASE_ORDER.map((phase, index) => {

@@ -76,9 +76,8 @@ function snapshotStory(story: ProjectStory): ProjectStory {
     ...story.description !== undefined ? { description: story.description } : {},
     priority: story.priority,
     status: story.status,
-    ...story.repository !== undefined ? { repository: story.repository } : {},
+    ...story.sources !== undefined ? { sources: story.sources } : {},
     ...story.branch !== undefined ? { branch: story.branch } : {},
-    ...story.baseBranch !== undefined ? { baseBranch: story.baseBranch } : {},
     ...story.specBundleId !== undefined ? { specBundleId: story.specBundleId } : {},
     ...story.specPacketId !== undefined ? { specPacketId: story.specPacketId } : {},
     ...story.specPacketKey !== undefined ? { specPacketKey: story.specPacketKey } : {},
@@ -212,9 +211,13 @@ export class ProjectService extends TypertRemoteService {
     const title = resolveName(request.title)
     const description = resolveOptional(request.description)
     const priority: StoryPriority = request.priority ?? 'medium'
-    const repository = resolveOptional(request.repository)
+    // Kept only where both halves are named: a source naming a repository with
+    // no branch selects nothing, and one naming a branch with no repository
+    // cannot be matched to a checkout.
+    const sources = (request.sources ?? [])
+      .filter(entry => entry.repository.trim().length > 0 && entry.baseBranch.trim().length > 0)
+      .map(entry => ({ repository: entry.repository.trim(), baseBranch: entry.baseBranch.trim() }))
     const branch = resolveOptional(request.branch)
-    const baseBranch = resolveOptional(request.baseBranch)
     const moduleId = resolveOptional(request.moduleId)
     const moduleName = resolveOptional(request.moduleName)
     const specBundleId = resolveOptional(request.specBundleId)
@@ -247,9 +250,8 @@ export class ProjectService extends TypertRemoteService {
       ...description !== undefined ? { description } : {},
       priority,
       status: 'backlog',
-      ...repository !== undefined ? { repository } : {},
+      ...sources.length > 0 ? { sources } : {},
       ...branch !== undefined ? { branch } : {},
-      ...baseBranch !== undefined ? { baseBranch } : {},
       ...specBundleId !== undefined ? { specBundleId } : {},
       ...specPacketId !== undefined ? { specPacketId } : {},
       ...specPacketKey !== undefined ? { specPacketKey } : {},

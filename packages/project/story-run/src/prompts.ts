@@ -57,10 +57,8 @@ export interface StoryBrief {
   readonly description: string
   /** Acceptance conditions, empty when the story carries none. */
   readonly acceptanceCriteria: string
-  /** `owner/name` of the repository the work lands in. */
-  readonly repository: string
-  /** The branch the work is based on. */
-  readonly baseBranch: string
+  /** `owner/name` of every repository the work lands in, in checkout order. */
+  readonly repositories: readonly string[]
   /** The packet this run realizes, absent when a person typed the requirement. */
   readonly spec?: SpecBrief
 }
@@ -121,6 +119,10 @@ export const DEFAULT_CODE_BRIEF = [
   'Implement the approved plan. Match the surrounding code in structure, naming, and comment',
   'density. Run this repository\'s own build and tests to verify your work and fix what you break;',
   'report failures you could not fix rather than deleting or weakening the test that caught them.',
+  '',
+  'If what you build serves HTTP, read its port from the PORT environment variable and bind',
+  '127.0.0.1. An operator previews your work by running it on a port the pipeline chooses; an app',
+  'that hard-codes a port, or reads one under a name only it knows, cannot be previewed at all.',
   '',
   'Do not commit, push, open a pull request, or deploy: the pipeline owns those steps.',
 ].join('\n')
@@ -218,7 +220,7 @@ function storyBlock(story: StoryBrief): string {
     return [
       '## Story',
       `Title: ${story.title}`,
-      `Repository: ${story.repository} (base branch ${story.baseBranch})`,
+      `Repositories: ${story.repositories.join(', ')}`,
       '',
       '### Requirement',
       story.description.length > 0 ? story.description : '(none supplied)',
@@ -232,7 +234,7 @@ function storyBlock(story: StoryBrief): string {
   return [
     '## Story',
     `Title: ${story.title}`,
-    `Repository: ${story.repository} (base branch ${story.baseBranch})`,
+    `Repositories: ${story.repositories.join(', ')}`,
     '',
     `## Requirement: specification packet ${spec.key}`,
     spec.title,

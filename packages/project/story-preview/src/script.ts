@@ -39,8 +39,18 @@ export const PREVIEW_PID = '.dsh/preview.pid'
 
 /** What one launch needs to know. */
 export interface LaunchRequest {
-  /** Absolute path of the run's checkout on the sandbox. */
+  /**
+   * Absolute path of the run's own directory on the sandbox. The log and pid
+   * files are written here, which keeps them outside every checkout and so out
+   * of the commits a run makes.
+   */
   readonly workdir: string
+  /**
+   * Directory the command runs in, relative to {@link workdir}. Absent runs it
+   * in the run directory itself; a run with checkouts names the one whose
+   * repository is being previewed, since nothing servable sits at the root.
+   */
+  readonly directory?: string
   /** The dev command, with placeholders already substituted. */
   readonly command: string
   /** Environment entries exported before the command runs. */
@@ -71,7 +81,11 @@ export function launchScript(request: LaunchRequest): string {
     ...exports.length > 0 ? [exports] : [],
     // < /dev/null detaches stdin; both output streams go to the log. Without
     // all three the exec channel stays open for as long as the server runs.
-    `nohup sh -c ${shellQuote(request.command)} < /dev/null >> ${PREVIEW_LOG} 2>&1 &`,
+    // The log path stays relative to the run directory while the command runs
+    // in its checkout, so a dev server's own files never land in a git tree.
+    `nohup sh -c ${shellQuote(request.directory === undefined
+      ? request.command
+      : `cd ${shellQuote(request.directory)} && ${request.command}`)} < /dev/null >> ${PREVIEW_LOG} 2>&1 &`,
     'preview_pid=$!',
     `printf '%s\\n' "$preview_pid" > ${PREVIEW_PID}`,
     // Give the command a moment to fail outright (a missing binary, a syntax

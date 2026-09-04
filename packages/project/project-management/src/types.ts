@@ -11,6 +11,22 @@ export interface ProjectRepository {
   readonly defaultBranch?: string
 }
 
+/**
+ * Where one repository's work branches off from.
+ *
+ * A story does not choose which repositories it touches — a run clones every
+ * repository its project holds and the coding phase changes the ones the work
+ * actually needs, which it can only know by reading them. What a person does
+ * choose is the branch each clone starts at, and a project with two
+ * repositories therefore carries two of these.
+ */
+export interface StorySource {
+  /** `owner/name` of the repository. */
+  readonly repository: string
+  /** The branch this repository's work branches off from. */
+  readonly baseBranch: string
+}
+
 export type StoryPriority = 'high' | 'medium' | 'low'
 export type StoryStatus = 'backlog' | 'planning' | 'coding' | 'testing' | 'deploying' | 'done'
 
@@ -44,9 +60,9 @@ export interface ProjectStory {
   readonly description?: string
   readonly priority: StoryPriority
   readonly status: StoryStatus
-  readonly repository?: string
+  /** Per-repository source branches, one for each repository the project holds. */
+  readonly sources?: readonly StorySource[]
   readonly branch?: string
-  readonly baseBranch?: string
   /** The imported bundle this story's requirement came from, absent when a person typed it. */
   readonly specBundleId?: string
   /** The stored packet this story realizes, absent when there is none. */
@@ -101,9 +117,9 @@ export interface CreateStoryRequest {
   readonly title: string
   readonly description?: string
   readonly priority?: StoryPriority
-  readonly repository?: string
+  /** Per-repository source branches; absent lets each repository use its default. */
+  readonly sources?: readonly StorySource[]
   readonly branch?: string
-  readonly baseBranch?: string
   /** The imported bundle this requirement came from. */
   readonly specBundleId?: string
   /** The stored packet this story realizes. */

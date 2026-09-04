@@ -46,6 +46,8 @@ interface HarnessScript {
     repository?: string
   }[]
   hosts?: readonly { id: string; name: string }[]
+  /** The project's repositories; a run works in every one of them. */
+  repositories?: readonly { fullName: string; defaultBranch?: string }[]
   /** Leave provisioning hanging, so a test can act on a run that is genuinely live. */
   hangProvisioning?: boolean
   /** What the provider catalogue publishes per model, for the pricing surface. */
@@ -62,7 +64,7 @@ function harness(script: HarnessScript = {}) {
       projects: [{
         id: 'proj-1',
         name: 'Demo',
-        repositories: [],
+        repositories: script.repositories ?? [{ fullName: 'acme/api' }],
         stories: script.stories ?? [],
         createdAt: 0,
         updatedAt: 0,
@@ -109,13 +111,29 @@ const STORY = { id: 'story-1', projectId: 'proj-1', title: 'Add rate limiting', 
 const HOST = { id: 'rh-1', name: 'build-box' }
 
 describe('StoryRunService.start', () => {
-  it('refuses a story that names no repository', async () => {
+  it('refuses a project that holds no repository, which a story cannot make up for', async () => {
+    // The story no longer names one: a run works in every repository its
+    // project holds, so an empty project is the only thing left to refuse.
     const instance = await service({
       stories: [{ id: 'story-1', projectId: 'proj-1', title: 'No repo' }],
       hosts: [HOST],
+      repositories: [],
     })
     await expect(instance.start({ projectId: 'proj-1', storyId: 'story-1' }))
       .rejects.toThrow(StoryRunError)
+  })
+
+  it('starts a story that names no repository, because the project names them', async () => {
+    const instance = await service({
+      stories: [{ id: 'story-1', projectId: 'proj-1', title: 'Spans both' }],
+      hosts: [HOST],
+      repositories: [{ fullName: 'acme/web' }, { fullName: 'acme/api' }],
+      hangProvisioning: true,
+    })
+
+    const started = await instance.start({ projectId: 'proj-1', storyId: 'story-1' })
+
+    expect(started.run.phase).toBe('provisioning')
   })
 
   it('refuses when the deployment has configured no sandbox', async () => {
@@ -139,7 +157,7 @@ describe('StoryRunService.start', () => {
 
     expect(started.run.phase).toBe('provisioning')
     expect(started.run.sandbox?.sandboxName).toBe('build-box')
-    expect(started.run.sandbox?.repository).toBe('acme/api')
+    expect(started.run.sandbox?.repositories).toEqual([])
   })
 
   it('refuses a second run while one is unfinished', async () => {
@@ -520,8 +538,10 @@ describe('the run-scoped sandbox shell', () => {
     return ctx
   }
 
+  const REPOS = [{ repository: 'acme/api', directory: 'api' }]
+
   it('names itself bash, because that is what runs on the sandbox', () => {
-    const tool = createSandboxBashTool(toolContext(undefined), 'acme/api', 'story/x', {
+    const tool = createSandboxBashTool(toolContext(undefined), REPOS, 'story/x', {
       maxBytes: 1024,
       timeoutMs: 1000,
     })
@@ -529,7 +549,7 @@ describe('the run-scoped sandbox shell', () => {
   })
 
   it('tells the model which checkout and branch it is working in', () => {
-    const tool = createSandboxBashTool(toolContext(undefined), 'acme/api', 'story/rate-limit', {
+    const tool = createSandboxBashTool(toolContext(undefined), REPOS, 'story/rate-limit', {
       maxBytes: 1024,
       timeoutMs: 1000,
     })
@@ -538,8 +558,36 @@ describe('the run-scoped sandbox shell', () => {
     expect(tool.description).toContain('no file-editing tool')
   })
 
+  it('names every checkout and its directory, so the agent can reach both', () => {
+    const tool = createSandboxBashTool(
+      toolContext(undefined),
+      [
+        { repository: 'acme/web', directory: 'web' },
+        { repository: 'acme/api', directory: 'api' },
+      ],
+      'story/checkout-flow',
+      { maxBytes: 1024, timeoutMs: 1000 },
+    )
+
+    // A full-stack story reaches two trees from one shell, so the description
+    // has to say which directory is which; the model cannot infer it.
+    expect(tool.description).toContain('one per repository')
+    expect(tool.description).toContain('- web/ — acme/web')
+    expect(tool.description).toContain('- api/ — acme/api')
+  })
+
+  it('speaks of one checkout when the story names one repository', () => {
+    const tool = createSandboxBashTool(toolContext(undefined), REPOS, 'story/x', {
+      maxBytes: 1024,
+      timeoutMs: 1000,
+    })
+
+    expect(tool.description).toContain("this story's checkout:")
+    expect(tool.description).not.toContain('one per repository')
+  })
+
   it('refuses rather than running anywhere when the session has no checkout', async () => {
-    const tool = createSandboxBashTool(toolContext(undefined), 'acme/api', 'story/x', {
+    const tool = createSandboxBashTool(toolContext(undefined), REPOS, 'story/x', {
       maxBytes: 1024,
       timeoutMs: 1000,
     })
@@ -550,7 +598,7 @@ describe('the run-scoped sandbox shell', () => {
   it('refuses a binding that names a machine but no directory on it', async () => {
     const tool = createSandboxBashTool(
       toolContext({ id: 'rh-1', name: 'build-box' }),
-      'acme/api',
+      REPOS,
       'story/x',
       { maxBytes: 1024, timeoutMs: 1000 },
     )
@@ -704,7 +752,7 @@ describe('a run whose clone never happened', () => {
     id: 'r9', projectId: 'p1', storyId: 's1', phase: 'failed' as const,
     sandbox: {
       sandboxId: 'rh-1', sandboxName: 'build-box',
-      workdir: '', repository: 'acme/erp', remoteUrl: '', baseBranch: 'main', workBranch: '',
+      workdir: '', workBranch: '', repositories: [],
     },
     clarifications: [], reviews: [], fixes: [], usage: [], events: [], sessions: {},
     startedAt: 1, updatedAt: 2,
@@ -721,10 +769,12 @@ describe('a run whose clone never happened', () => {
 
   it('keeps the machine that refused the clone, which is why the stub is written at all', () => {
     const parsed = storyRunSchema.parse(unprovisioned) as {
-      sandbox: { sandboxName: string; repository: string }
+      sandbox: { sandboxName: string; repositories: readonly unknown[] }
     }
     expect(parsed.sandbox.sandboxName).toBe('build-box')
-    expect(parsed.sandbox.repository).toBe('acme/erp')
+    // Which repositories the run takes is resolved at provisioning, so a run
+    // that failed before its clone names none — and must still load.
+    expect(parsed.sandbox.repositories).toEqual([])
   })
 
   it('still refuses a record naming no machine at all', () => {
@@ -891,8 +941,7 @@ describe('a packet-backed prompt', () => {
     title: 'Build the PCR builder',
     description: 'also please use tabs',
     acceptanceCriteria: '',
-    repository: 'acme/erp',
-    baseBranch: 'main',
+    repositories: ['acme/erp'],
     spec: {
       key: 'pcr-builder-01',
       title: 'PCR builder',

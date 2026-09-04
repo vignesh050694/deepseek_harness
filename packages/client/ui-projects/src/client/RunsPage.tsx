@@ -42,7 +42,9 @@ export function RunsPage({ projects, onOpenProject }: RunsPageProps) {
       projectName: p.name,
       storyTitle: s.title,
       branch: s.branch ?? 'main',
-      repository: s.repository ?? p.repositories[0]?.fullName ?? 'Default Workspace',
+      repository: (s.sources ?? []).map(source => source.repository).join(', ')
+        || p.repositories.map(repo => repo.fullName).join(', ')
+        || 'Default Workspace',
       status: s.status,
       priority: s.priority,
       createdAt: s.createdAt,

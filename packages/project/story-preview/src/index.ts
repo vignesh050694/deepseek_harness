@@ -267,23 +267,62 @@ export class StoryPreviewService extends TypertRemoteService {
    *
    * Both halves are optional: a repository with no `package.json` is ordinary,
    * and the detector is written to answer from the listing alone.
+   *
+   * The listing is the root plus a bounded probe for the two file names a
+   * Python module entry uses, one level down. A root listing cannot see
+   * `app/main.py`, and without it that rule could only claim on the presence of
+   * a directory called `app` — which a Next.js router and a Flask package also
+   * have. The probe names the two files rather than walking the tree, so a
+   * large checkout costs nothing extra.
    */
   private async readFacts(
     connection: SshConnection,
     sandbox: StoryRunSandbox,
     signal?: AbortSignal,
   ): Promise<DetectedPreviewCommand | undefined> {
+    return (await this.claimedCheckout(connection, sandbox, signal))?.proposal
+  }
+
+  /**
+   * The checkout a preview would run in, and the proposal it produced.
+   *
+   * Each checkout is probed in provisioning order and the first that any rule
+   * claims wins. A run holding a front end and the service it calls has two
+   * runnable trees and only one tunnel, so the choice is made here rather than
+   * asked of the operator, who can override the command but not the directory.
+   *
+   * When no checkout is claimed the first one is still answered, with no
+   * proposal: an operator typing their own command needs it to run somewhere
+   * that has a repository in it, not at the run root where nothing does.
+   * @param connection - the pooled SSH connection to that machine.
+   * @param sandbox - the run's directory and its checkouts.
+   * @param signal - cancels the probes.
+   * @returns the chosen checkout and any proposal, or `undefined` when the run
+   * has no checkouts at all.
+   */
+  private async claimedCheckout(
+    connection: SshConnection,
+    sandbox: StoryRunSandbox,
+    signal?: AbortSignal,
+  ): Promise<{ workdir: string; proposal?: DetectedPreviewCommand } | undefined> {
+    const first = sandbox.repositories[0]
+    if (first === undefined) return undefined
+
     const marker = '---dsh-preview-split---'
-    const outcome = await runSandboxCommand(
-      connection,
-      `ls -1A; echo '${marker}'; cat package.json 2>/dev/null || true`,
-      sandbox.workdir,
-      this.budget(signal),
-    )
-    if (outcome.exitCode !== 0) return undefined
-    const [listing = '', manifest] = outcome.stdout.split(`${marker}\n`)
-    const entries = listing.split('\n').map(line => line.trim()).filter(line => line.length > 0)
-    return detectPreviewCommand(checkoutFacts(entries, manifest))
+    for (const checkout of sandbox.repositories) {
+      const outcome = await runSandboxCommand(
+        connection,
+        `ls -1A; find . -mindepth 2 -maxdepth 2 '(' -name main.py -o -name __main__.py ')' 2>/dev/null | sed 's|^\./||'; echo '${marker}'; cat package.json 2>/dev/null || true`,
+        checkout.workdir,
+        this.budget(signal),
+      )
+      if (outcome.exitCode !== 0) continue
+      const [listing = '', manifest] = outcome.stdout.split(`${marker}\n`)
+      const entries = listing.split('\n').map(line => line.trim()).filter(line => line.length > 0)
+      const proposal = detectPreviewCommand(checkoutFacts(entries, manifest))
+      if (proposal !== undefined) return { workdir: checkout.workdir, proposal }
+    }
+    return { workdir: first.workdir }
   }
 
   /** Read the tail of a preview's log, tolerating a checkout that is already gone. */
@@ -361,6 +400,10 @@ export class StoryPreviewService extends TypertRemoteService {
 
     const resolved = await this.resolveCommand(request, connection, sandbox, signal)
     const command = renderCommand(resolved.template, resolved.remotePort)
+    // Resolved again rather than carried from detection: an operator-supplied
+    // command skips detection entirely and still has to run somewhere with a
+    // repository in it.
+    const chosen = await this.claimedCheckout(connection, sandbox, signal)
 
     // Clear whatever an earlier session left behind, here rather than at
     // teardown: this is the one moment we know a machine is reachable AND that
@@ -385,7 +428,13 @@ export class StoryPreviewService extends TypertRemoteService {
 
     const launched = await runSandboxCommand(
       connection,
-      launchScript({ workdir: sandbox.workdir, command }),
+      launchScript({
+        workdir: sandbox.workdir,
+        ...chosen === undefined
+          ? {}
+          : { directory: chosen.workdir.slice(sandbox.workdir.length + 1) },
+        command,
+      }),
       undefined,
       this.budget(signal),
     )

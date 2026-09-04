@@ -506,9 +506,12 @@ export class StoryRunService extends TypertRemoteService {
     if (project === undefined || story === undefined) {
       throw new StoryRunError('no such story in this project', 'STORY_RUN_STORY_NOT_FOUND')
     }
-    if (story.repository === undefined || story.repository.length === 0) {
+    // The project's repositories are what a run works in. A story chooses the
+    // branch each one starts at, never which of them the work touches — that is
+    // decided by the coding phase, which can only know it by reading them.
+    if (project.repositories.length === 0) {
       throw new StoryRunError(
-        'this story names no repository; choose one on the story before running it',
+        'this project holds no repository; add one to the project before running a story',
         'STORY_RUN_NO_REPOSITORY',
       )
     }
@@ -530,15 +533,15 @@ export class StoryRunService extends TypertRemoteService {
       sandbox: {
         sandboxId: sandbox.id,
         sandboxName: sandbox.name,
-        // Provisioning replaces these with the checkout it actually created;
+        // Provisioning replaces these with the checkouts it actually created;
         // recording the machine now is what lets a failed clone still say
-        // which machine refused it.
+        // which machine refused it. The repository list is empty until then
+        // because which repositories a run takes is resolved there, not here.
         workdir: '',
-        repository: story.repository,
-        remoteUrl: '',
-        baseBranch: story.baseBranch ?? '',
         workBranch: story.branch ?? '',
+        repositories: Object.freeze([]),
       },
+      pullRequests: Object.freeze([]),
       clarifications: Object.freeze([]),
       reviews: Object.freeze([]),
       fixes: Object.freeze([]),

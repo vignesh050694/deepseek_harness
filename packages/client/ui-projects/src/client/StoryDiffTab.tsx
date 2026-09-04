@@ -56,7 +56,7 @@ export function StoryDiffTab({ run }: StoryDiffTabProps) {
         </div>
         {run?.sandbox !== undefined && (
           <div className={css.diffRepoLabel}>
-            {`${run.sandbox.repository} · ${run.sandbox.workBranch}`}
+            {`${run.sandbox.repositories.map(checkout => checkout.repository).join(', ')} · ${run.sandbox.workBranch}`}
           </div>
         )}
         <ul className={css.diffFileList}>

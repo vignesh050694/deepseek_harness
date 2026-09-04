@@ -29,6 +29,37 @@ describe('detectPreviewCommand', () => {
     expect(proposal?.confidence).toBe('high')
   })
 
+  it('claims a Python package run as a module, which no root listing can see', () => {
+    const proposal = detectPreviewCommand(checkoutFacts(
+      ['app', 'tests', 'README.md', 'app/main.py'],
+      undefined,
+    ))
+
+    expect(proposal?.command).toBe('PORT={{port}} python3 -m app.main')
+    expect(proposal?.evidence).toContain('app/main.py')
+    // The port is a guess: nothing in the checkout says which variable the
+    // app reads, so the operator is told to check before starting.
+    expect(proposal?.confidence).toBe('low')
+  })
+
+  it('runs a package directly when its entry is __main__.py', () => {
+    const proposal = detectPreviewCommand(checkoutFacts(['svc', 'svc/__main__.py'], undefined))
+
+    expect(proposal?.command).toBe('PORT={{port}} python3 -m svc')
+  })
+
+  it('leaves a Flask checkout to the Flask rule, module entry or not', () => {
+    const proposal = detectPreviewCommand(checkoutFacts(['app.py', 'app', 'app/main.py'], undefined))
+
+    expect(proposal?.command).toContain('flask --app app')
+  })
+
+  it('proposes nothing for a checkout whose only main.py is at the root', () => {
+    // A root main.py is not a package entry, and `python -m main` would be a
+    // different command with different semantics.
+    expect(detectPreviewCommand(checkoutFacts(['main.py', 'README.md'], undefined))).toBeUndefined()
+  })
+
   it('pins the Vite port with --strictPort so the tunnel cannot land on nothing', () => {
     const proposal = detectPreviewCommand(checkoutFacts(
       ['package.json', 'src'],
@@ -110,6 +141,20 @@ describe('launchScript', () => {
   it('detaches every stream so the exec channel can close', () => {
     expect(script).toContain('< /dev/null')
     expect(script).toContain('>> .dsh/preview.log 2>&1 &')
+  })
+
+  it('runs the command in the named checkout while the log stays at the run root', () => {
+    const nested = launchScript({ workdir: '/srv/run', directory: 'api', command: 'npm run dev' })
+
+    // cd into the run directory first, so the log and pid land outside every
+    // checkout and cannot reach a commit; the server itself runs in the repo.
+    expect(nested).toContain("cd '/srv/run'")
+    expect(nested).toContain("nohup sh -c 'cd '\\''api'\\'' && npm run dev'")
+    expect(nested).toContain('>> .dsh/preview.log 2>&1 &')
+  })
+
+  it('runs in the run directory itself when no checkout is named', () => {
+    expect(script).toContain("nohup sh -c 'npm run dev'")
   })
 
   it('passes the operator command as one quoted argument', () => {

@@ -515,11 +515,15 @@ export function ProjectStoryBoard({
                             <p className={css.storyDesc}>{story.description}</p>
                           )}
 
-                          {(story.branch || story.repository) && (
+                          {(story.branch || (story.sources?.length ?? 0) > 0) && (
                             <div className={css.storyBranchRow}>
                               <IconBranchOutline16 size={11} />
                               <span className={css.storyBranchText}>
-                                {story.repository ? `${story.repository} @ ` : ''}
+                                {(story.sources?.length ?? 0) > 1
+                                  ? `${String(story.sources?.length ?? 0)} repos @ `
+                                  : story.sources?.[0] !== undefined
+                                    ? `${story.sources[0].repository} @ `
+                                    : ''}
                                 {story.branch ? story.branch : 'main'}
                               </span>
                             </div>
