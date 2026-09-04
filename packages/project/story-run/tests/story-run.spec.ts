@@ -19,10 +19,10 @@ import {
   renderClarifications,
   specDigest,
 } from '../src/prompts.ts'
-import { joinRemote, parentOf, pathSegment, provisionScript } from '../src/sandbox.ts'
+import { joinRemote, parentOf, pathSegment, provisionScript, pushFailureMessage } from '../src/sandbox.ts'
 import { SANDBOX_BASH_NAME, createSandboxBashTool } from '../src/tool.ts'
 import {
-  goldenSetFailures, latestAcceptance, normalizeFinding, normalizeQuestion,
+  goldenSetFailures, latestAcceptance, noChangesMessage, normalizeFinding, normalizeQuestion,
   storyStatusFor, turnFailure, validateAnswers,
 } from '../src/pipeline.ts'
 import type { ClarificationRound, StoryReview, StoryRunListValue } from '../src/types.ts'
@@ -220,6 +220,54 @@ describe('provisionScript', () => {
     const script = provisionScript(request)
     expect(script).toContain("--branch 'main'")
     expect(script).toContain("git checkout -q -b 'story/rate-limit'")
+  })
+})
+
+describe('noChangesMessage', () => {
+  it('reads a completed turn that wrote nothing as a judgement about the work', () => {
+    expect(noChangesMessage(undefined))
+      .toBe('the coding agent finished without changing any file, so there is nothing to review or publish')
+  })
+
+  it('names the failure that cut the turn off, which is the part worth acting on', () => {
+    const message = noChangesMessage('the model request failed (PI_AI_ERROR): Provider returned error')
+
+    expect(message).toContain('stopped before writing anything')
+    expect(message).toContain('Provider returned error')
+  })
+})
+
+describe('pushFailureMessage', () => {
+  const outcome = (stderr: string) => ({
+    command: 'git push',
+    exitCode: 128,
+    stdout: '',
+    stderr,
+  })
+
+  it('names the write-access remedy when GitHub authenticated the account and refused it', () => {
+    const message = pushFailureMessage('acme/api', outcome(
+      'remote: Permission to acme/api.git denied to octocat.\n'
+      + "fatal: unable to access 'https://github.com/acme/api.git/': The requested URL returned error: 403",
+    ))
+
+    expect(message).toContain('can read acme/api but cannot push to it')
+    expect(message).toContain('"repo" scope')
+    expect(message).toContain('denied to octocat')
+  })
+
+  it('names the reconnect remedy when GitHub would not accept the token at all', () => {
+    const message = pushFailureMessage('acme/api', outcome(
+      'remote: Invalid username or token.\nfatal: Authentication failed',
+    ))
+
+    expect(message).toContain('refused the connected token')
+    expect(message).toContain('Sign in to GitHub again')
+  })
+
+  it('passes an unrecognised failure through untouched', () => {
+    expect(pushFailureMessage('acme/api', outcome('error: failed to push some refs')))
+      .toBe('error: failed to push some refs')
   })
 })
 

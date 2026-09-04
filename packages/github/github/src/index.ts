@@ -31,6 +31,7 @@ import {
   fetchRepos,
   pollAccessToken,
   requestDeviceCode,
+  requestJson,
 } from './github-api.ts'
 import type { GithubEndpoints } from './github-api.ts'
 import { DeviceFlowTracker as DeviceFlowTrackerValue } from './device.ts'
@@ -652,28 +653,29 @@ export class GithubService extends TypertRemoteService {
     const fullName = this.validateFullName(request.fullName)
     const token = await this.requireToken()
     const path = fullName.split('/').map(segment => encodeURIComponent(segment)).join('/')
-    const response = await fetch(`${this.endpoints.apiBaseUrl}/repos/${path}/pulls`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Accept': 'application/vnd.github+json',
-        'Content-Type': 'application/json',
+    // Through the shared helper, which carries the deadline. A bare `fetch`
+    // here had none, and this is the ONE call in the domain a story run makes
+    // while an operator watches a phase: with no timeout, a stalled connection
+    // left `publishing` running forever, reporting neither success nor failure
+    // and never releasing the run to its terminal phase.
+    const data = await requestJson(
+      `${this.endpoints.apiBaseUrl}/repos/${path}/pulls`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: request.title,
+          body: request.body,
+          head: request.head,
+          base: request.base,
+        }),
       },
-      body: JSON.stringify({
-        title: request.title,
-        body: request.body,
-        head: request.head,
-        base: request.base,
-      }),
-    })
-    const text = await response.text()
-    if (!response.ok) {
-      throw new GithubError(
-        `GitHub refused the pull request (${String(response.status)}): ${text.slice(0, 400)}`,
-        'GITHUB_API_ERROR',
-      )
-    }
-    const data = JSON.parse(text) as { html_url?: string; number?: number }
+      this.httpTimeoutMs,
+    ) as { html_url?: string; number?: number }
     if (typeof data.html_url !== 'string' || typeof data.number !== 'number') {
       throw new GithubError('GitHub accepted the pull request but named neither its URL nor its number', 'GITHUB_API_ERROR')
     }

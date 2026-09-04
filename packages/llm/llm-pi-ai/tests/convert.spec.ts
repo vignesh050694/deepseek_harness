@@ -763,6 +763,25 @@ describe('mapStopReason / mapUsage', () => {
     }))).toMatchObject({ kind: 'error', failure: { code: 'QUOTA' } })
     expect(mapStopReason(assistant({ stopReason: 'error', errorMessage: 'HTTP 500: backend down' })))
       .toMatchObject({ kind: 'error', failure: { code: 'SERVER' } })
+    // A gateway relaying an origin at capacity, in prose and with no status
+    // digits to match. Unclassified this fell through to PI_AI_ERROR, which no
+    // retry policy covers, so a phase failed outright on a condition that
+    // clears by waiting — the commonest answer a free-tier route gives.
+    expect(mapStopReason(assistant({
+      stopReason: 'error',
+      errorMessage: 'Upstream error from Nvidia: Service temporarily overloaded',
+    }))).toMatchObject({ kind: 'error', failure: { code: 'SERVER' } })
+    expect(mapStopReason(assistant({
+      stopReason: 'error',
+      errorMessage: 'The model is temporarily unavailable, please try again later',
+    }))).toMatchObject({ kind: 'error', failure: { code: 'SERVER' } })
+    // The gateway's most anonymous upstream failure, and the one a free route
+    // gives most often. It names no status and no symptom, so it fell through to
+    // PI_AI_ERROR and killed the phase with the retry policy never consulted.
+    expect(mapStopReason(assistant({
+      stopReason: 'error',
+      errorMessage: 'Provider returned error',
+    }))).toMatchObject({ kind: 'error', failure: { code: 'SERVER' } })
     expect(mapStopReason(assistant({ stopReason: 'error', errorMessage: 'provider timed out' })))
       .toMatchObject({ kind: 'error', failure: { code: 'TIMEOUT' } })
     expect(mapStopReason(assistant({ stopReason: 'error', errorMessage: 'ECONNRESET socket closed' })))

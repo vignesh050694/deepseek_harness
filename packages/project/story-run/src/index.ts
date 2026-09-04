@@ -88,7 +88,7 @@ export {
 } from './sandbox.ts'
 export type { ProvisionRequest, SandboxCommandBudget, SandboxCommandOutcome } from './sandbox.ts'
 export {
-  SPEC_DIR, StoryRunPipeline, goldenSetFailures, latestAcceptance, normalizeFinding,
+  SPEC_DIR, StoryRunPipeline, goldenSetFailures, latestAcceptance, noChangesMessage, normalizeFinding,
   normalizeQuestion, storyStatusFor, validateAnswers,
 } from './pipeline.ts'
 export { SANDBOX_BASH_NAME, createSandboxBashTool, installSandboxShell } from './tool.ts'

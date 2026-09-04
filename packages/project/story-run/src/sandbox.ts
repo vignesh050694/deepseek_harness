@@ -342,6 +342,40 @@ export async function pushBranch(
 }
 
 /**
+ * Turn a refused push into something the operator can act on.
+ *
+ * Git reports an unusable credential as a wall of remote output, and the two
+ * causes behind it read almost identically to whoever is watching the run: a
+ * token GitHub will not accept at all, and a token GitHub accepts but that
+ * carries no write access to this repository. Only the second names the
+ * account it authenticated as, so that is what separates them here, and each
+ * is answered with the remedy that actually clears it. Git's own output is
+ * kept on the end either way, because a third cause neither branch
+ * anticipated must still be readable.
+ * @param repository - the `owner/name` the push was aimed at.
+ * @param outcome - the push that exited non-zero.
+ * @returns the explanation the run fails with.
+ */
+export function pushFailureMessage(repository: string, outcome: SandboxCommandOutcome): string {
+  const output = outcome.stderr.trim() || outcome.stdout.trim()
+  const denied = /permission to .+ denied|\b403\b/i.test(output)
+  const rejected = /authentication failed|invalid username or (?:password|token)|could not read username|\b401\b/i.test(output)
+  if (denied) {
+    return `the connected GitHub account can read ${repository} but cannot push to it.`
+      + ' The GitHub sign-in mints a GitHub App user token, which reaches only the repositories that'
+      + ' app was installed on and only with the permissions it was granted — write need not be among'
+      + ` them. Install the app on ${repository} with write access, or put a classic token carrying the`
+      + ` "repo" scope in GITHUB_TOKEN in the harness credentials file. Git reported: ${output}`
+  }
+  if (rejected) {
+    return `GitHub refused the connected token for ${repository}.`
+      + ' Sign in to GitHub again, or replace GITHUB_TOKEN in the harness credentials file with a'
+      + ` current token carrying the "repo" scope. Git reported: ${output}`
+  }
+  return output
+}
+
+/**
  * Remove one run's checkout from the sandbox.
  * @param connection - the pooled SSH connection to that machine.
  * @param workdir - the directory to remove.

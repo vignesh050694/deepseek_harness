@@ -63,6 +63,7 @@ import {
   pathSegment,
   provisionCheckout,
   pushBranch,
+  pushFailureMessage,
   readDiff,
   runSandboxCommand,
   writeRemoteFile,
@@ -290,6 +291,25 @@ function sumUsage(events: readonly SessionEvent[]): Omit<StoryRunUsage, 'role' |
     ...cacheWrite === 0 ? {} : { cacheWriteTokens: cacheWrite },
     ...reasoning === 0 ? {} : { reasoningTokens: reasoning },
   }
+}
+
+/**
+ * Why a run stopped when its coding phase left the checkout unchanged.
+ *
+ * Two conditions reach here and an operator has to tell them apart: an agent
+ * that ran to completion and wrote nothing, which is a judgement about the
+ * story or the prompt, and an agent cut off before it could write, which is a
+ * transport failure that says nothing about either. The second names the
+ * failure it was cut off by, because that is the part worth acting on.
+ * @param agentFailure - what ended the coding turn early, absent when it
+ * finished on its own.
+ * @returns the message the run fails with.
+ */
+export function noChangesMessage(agentFailure: string | undefined): string {
+  return agentFailure === undefined
+    ? 'the coding agent finished without changing any file, so there is nothing to review or publish'
+    : `the coding agent stopped before writing anything (${agentFailure}), so there is nothing to`
+      + ' review or publish'
 }
 
 /**
@@ -855,6 +875,23 @@ export class StoryRunPipeline {
     await this.record(run.id, 'command', commit.command, commit.exitCode ?? undefined)
     const diff = await this.readBoundedDiff(connection, sandbox, signal)
 
+    // Nothing to review and nothing to publish. `commitWork` documents its
+    // non-zero exit as the caller's to interpret, and this is that reading:
+    // an empty diff against the base means the coding agent left the checkout
+    // exactly as it cloned it. Read from the diff rather than the commit's
+    // exit status, because a later fix pass that changes nothing is not the
+    // same condition — earlier passes may already have committed work worth
+    // publishing, and only the diff knows the difference.
+    //
+    // Stopping here is the point. Carried forward, this run reviewed an empty
+    // diff twice, produced findings about code that was never written, pushed
+    // a branch identical to its base, and died at the pull request on a 422
+    // that named none of it — every model call after this line spent against
+    // nothing, which on a rate-limited route is also the next failure.
+    if (diff.trim().length === 0) {
+      throw new StoryRunError(noChangesMessage(outcome.failure), 'STORY_RUN_NO_CHANGES')
+    }
+
     await this.store.mutate(run.id, current => ({
       ...current,
       diff,
@@ -997,7 +1034,7 @@ export class StoryRunPipeline {
     await this.record(run.id, 'command', `git push --set-upstream origin ${sandbox.workBranch}`, pushed.exitCode ?? -1)
     if (pushed.exitCode !== 0) {
       throw new StoryRunError(
-        `pushing ${sandbox.workBranch} failed: ${pushed.stderr.trim() || pushed.stdout.trim()}`,
+        `pushing ${sandbox.workBranch} failed: ${pushFailureMessage(sandbox.repository, pushed)}`,
         'STORY_RUN_PUSH_FAILED',
       )
     }

@@ -97,6 +97,16 @@
       config:
         agentPreset: story
         sandboxRoot: !!js process.env.SWFT_STORY_RUN_ROOT ?? '/tmp/cadence-runs'
+        # Output ceilings, stated because this deployment routes through a
+        # gateway that RESERVES `max_tokens x output price` against the account
+        # balance for as long as a request is in flight. At the 16384 default a
+        # single planning call on an expensive route can commit more than the
+        # balance holds and be refused for money it would never have spent.
+        # These are per MESSAGE, not per phase: an agent still takes as many
+        # steps as the work needs. Raise them for a deployment whose agents
+        # write very large files in one step.
+        agentMaxTokens: 8192
+        clarifyMaxTokens: 4096
         # This deployment fixes everything its reviews raise, not only what
         # makes the change wrong; `maxCodingPasses` bounds the loop.
         fixSeverity: minor

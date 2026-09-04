@@ -56,6 +56,25 @@ function classifyPiAiError(message: string): string {
   if (/\b429\b|rate.?limit/i.test(message)) return 'RATE_LIMIT'
   if (/\b400\b|invalid.?request/i.test(message)) return 'INVALID_REQUEST'
   if (/\b5\d\d\b/.test(message)) return 'SERVER'
+  // An upstream at capacity, reported in prose rather than with a status code.
+  // A gateway fronting many providers relays the origin's own words — "Upstream
+  // error from <vendor>: Service temporarily overloaded" carries no digits for
+  // the test above to match, and free-tier routes answer this constantly. It is
+  // a server-side transient by definition, so it classifies as SERVER and
+  // becomes eligible for the retry policy; left unclassified it fell through to
+  // PI_AI_ERROR and failed the phase outright on a condition that clears by
+  // waiting.
+  if (/\b(?:overloaded|temporarily unavailable|at capacity|no capacity|try again later)\b/i.test(message)) {
+    return 'SERVER'
+  }
+  // The same failure one step more anonymous: a gateway that relays none of the
+  // origin's wording at all. OpenRouter answers an upstream that did not come
+  // back with a bare "Provider returned error" — no status digits, no symptom,
+  // nothing the tests above can match — and free routes answer it constantly.
+  // It is an upstream failure by construction: the gateway reached a provider
+  // and got nothing usable back, so it joins the retryable set rather than
+  // failing the phase outright on a condition the next attempt usually clears.
+  if (/provider returned error/i.test(message)) return 'SERVER'
   if (/\btime(?:d)?\s*out\b|timeout/i.test(message)) return 'TIMEOUT'
   // A stream truncated before the provider's terminal event: each pi-ai provider
   // throws its own wording when the wire closes mid-response without a terminal
