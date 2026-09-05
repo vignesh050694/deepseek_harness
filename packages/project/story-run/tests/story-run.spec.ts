@@ -240,6 +240,52 @@ describe('provisionScript', () => {
     expect(script).toContain("--branch 'main'")
     expect(script).toContain("git checkout -q -b 'story/rate-limit'")
   })
+
+  it('asks the remote what it has before deciding how to check out', () => {
+    const script = provisionScript(request)
+    const listed = script.indexOf('ls-remote --heads')
+    const cloned = script.indexOf('clone --quiet')
+
+    expect(listed).toBeGreaterThan(-1)
+    expect(listed).toBeLessThan(cloned)
+  })
+
+  it('creates and pushes the base branch when the remote has no branches at all', () => {
+    // GitHub reports default_branch "main" for a repository that has never been
+    // pushed to, so the run arrives asking for a branch that does not exist.
+    const script = provisionScript(request)
+
+    expect(script).toContain('if [ -z "$DSH_REMOTE_REFS" ]; then')
+    expect(script).toContain("git symbolic-ref HEAD 'refs/heads/main'")
+    expect(script).toContain("git commit --quiet --allow-empty -m 'Initial commit'")
+    expect(script).toContain("push --quiet --set-upstream origin 'main'")
+  })
+
+  it('refuses rather than orphaning a branch when the remote has other branches', () => {
+    // Creating the base branch here would put a root commit beside real history
+    // and hand the coding phase an empty tree, so this case must stay a failure.
+    const script = provisionScript(request)
+
+    expect(script).toContain("grep -Fqx 'refs/heads/main'")
+    expect(script).toContain('has no branch')
+    expect(script).toContain('exit 5')
+  })
+
+  it('does not let an unreadable remote look like an empty one', () => {
+    // `VAR=$(git ... | cut)` would take `cut`'s exit status, so a refused
+    // listing would fall through to the empty-repository path.
+    const script = provisionScript(request)
+    const assignment = script.split('\n').find(line => line.startsWith('DSH_REMOTE_REFS='))
+    expect(assignment).toBeDefined()
+    const substitution = assignment!.slice(assignment!.indexOf('$(') + 2, assignment!.lastIndexOf(')'))
+
+    expect(substitution).toContain('ls-remote')
+    expect(substitution).not.toContain('|')
+    // The field is cut on its own line instead, off the captured variable.
+    expect(script).toContain('DSH_REMOTE_HEADS=$(printf')
+    expect(script).toContain('could not list branches')
+    expect(script).toContain('exit 4')
+  })
 })
 
 describe('routeFor', () => {

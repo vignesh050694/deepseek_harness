@@ -147,6 +147,88 @@ export function logScript(workdir: string, maxBytes: number): string {
 }
 
 /**
+ * Compose the script that reports whether anything is already listening on the
+ * port a preview is about to bind.
+ *
+ * This exists because the preview port is chosen per DEPLOYMENT while the
+ * cleanup before a launch is per RUN: `stopScript` can only kill what the pid
+ * file in *this* run's directory names. Two runs on one sandbox are therefore
+ * handed the same port, and a dev server another run left behind keeps it. The
+ * tunnel would then connect happily, and the operator would be shown a
+ * different story's application with nothing to say it was the wrong one —
+ * which is worse than any error, because it looks like it worked.
+ *
+ * Answers `unknown` rather than guessing when the machine has no tool to ask
+ * with. A missing `ss` is not evidence that a port is free, and it is not a
+ * reason to refuse a preview either; the caller proceeds, as it did before this
+ * check existed.
+ *
+ * @param port - the loopback port the command is about to bind.
+ * @returns the script text, printing `busy`, `free`, or `unknown` on stdout.
+ */
+export function portProbeScript(port: number): string {
+  const value = shellQuote(String(port))
+  return [
+    `probe_port=${value}`,
+    'if command -v ss >/dev/null 2>&1; then',
+    '  if ss -ltnH "sport = :$probe_port" 2>/dev/null | grep -q .; then echo busy; else echo free; fi',
+    'elif command -v netstat >/dev/null 2>&1; then',
+    // The address column ends at the port, so anchor on the separator before it
+    // and the whitespace after: `:5173 ` must not match `:51730 ` or `:15173 `.
+    '  if netstat -ltn 2>/dev/null | grep -qE "[:.]${probe_port}[[:space:]]"; then echo busy; else echo free; fi',
+    'else',
+    '  echo unknown',
+    'fi',
+  ].join('\n')
+}
+
+/**
+ * Compose the script that finds the first free port at or above a base.
+ *
+ * Used when the port was NOT pinned by a person — it came from a detection
+ * proposal or from this package's own default — in which case the exact number
+ * carries no intent and moving it costs nothing. A pinned port is never moved:
+ * an operator who typed one is answering a question about their application,
+ * and quietly serving somewhere else would make that answer a lie.
+ *
+ * Prints the port it settled on, `none` when the whole span is occupied, or the
+ * base unchanged when the machine has no tool to ask with — the same
+ * "absence of evidence is not evidence" rule {@link portProbeScript} follows.
+ *
+ * @param base - the first port to consider.
+ * @param span - how many consecutive ports to try before giving up.
+ * @returns the script text, printing one port number or `none` on stdout.
+ */
+export function freePortScript(base: number, span: number): string {
+  // Bare integers, deliberately NOT shell-quoted. `$(( … ))` is arithmetic
+  // context, where a quoted operand is a syntax error and not a safer literal:
+  // `$((probe_port + '64'))` aborts the assignment, leaves `probe_end` unset,
+  // and the comparison below then fails every time — so the loop never runs and
+  // a sandbox with sixty free ports reports none. Truncated here so nothing but
+  // digits can reach the shell.
+  const first = Math.trunc(base)
+  const end = first + Math.trunc(span)
+  return [
+    `probe_port=${String(first)}`,
+    `probe_end=${String(end)}`,
+    'if command -v ss >/dev/null 2>&1; then probe_tool=ss',
+    'elif command -v netstat >/dev/null 2>&1; then probe_tool=netstat',
+    // No tool, no evidence: hand back what was asked for and let the launch
+    // proceed exactly as it did before this search existed.
+    'else printf \'%s\\n\' "$probe_port"; exit 0; fi',
+    'while [ "$probe_port" -lt "$probe_end" ]; do',
+    '  if [ "$probe_tool" = ss ]; then',
+    '    ss -ltnH "sport = :$probe_port" 2>/dev/null | grep -q . || { printf \'%s\\n\' "$probe_port"; exit 0; }',
+    '  else',
+    '    netstat -ltn 2>/dev/null | grep -qE "[:.]${probe_port}[[:space:]]" || { printf \'%s\\n\' "$probe_port"; exit 0; }',
+    '  fi',
+    '  probe_port=$((probe_port + 1))',
+    'done',
+    'printf \'none\\n\'',
+  ].join('\n')
+}
+
+/**
  * Compose the script that reports whether a recorded pid is still alive.
  * @param workdir - absolute path of the run's checkout on the sandbox.
  * @returns the script text, printing `alive` or `dead` on stdout.

@@ -14,13 +14,15 @@ Phase agents do not use `ctx.shell`. The pipeline registers their only shell its
 
 The same choice removes the file tools question: the agent reads with `cat`/`grep` and writes with a heredoc, because `ctx.fs` resolves on the harness machine and there is no routed filesystem provider yet.
 
+**An empty repository is provisioned, not refused.** GitHub reports `default_branch: "main"` for a repository that has never been pushed to, so the base branch a run is given there names a branch that does not exist and `git clone --branch main` fails. Provisioning therefore lists the remote's branches before it clones: a remote with **no** branches gets its base branch created from an empty root commit and pushed, which is what gives the run the remote-tracking ref its diff is measured against and the base its pull request is opened against. A base branch missing from a repository that has *other* branches stays a failure (exit 5, naming the branches that do exist) — creating it there would put an orphan root commit beside real history and hand the coding phase an empty tree to build on. A remote that cannot be listed at all is its own failure (exit 4) rather than being mistaken for an empty one.
+
 The GitHub token reaches the clone over that connection's stdin and is read into a shell variable. It is never an argument, never written into `.git/config`, and never part of a stored record — `GithubService.checkoutCredentials()`, the host-only accessor this package clones with, is deliberately not a Remote.
 
 ## The phases
 
 | Phase | What runs | What ends it |
 | --- | --- | --- |
-| `provisioning` | `git clone` of the base branch into the run's directory, then the work branch | the checkout exists |
+| `provisioning` | `git ls-remote`, then a clone of the base branch into the run's directory — or its creation when the remote is empty — then the work branch | the checkout exists |
 | `clarifying` | one auxiliary model request per round, given the story and the checkout's own tree, README, and recent commits | the model asks nothing, the answers arrive, or `maxClarificationRounds` is spent |
 | `planning` | one agent reading the repository | a plan whose JSON parses |
 | `coding` | one agent implementing the plan, then a commit and a diff read back over SSH | the diff is recorded |

@@ -21,6 +21,9 @@ import type { DetectedPreviewCommand, PreviewCheckoutFacts } from './types.ts'
 /** The port a proposal falls back to when nothing in the checkout names one. */
 export const DEFAULT_PREVIEW_PORT = 5173
 
+/** The token a command carries where the resolved port belongs. */
+export const PORT_PLACEHOLDER = '{{port}}'
+
 /**
  * Substitute the placeholders a command template may carry.
  * @param template - the command, possibly containing `{{port}}`.
@@ -28,7 +31,29 @@ export const DEFAULT_PREVIEW_PORT = 5173
  * @returns the command with every placeholder replaced.
  */
 export function renderCommand(template: string, port: number): string {
-  return template.replaceAll('{{port}}', String(port))
+  return template.replaceAll(PORT_PLACEHOLDER, String(port))
+}
+
+/**
+ * Whether this service may move a command's port to dodge a collision.
+ *
+ * Two things have to be true, and the second is the one that bites. A port a
+ * person pinned is theirs to keep. And a command with no `{{port}}` in it names
+ * its port in its own text: choosing a different one would point the tunnel at
+ * a port the server was never told to bind, which is a preview that starts,
+ * reports itself healthy, and serves nothing.
+ *
+ * That case is reached by an ordinary path, not a strange one — a surface that
+ * shows the last RENDERED command for editing hands it straight back with the
+ * placeholder already substituted, so the second launch silently has a hard
+ * port where the first had a template.
+ *
+ * @param template - the command as it will be rendered.
+ * @param pinned - whether a person named the port explicitly.
+ * @returns whether a free-port search may replace the resolved port.
+ */
+export function portIsMovable(template: string, pinned: boolean): boolean {
+  return !pinned && template.includes(PORT_PLACEHOLDER)
 }
 
 /** One detection rule: a predicate over the facts, and the command it proposes. */
@@ -99,6 +124,28 @@ const RULES: readonly Rule[] = [
       evidence: 'manage.py at the repository root (Django)',
       confidence: 'high',
     }),
+  },
+  {
+    // Angular: `ng serve` reads NEITHER a PORT variable nor --strictPort. It
+    // takes --host and --port after the `--` split and nothing else, so an
+    // Angular checkout left to the generic script rule below gets `PORT=<n> npm
+    // run start`, silently ignores it, binds its own 4200, and the tunnel then
+    // waits on a port nothing is listening to — a failure that looks like a
+    // dead server rather than a wrong flag.
+    //
+    // Ahead of Vite because Angular's own builder runs Vite underneath: a
+    // project that also declares `vite` directly is still an Angular project,
+    // and --strictPort would abort the very server it is meant to pin.
+    claims: facts => has(facts, '@angular/core') && firstScript(facts, ['start', 'serve', 'dev']).length > 0,
+    propose: (facts) => {
+      const script = firstScript(facts, ['start', 'serve', 'dev'])
+      return {
+        command: `npm run ${script} -- --host 127.0.0.1 --port {{port}}`,
+        remotePort: DEFAULT_PREVIEW_PORT,
+        evidence: `@angular/core dependency and a "${script}" script in package.json`,
+        confidence: 'high',
+      }
+    },
   },
   {
     // Vite: --host/--port/--strictPort are honoured after the `--` split.

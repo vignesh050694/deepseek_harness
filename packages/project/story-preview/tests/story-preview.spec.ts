@@ -11,8 +11,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { StoryPreviewService } from '../src/index.ts'
 import { StoryPreviewError } from '../src/runtime.ts'
-import { checkoutFacts, detectPreviewCommand, renderCommand, DEFAULT_PREVIEW_PORT } from '../src/detect.ts'
-import { launchScript, livenessScript, logScript, stopScript } from '../src/script.ts'
+import { checkoutFacts, detectPreviewCommand, portIsMovable, renderCommand, DEFAULT_PREVIEW_PORT } from '../src/detect.ts'
+import { freePortScript, launchScript, livenessScript, logScript, portProbeScript, stopScript } from '../src/script.ts'
 import { openTunnel, probePort, waitForPort } from '../src/tunnel.ts'
 import type { StoryPreview } from '../src/types.ts'
 
@@ -68,6 +68,40 @@ describe('detectPreviewCommand', () => {
     expect(proposal?.command).toContain('--strictPort')
     expect(proposal?.command).toContain('--host 127.0.0.1')
     expect(proposal?.remotePort).toBe(DEFAULT_PREVIEW_PORT)
+  })
+
+  it('gives Angular --port, because ng serve ignores a PORT variable', () => {
+    const proposal = detectPreviewCommand(checkoutFacts(
+      ['package.json', 'angular.json', 'src'],
+      JSON.stringify({
+        scripts: { start: 'ng serve', build: 'ng build' },
+        dependencies: { '@angular/core': '^20.0.0' },
+      }),
+    ))
+
+    expect(proposal?.command).toBe('npm run start -- --host 127.0.0.1 --port {{port}}')
+    expect(proposal?.command).not.toContain('PORT=')
+    // ng serve rejects it outright, so pinning the port this way would abort
+    // the server rather than bind it.
+    expect(proposal?.command).not.toContain('--strictPort')
+    expect(proposal?.confidence).toBe('high')
+    expect(proposal?.remotePort).toBe(DEFAULT_PREVIEW_PORT)
+  })
+
+  it('keeps an Angular project that also declares vite on the Angular rule', () => {
+    // Angular's builder runs Vite underneath, so the dependency can legitimately
+    // be declared; --strictPort would then break the server it aims to pin.
+    const proposal = detectPreviewCommand(checkoutFacts(
+      ['package.json', 'angular.json'],
+      JSON.stringify({
+        scripts: { start: 'ng serve' },
+        dependencies: { '@angular/core': '^20.0.0' },
+        devDependencies: { vite: '^7' },
+      }),
+    ))
+
+    expect(proposal?.command).not.toContain('--strictPort')
+    expect(proposal?.evidence).toContain('@angular/core')
   })
 
   it('binds Next to loopback rather than accepting its routable default', () => {
@@ -133,7 +167,95 @@ describe('renderCommand', () => {
   })
 })
 
+describe('portIsMovable', () => {
+  it('may move an unpinned port when the command carries the placeholder', () => {
+    expect(portIsMovable('npm start -- --port {{port}}', false)).toBe(true)
+  })
+
+  it('will not move a port a person pinned', () => {
+    expect(portIsMovable('npm start -- --port {{port}}', true)).toBe(false)
+  })
+
+  it('will not move a port the command names in its own text', () => {
+    // The case that actually happens: a surface shows the last RENDERED command
+    // for editing and hands it straight back, placeholder already substituted.
+    // Moving the port then binds the server to 5173 and points the tunnel at
+    // 5174 — a preview that starts, looks healthy, and serves nothing.
+    expect(portIsMovable('npm start -- --port 5173', false)).toBe(false)
+    expect(portIsMovable('PORT=5173 npm start', false)).toBe(false)
+  })
+})
+
 /* ------------------------------------------------------------------ script */
+
+describe('portProbeScript', () => {
+  const script = portProbeScript(5173)
+
+  it('answers busy, free, or unknown and nothing else', () => {
+    expect(script).toContain('echo busy')
+    expect(script).toContain('echo free')
+    expect(script).toContain('echo unknown')
+  })
+
+  it('degrades to unknown rather than claiming a port is free', () => {
+    // A machine with neither ss nor netstat has told us nothing. Reporting
+    // `free` there would reintroduce the silent wrong-application case this
+    // probe exists to prevent.
+    const branches = script.split(/\r?\n/).filter(line => line.trim().startsWith('echo '))
+
+    expect(branches.at(-1)?.trim()).toBe('echo unknown')
+  })
+
+  it('does not match a port that merely contains the one asked about', () => {
+    // `:51730` and `:15173` both contain `5173`; only `:5173` followed by
+    // whitespace is this port.
+    expect(script).toContain('[:.]${probe_port}[[:space:]]')
+  })
+
+  it('quotes the port instead of interpolating it into shell syntax', () => {
+    expect(portProbeScript(4200)).toContain("probe_port='4200'")
+  })
+})
+
+describe('freePortScript', () => {
+  const script = freePortScript(5173, 64)
+
+  it('walks upward from the base and stops at the first free port', () => {
+    expect(script).toContain('probe_port=5173')
+    expect(script).toContain('probe_end=5237')
+    expect(script).toContain('probe_port=$((probe_port + 1))')
+    expect(script).toContain('while [ "$probe_port" -lt "$probe_end" ]; do')
+  })
+
+  it('never quotes an operand inside arithmetic', () => {
+    // `$((probe_port + '64'))` is a shell SYNTAX ERROR, not a safer literal.
+    // It left probe_end unset, the loop never ran, and a sandbox with sixty
+    // free ports reported none. Quoting numbers here is the bug, not the guard.
+    for (const expression of script.matchAll(/\$\(\((?<body>[^)]*)\)\)/g)) {
+      expect(expression.groups?.body).not.toContain("'")
+      expect(expression.groups?.body).not.toContain('"')
+    }
+  })
+
+  it('hands back the base unchanged when the machine has no tool to ask with', () => {
+    // Not `none`: a missing ss and netstat is no evidence the port is taken,
+    // and the launch must still behave as it did before this search existed.
+    const branch = script.split(/\r?\n/).find(line => line.trim().startsWith('else printf'))
+
+    expect(branch).toContain('"$probe_port"')
+    expect(branch).toContain('exit 0')
+  })
+
+  it('says none when the whole span is occupied, rather than a wrong port', () => {
+    // String.raw: the script text carries the two characters `\` and `n` for
+    // printf to interpret, not a newline.
+    expect(script.trimEnd().endsWith(String.raw`printf 'none\n'`)).toBe(true)
+  })
+
+  it('anchors the netstat match so a longer port cannot satisfy it', () => {
+    expect(script).toContain('[:.]${probe_port}[[:space:]]')
+  })
+})
 
 describe('launchScript', () => {
   const script = launchScript({ workdir: '/srv/run', command: 'npm run dev' })

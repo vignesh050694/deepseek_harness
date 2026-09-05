@@ -44,8 +44,8 @@ import { executionAddress, runSandboxCommand } from '@deepseek-ai/dsh-story-run'
 import type { StoryRunSandbox } from '@deepseek-ai/dsh-story-run/types'
 import { storyPreviewDomainSpec } from './spec.ts'
 import { StoryPreviewError, StoryPreviewId } from './runtime.ts'
-import { checkoutFacts, detectPreviewCommand, renderCommand } from './detect.ts'
-import { launchScript, logScript, stopScript, PREVIEW_LOG } from './script.ts'
+import { checkoutFacts, detectPreviewCommand, portIsMovable, renderCommand, PORT_PLACEHOLDER } from './detect.ts'
+import { freePortScript, launchScript, logScript, portProbeScript, stopScript, PREVIEW_LOG } from './script.ts'
 import { LOOPBACK, openTunnel, waitForPort } from './tunnel.ts'
 import type { PreviewTunnel } from './tunnel.ts'
 import type {
@@ -64,8 +64,8 @@ export type * from './types.ts'
 export { storyPreviewDomainSpec, storyPreviewSchema } from './spec.ts'
 export { StoryPreviewError, StoryPreviewId } from './runtime.ts'
 export type { StoryPreviewErrorCode } from './runtime.ts'
-export { DEFAULT_PREVIEW_PORT, checkoutFacts, detectPreviewCommand, renderCommand } from './detect.ts'
-export { PREVIEW_DIR, PREVIEW_LOG, PREVIEW_PID, launchScript, livenessScript, logScript, stopScript } from './script.ts'
+export { DEFAULT_PREVIEW_PORT, PORT_PLACEHOLDER, checkoutFacts, detectPreviewCommand, portIsMovable, renderCommand } from './detect.ts'
+export { PREVIEW_DIR, PREVIEW_LOG, PREVIEW_PID, freePortScript, launchScript, livenessScript, logScript, portProbeScript, stopScript } from './script.ts'
 export type { LaunchRequest } from './script.ts'
 export { LOOPBACK, openTunnel, probePort, waitForPort } from './tunnel.ts'
 export type { PreviewTunnel } from './tunnel.ts'
@@ -131,6 +131,15 @@ export const name = 'story-preview'
 
 /** Services required before this domain can serve a request. */
 export const inject = ['storageDomain', 'storyRuns', 'remoteHosts']
+
+/**
+ * How many consecutive ports an unpinned preview will try before giving up.
+ *
+ * Bounded because the search runs one command per port on a machine reached
+ * over SSH: a sandbox whose whole range is occupied is a sandbox someone must
+ * look at, and walking thousands of ports to say so helps nobody.
+ */
+const PORT_SEARCH_SPAN = 64
 
 /** Freeze one session for a reader outside the domain. */
 function snapshot(preview: StoryPreview): StoryPreview {
@@ -399,7 +408,6 @@ export class StoryPreviewService extends TypertRemoteService {
     const connection = await this.connect(sandbox)
 
     const resolved = await this.resolveCommand(request, connection, sandbox, signal)
-    const command = renderCommand(resolved.template, resolved.remotePort)
     // Resolved again rather than carried from detection: an operator-supplied
     // command skips detection entirely and still has to run somewhere with a
     // repository in it.
@@ -412,6 +420,14 @@ export class StoryPreviewService extends TypertRemoteService {
     this.tunnels.delete(request.runId)
     await runSandboxCommand(connection, stopScript(sandbox.workdir), undefined, this.budget(signal))
 
+    // Only AFTER that stop: this run's own leftover server is a thing we just
+    // cleared, and refusing on it would make a restart impossible. What remains
+    // on the port belongs to something else — another run's preview on the same
+    // sandbox, or an unrelated process — and tunnelling to it would show the
+    // operator a different story's application as though it were this one.
+    const remotePort = await this.settlePort(connection, resolved, signal)
+    const command = renderCommand(resolved.template, remotePort)
+
     const startedAt = Date.now()
     const session: StoryPreview = {
       id: StoryPreviewId(randomUUID()),
@@ -419,7 +435,7 @@ export class StoryPreviewService extends TypertRemoteService {
       state: 'starting',
       command,
       source: resolved.source,
-      remotePort: resolved.remotePort,
+      remotePort: remotePort,
       logPath: `${sandbox.workdir}/${PREVIEW_LOG}`,
       log: '',
       startedAt,
@@ -446,7 +462,7 @@ export class StoryPreviewService extends TypertRemoteService {
 
     const ready = await waitForPort(
       connection,
-      resolved.remotePort,
+      remotePort,
       this.config.readyTimeoutMs ?? 120_000,
       this.config.probeIntervalMs ?? 1000,
       signal,
@@ -456,13 +472,13 @@ export class StoryPreviewService extends TypertRemoteService {
       return {
         preview: await this.fail(
           { ...session, ...Number.isNaN(pid) ? {} : { pid } },
-          `nothing accepted a connection on 127.0.0.1:${String(resolved.remotePort)} within the deadline`,
+          `nothing accepted a connection on 127.0.0.1:${String(remotePort)} within the deadline`,
           log,
         ),
       }
     }
 
-    const tunnel = await openTunnel(connection, resolved.remotePort)
+    const tunnel = await openTunnel(connection, remotePort)
     this.tunnels.set(request.runId, tunnel)
 
     const settled: StoryPreview = {
@@ -478,6 +494,69 @@ export class StoryPreviewService extends TypertRemoteService {
   }
 
   /**
+   * Decide which port this preview actually binds.
+   *
+   * A PINNED port — one a person put in the request or the deployment config —
+   * is verified and never moved: it is an answer about the application, and
+   * quietly serving somewhere else would make that answer wrong. An UNPINNED
+   * port came from detection or from this package's default and carries no such
+   * intent, so a collision moves it rather than failing a preview over a number
+   * nobody chose.
+   *
+   * @param connection - the pooled connection to the sandbox.
+   * @param resolved - the port this preview would use, and whether a person chose it.
+   * @param signal - cancels the probe.
+   * @returns the port to bind the dev server and the tunnel to.
+   * @throws {@link StoryPreviewError} `STORY_PREVIEW_PORT_IN_USE` when a pinned
+   * port is taken, or when the whole search span is.
+   */
+  private async settlePort(
+    connection: SshConnection,
+    resolved: { template: string; remotePort: number; portPinned: boolean },
+    signal?: AbortSignal,
+  ): Promise<number> {
+    if (!portIsMovable(resolved.template, resolved.portPinned)) {
+      const probe = await runSandboxCommand(
+        connection,
+        portProbeScript(resolved.remotePort),
+        undefined,
+        this.budget(signal),
+      )
+      // Anything but a definite `busy` proceeds: `unknown` is a machine with no
+      // tool to ask with, and refusing on it would ground every preview there.
+      if (probe.stdout.trim() !== 'busy') return resolved.remotePort
+      throw new StoryPreviewError(
+        `port ${String(resolved.remotePort)} on the sandbox is in use by something this run did not start, `
+        + (resolved.portPinned
+          ? 'and it was pinned by configuration, so this service will not move it. '
+            + 'Stop whatever holds that port, or pin a different one.'
+          : `and the command names ${String(resolved.remotePort)} directly, so moving the port would `
+            + 'point the tunnel somewhere the server was never told to bind. '
+            + `Put ${PORT_PLACEHOLDER} in the command where the port goes and this will pick a free one, `
+            + 'or stop whatever holds that port.'),
+        'STORY_PREVIEW_PORT_IN_USE',
+      )
+    }
+    const search = await runSandboxCommand(
+      connection,
+      freePortScript(resolved.remotePort, PORT_SEARCH_SPAN),
+      undefined,
+      this.budget(signal),
+    )
+    // `none` parses to NaN, which is the whole-span-occupied case.
+    const found = Number.parseInt(search.stdout.trim(), 10)
+    if (!Number.isInteger(found) || found < 1 || found > 65_535) {
+      throw new StoryPreviewError(
+        `no free port between ${String(resolved.remotePort)} and `
+        + `${String(resolved.remotePort + PORT_SEARCH_SPAN - 1)} on the sandbox; `
+        + 'stop the dev servers still holding them.',
+        'STORY_PREVIEW_PORT_IN_USE',
+      )
+    }
+    return found
+  }
+
+  /**
    * Decide what to run, and say where the decision came from.
    *
    * Configuration outranks detection and the operator outranks both: a person
@@ -488,12 +567,24 @@ export class StoryPreviewService extends TypertRemoteService {
     connection: SshConnection,
     sandbox: StoryRunSandbox,
     signal?: AbortSignal,
-  ): Promise<{ template: string; remotePort: number; source: StoryPreviewCommandSource }> {
+  ): Promise<{
+    template: string
+    remotePort: number
+    source: StoryPreviewCommandSource
+    /**
+     * Whether a person chose this port. A pinned port is never moved to dodge a
+     * collision: it is an answer about the application, and serving somewhere
+     * else would make that answer wrong.
+     */
+    portPinned: boolean
+  }> {
+    const portPinned = request.remotePort !== undefined || this.config.remotePort !== undefined
     if (request.command !== undefined && request.command.trim().length > 0) {
       return {
         template: request.command.trim(),
         remotePort: request.remotePort ?? this.config.remotePort ?? 5173,
         source: 'operator',
+        portPinned,
       }
     }
     if (this.config.command !== undefined && this.config.command.trim().length > 0) {
@@ -501,6 +592,7 @@ export class StoryPreviewService extends TypertRemoteService {
         template: this.config.command.trim(),
         remotePort: request.remotePort ?? this.config.remotePort ?? 5173,
         source: 'configured',
+        portPinned,
       }
     }
     const proposal = await this.readFacts(connection, sandbox, signal)
@@ -514,6 +606,7 @@ export class StoryPreviewService extends TypertRemoteService {
       template: proposal.command,
       remotePort: request.remotePort ?? proposal.remotePort,
       source: 'detected',
+      portPinned,
     }
   }
 

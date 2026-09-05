@@ -44,7 +44,11 @@ export interface ProvisionRequest {
   readonly workdir: string
   /** Plain HTTPS remote to clone, never token-bearing. */
   readonly remoteUrl: string
-  /** Branch to clone. */
+  /**
+   * Branch to clone, and the branch the run's diff and pull request are
+   * measured against. Created from an empty root commit and pushed when the
+   * remote has no branches at all; see {@link provisionScript}.
+   */
   readonly baseBranch: string
   /** Branch created for this run's commits. */
   readonly workBranch: string
@@ -200,11 +204,40 @@ const CREDENTIAL_HELPER
 /**
  * Compose the provisioning script. Split out from {@link provisionCheckout} so
  * the exact text a sandbox is asked to run is testable without a machine.
+ *
+ * The script asks the remote what branches it has BEFORE it clones, because
+ * the three answers need three different responses and only one of them is a
+ * failure.
+ *
+ * **No branches at all** is a repository someone just created and has never
+ * pushed to. GitHub still reports `default_branch: "main"` for one of those,
+ * so the base branch this run was given names a branch that does not exist
+ * yet, and `git clone --branch main` fails with "Remote branch main not found
+ * in upstream origin". That is a repository waiting for its first commit, not
+ * a broken run: the script creates the base branch from an empty root commit
+ * and pushes it. The remote-tracking ref that push creates is what
+ * {@link readDiff} measures against and what the pull request is opened
+ * against, so both exist for the rest of the run.
+ *
+ * **The base branch is missing from a repository that has other branches** is
+ * the failure. Creating it there would put an orphan root commit beside real
+ * history and hand the coding phase an empty tree to build on, so the script
+ * refuses and names the branches the remote does have.
+ *
+ * **The base branch is present** clones as before.
+ *
  * @param request - the checkout to create.
  * @returns the script, which reads its token from the first line of stdin.
  */
 export function provisionScript(request: ProvisionRequest): string {
   const dir = shellQuote(request.workdir)
+  const helper = `-c credential.helper=${shellQuote(CREDENTIAL_HELPER)}`
+  const url = shellQuote(request.remoteUrl)
+  const base = shellQuote(request.baseBranch)
+  const identity = [
+    `git config user.name ${shellQuote(request.committerName)}`,
+    `git config user.email ${shellQuote(request.committerEmail)}`,
+  ]
   return [
     'set -e',
     'IFS= read -r DSH_STORY_RUN_TOKEN',
@@ -212,17 +245,28 @@ export function provisionScript(request: ProvisionRequest): string {
     `if [ -e ${dir} ]; then printf '%s\\n' "story-run: ${request.workdir} already exists" >&2; exit 3; fi`,
     `mkdir -p ${shellQuote(parentOf(request.workdir))}`,
     'export GIT_TERMINAL_PROMPT=0',
-    [
-      'git',
-      `-c credential.helper=${shellQuote(CREDENTIAL_HELPER)}`,
-      'clone --quiet --single-branch',
-      `--branch ${shellQuote(request.baseBranch)}`,
-      shellQuote(request.remoteUrl),
-      dir,
-    ].join(' '),
-    `cd ${dir}`,
-    `git config user.name ${shellQuote(request.committerName)}`,
-    `git config user.email ${shellQuote(request.committerEmail)}`,
+    // Unpiped, so a failed read is a failed assignment rather than `cut`
+    // exiting 0 over it — an unreadable remote must not look like an empty one.
+    `DSH_REMOTE_REFS=$(git ${helper} ls-remote --heads ${url}) || {`,
+    `  printf '%s\\n' "story-run: could not list branches on ${request.remoteUrl}" >&2; exit 4; }`,
+    'DSH_REMOTE_HEADS=$(printf \'%s\\n\' "$DSH_REMOTE_REFS" | cut -f2)',
+    'if [ -z "$DSH_REMOTE_REFS" ]; then',
+    `  git init --quiet ${dir}`,
+    `  cd ${dir}`,
+    `  git symbolic-ref HEAD ${shellQuote(`refs/heads/${request.baseBranch}`)}`,
+    `  git remote add origin ${url}`,
+    ...identity.map(line => `  ${line}`),
+    "  git commit --quiet --allow-empty -m 'Initial commit'",
+    `  git ${helper} push --quiet --set-upstream origin ${base}`,
+    `elif printf '%s\\n' "$DSH_REMOTE_HEADS" | grep -Fqx ${shellQuote(`refs/heads/${request.baseBranch}`)}; then`,
+    `  git ${helper} clone --quiet --single-branch --branch ${base} ${url} ${dir}`,
+    `  cd ${dir}`,
+    ...identity.map(line => `  ${line}`),
+    'else',
+    `  printf 'story-run: %s has no branch "%s"; it has: %s\\n' ${url} ${base} \\`,
+    '    "$(printf \'%s\\n\' "$DSH_REMOTE_HEADS" | sed \'s#^refs/heads/##\' | tr \'\\n\' \' \')" >&2',
+    '  exit 5',
+    'fi',
     `git checkout -q -b ${shellQuote(request.workBranch)}`,
     'git rev-parse HEAD',
   ].join('\n')
