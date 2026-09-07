@@ -22,6 +22,7 @@ import type {
   StoryQuestion,
   StoryReview,
   StoryReviewFinding,
+  StoryRunCheck,
 } from './types.ts'
 
 /**
@@ -640,6 +641,44 @@ export function buildFixPrompt(findings: readonly StoryReviewFinding[]): string 
         : `Location: ${finding.file}${finding.line === undefined ? '' : `:${String(finding.line)}`}`,
       finding.detail,
     ].filter(line => line.length > 0).join('\n')),
+    '',
+    FIX_OUTPUT_CONTRACT,
+  ].join('\n')
+}
+
+/**
+ * The brief for a pass sent back by a failed machine check.
+ *
+ * Separate from {@link buildFixPrompt} because the evidence is different in
+ * kind. A review finding is an argument, and the agent may reasonably disagree
+ * with it. A check is a transcript: the compiler said this, or the browser
+ * console said this. So the wording gives the agent no room to explain the
+ * failure away, and hands it the output rather than a summary of the output —
+ * the first line of a stack is usually the whole answer.
+ *
+ * @param checks - the checks that did not pass, newest round only.
+ * @returns the prompt for the next coding pass.
+ */
+export function buildCheckFixPrompt(checks: readonly StoryRunCheck[]): string {
+  return [
+    'Your change does not pass the checks this repository runs on itself. These are machine',
+    'results, not opinions: the commands below ran against your committed work, and this is',
+    'what they printed. Fix the causes in place, then run the same commands yourself until',
+    'they pass.',
+    'Do not commit, push, or open a pull request.',
+    '',
+    ...checks.flatMap(check => [
+      `## ${check.kind === 'build' ? 'Build check' : 'Runtime check'} failed${check.reason === undefined ? '' : ` (${check.reason})`}`,
+      '',
+      `Command: ${check.command}`,
+      '',
+      '```',
+      check.output.trim().length === 0 ? '(the command printed nothing)' : check.output.trim(),
+      '```',
+      '',
+    ]),
+    'If a failure is genuinely not caused by your change — a missing system package, a network',
+    'refusal — say so in your answer instead of working around it, and leave the code alone.',
     '',
     FIX_OUTPUT_CONTRACT,
   ].join('\n')

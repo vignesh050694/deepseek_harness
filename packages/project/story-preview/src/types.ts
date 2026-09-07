@@ -92,8 +92,20 @@ export interface StoryPreview {
   readonly runId: string
   /** Where the preview currently is. */
   readonly state: StoryPreviewState
-  /** The command that was run, verbatim. */
+  /** The command that was run, verbatim, with every placeholder substituted. */
   readonly command: string
+  /**
+   * The command BEFORE substitution, absent on sessions recorded before this
+   * was kept.
+   *
+   * Stored beside the rendered text because the two have different jobs. The
+   * rendered command is the account of what ran and belongs in a log. The
+   * template is what a surface must offer for editing: hand back the rendered
+   * one and its `{{port}}` comes back as the number it resolved to last time,
+   * which turns a command this service can move off a busy port into one it
+   * cannot.
+   */
+  readonly template?: string
   /** Where that command came from. */
   readonly source: StoryPreviewCommandSource
   /** The loopback port the command was asked to bind on the sandbox. */

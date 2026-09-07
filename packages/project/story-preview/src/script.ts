@@ -112,23 +112,139 @@ export function launchScript(request: LaunchRequest): string {
  * @returns the script text.
  */
 export function stopScript(workdir: string): string {
+  // The whole tree, gathered BEFORE anything is signalled. The recorded pid is
+  // a shell; the dev server is its grandchild or deeper — `sh -c` runs `npm run
+  // start`, npm runs a shell of its own, and that shell runs the process that
+  // holds the port. `pkill -P` reaches exactly one generation, so signalling by
+  // parent kills the two shells and leaves the listening process reparented to
+  // init: it holds the port against every later launch, and the pid file no
+  // longer names anything that can be used to find it. Collecting descendants
+  // first means the reparenting each kill causes cannot hide anyone.
+  const walk = [
+    '    preview_tree=$preview_pid',
+    '    preview_frontier=$preview_pid',
+    '    preview_depth=0',
+    // Bounded: a process table reporting a parent cycle, or a server that
+    // spawns as fast as it is killed, must not spin here forever.
+    '    while [ -n "$preview_frontier" ] && [ "$preview_depth" -lt 16 ]; do',
+    // Read with the shell itself rather than awk: this is one field comparison,
+    // and every tool a script reaches for is another machine it can fail on.
+    // `$preview_frontier` inside the substitution is still the PREVIOUS
+    // generation, since the assignment lands only once the pipeline is done.
+    '      preview_next=$(ps -eo pid=,ppid= 2>/dev/null | while read -r probe_pid probe_ppid; do',
+    '        case " $preview_frontier " in *" $probe_ppid "*) printf "%s " "$probe_pid" ;; esac',
+    '      done)',
+    '      [ -n "$preview_next" ] || break',
+    '      preview_frontier=$preview_next',
+    '      preview_tree="$preview_tree $preview_frontier"',
+    '      preview_depth=$((preview_depth + 1))',
+    '    done',
+    // Reversed, so the deepest process is signalled first. A parent still alive
+    // when its child dies may replace it, and npm restarts what it supervises.
+    // Assigned bare rather than to an empty pair of quotes: the loop below reads
+    // it on its first pass, and a shell run with -u would abort on it unset.
+    '    preview_order=',
+    '    for preview_target in $preview_tree; do preview_order="$preview_target $preview_order"; done',
+    '    for preview_target in $preview_order; do kill -TERM "$preview_target" 2>/dev/null || true; done',
+    '    sleep 1',
+    '    for preview_target in $preview_order; do kill -KILL "$preview_target" 2>/dev/null || true; done',
+  ]
+
   return [
     `cd ${shellQuote(workdir)} || exit 0`,
     `if [ -f ${PREVIEW_PID} ]; then`,
     `  preview_pid=$(cat ${PREVIEW_PID} 2>/dev/null || true)`,
     '  if [ -n "$preview_pid" ]; then',
-    // Children first: killing the shell before its child orphans the process
-    // that actually holds the port, and it is then reparented and unkillable
-    // by pid file.
-    '    pkill -TERM -P "$preview_pid" 2>/dev/null || true',
-    '    kill -TERM "$preview_pid" 2>/dev/null || true',
-    '    sleep 1',
-    '    pkill -KILL -P "$preview_pid" 2>/dev/null || true',
-    '    kill -KILL "$preview_pid" 2>/dev/null || true',
+    // Probed as the exact invocation rather than with `command -v`: busybox ps
+    // is present on machines whose build rejects `-eo`, and a ps that runs but
+    // prints nothing usable would collect an empty tree and report a stop that
+    // left the server running.
+    '    if ps -eo pid=,ppid= >/dev/null 2>&1; then',
+    ...walk,
+    '    else',
+    // No readable process table: one generation is all that is reachable.
+    // Children first, since killing the shell first orphans the child that
+    // holds the port, and it is then unkillable by pid file.
+    '      pkill -TERM -P "$preview_pid" 2>/dev/null || true',
+    '      kill -TERM "$preview_pid" 2>/dev/null || true',
+    '      sleep 1',
+    '      pkill -KILL -P "$preview_pid" 2>/dev/null || true',
+    '      kill -KILL "$preview_pid" 2>/dev/null || true',
+    '    fi',
     '  fi',
     `  rm -f ${PREVIEW_PID}`,
     'fi',
     'exit 0',
+  ].join('\n')
+}
+
+
+/**
+ * Compose the script that reclaims a port still held by THIS run's own
+ * leftover dev server.
+ *
+ * {@link stopScript} can only kill what the pid file names, and the pid file
+ * names one launch: the last one. A server orphaned by an earlier launch — a
+ * harness killed mid-run, or a stop that reached only the first generation
+ * before that was fixed — is then unreachable forever. It keeps its port, and
+ * every later preview of the same run is refused on a port that its OWN
+ * previous self is sitting on, with no way left to ask it to stop.
+ *
+ * Ownership is decided by the holder's working directory, not by the port. A
+ * dev server whose cwd is inside this run's own directory was started by this
+ * run and by nothing else, and this run is at that moment asking to start
+ * another — so it is reaped. Anything else is left strictly alone: another
+ * run's preview on the same sandbox, or an unrelated service, is exactly the
+ * thing the caller must refuse on rather than silently take over, since
+ * tunnelling to it would show an operator a different story's application as
+ * though it were this one.
+ *
+ * Every way of asking can be absent — no `ss`, no `lsof`, no `/proc` — and each
+ * absence answers "not mine" rather than "kill it". Reclaiming is a repair, and
+ * a repair that guesses is worse than the fault.
+ *
+ * @param workdir - absolute path of the run's own directory on the sandbox.
+ * @param port - the loopback port to reclaim.
+ * @returns the script text, printing `reclaimed`, `foreign`, or `none` on stdout.
+ */
+export function reclaimPortScript(workdir: string, port: number): string {
+  return [
+    `reclaim_root=${shellQuote(workdir)}`,
+    `reclaim_port=${shellQuote(String(port))}`,
+    'reclaim_pids=',
+    // `ss -p` names the holder inline; grep for the field rather than parsing
+    // the socket line, whose columns differ between builds.
+    'if command -v ss >/dev/null 2>&1; then',
+    '  reclaim_pids=$(ss -ltnpH "sport = :$reclaim_port" 2>/dev/null | grep -o "pid=[0-9]*" | cut -d= -f2)',
+    'fi',
+    'if [ -z "$reclaim_pids" ] && command -v lsof >/dev/null 2>&1; then',
+    '  reclaim_pids=$(lsof -t -i "TCP:$reclaim_port" -s TCP:LISTEN 2>/dev/null)',
+    'fi',
+    'if [ -z "$reclaim_pids" ]; then echo none; exit 0; fi',
+    'reclaim_mine=',
+    'reclaim_foreign=',
+    'for reclaim_pid in $reclaim_pids; do',
+    // An unreadable cwd is not evidence of ownership, so it counts as foreign.
+    '  reclaim_cwd=$(readlink "/proc/$reclaim_pid/cwd" 2>/dev/null || true)',
+    '  case "$reclaim_cwd" in',
+    // The quoted halves are literal, so a path holding a glob character cannot
+    // widen the match; only the trailing /* is a pattern.
+    '    "$reclaim_root"|"$reclaim_root"/*)',
+    '      kill -TERM "$reclaim_pid" 2>/dev/null || true',
+    '      reclaim_mine="$reclaim_mine $reclaim_pid"',
+    '      ;;',
+    '    *)',
+    '      reclaim_foreign=yes',
+    '      ;;',
+    '  esac',
+    'done',
+    'if [ -z "$reclaim_mine" ]; then',
+    '  if [ -n "$reclaim_foreign" ]; then echo foreign; else echo none; fi',
+    '  exit 0',
+    'fi',
+    'sleep 1',
+    'for reclaim_pid in $reclaim_mine; do kill -KILL "$reclaim_pid" 2>/dev/null || true; done',
+    'echo reclaimed',
   ].join('\n')
 }
 

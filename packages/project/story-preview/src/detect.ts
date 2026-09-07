@@ -56,6 +56,57 @@ export function portIsMovable(template: string, pinned: boolean): boolean {
   return !pinned && template.includes(PORT_PLACEHOLDER)
 }
 
+/**
+ * The patterns that reveal the port a command names in its own text, in
+ * descending order of how firmly each states one. An explicit flag is an
+ * answer; a bind address carries the port beside the host it belongs to; a
+ * `PORT=` prefix is only the convention this pipeline writes.
+ *
+ * Anchored on whitespace at both ends so a number is read whole: without the
+ * trailing guard `--port 5173` matches inside `--port 51730`, and the tunnel
+ * then waits on a port a digit away from the one that is listening.
+ */
+const PORT_PATTERNS: readonly RegExp[] = [
+  /(?:^|\s)--port[=\s]\s*(\d{1,5})(?=\s|$)/g,
+  /(?:^|\s)-p[=\s]\s*(\d{1,5})(?=\s|$)/g,
+  /(?:^|\s)(?:\d{1,3}(?:\.\d{1,3}){3}|localhost):(\d{1,5})(?=\s|$)/g,
+  /(?:^|\s)PORT=(\d{1,5})(?=\s|$)/g,
+]
+
+/**
+ * The port a command binds according to its own text.
+ *
+ * Exists because the port this service waits on and the port the dev server
+ * actually binds are two different numbers the moment a command stops carrying
+ * {@link PORT_PLACEHOLDER}. The service would otherwise fall back to a default
+ * nobody chose, probe it, find it free — free because nothing is there — and
+ * then wait out the whole readiness deadline on a port the command was never
+ * told to bind, reporting a dead server when the server is alive on a port next
+ * door.
+ *
+ * A command still carrying the placeholder names no port yet: the resolved one
+ * is about to be substituted in, and reading a number out of it now would read
+ * the wrong thing.
+ *
+ * The LAST match of the strongest pattern present wins. Preview commands are
+ * routinely compound — a fetch, a checkout, an install, and then the server —
+ * and it is the final stanza that starts the thing being previewed.
+ *
+ * @param template - the command as it will be rendered.
+ * @returns the port the command names, or `undefined` when it names none.
+ */
+export function portInCommand(template: string): number | undefined {
+  if (template.includes(PORT_PLACEHOLDER)) return undefined
+  for (const pattern of PORT_PATTERNS) {
+    const matches = [...template.matchAll(pattern)]
+    const last = matches.at(-1)?.[1]
+    if (last === undefined) continue
+    const port = Number.parseInt(last, 10)
+    if (Number.isInteger(port) && port >= 1 && port <= 65_535) return port
+  }
+  return undefined
+}
+
 /** One detection rule: a predicate over the facts, and the command it proposes. */
 interface Rule {
   /** Whether this rule claims the checkout. */
@@ -136,11 +187,18 @@ const RULES: readonly Rule[] = [
     // Ahead of Vite because Angular's own builder runs Vite underneath: a
     // project that also declares `vite` directly is still an Angular project,
     // and --strictPort would abort the very server it is meant to pin.
+    //
+    // NG_FORCE_TTY=false because `ng serve` PROMPTS on a taken port ("Would
+    // you like to use a different port?"). A launched preview has no stdin, so
+    // the prompt reads EOF and the CLI dies with an unhandled exception after
+    // writing its cursor-control escapes into the log a person then has to
+    // read. Forcing non-interactive turns that into the one line that says
+    // what is actually wrong.
     claims: facts => has(facts, '@angular/core') && firstScript(facts, ['start', 'serve', 'dev']).length > 0,
     propose: (facts) => {
       const script = firstScript(facts, ['start', 'serve', 'dev'])
       return {
-        command: `npm run ${script} -- --host 127.0.0.1 --port {{port}}`,
+        command: `NG_FORCE_TTY=false npm run ${script} -- --host 127.0.0.1 --port {{port}}`,
         remotePort: DEFAULT_PREVIEW_PORT,
         evidence: `@angular/core dependency and a "${script}" script in package.json`,
         confidence: 'high',

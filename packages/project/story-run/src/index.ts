@@ -93,6 +93,14 @@ export {
 } from './pipeline.ts'
 export { SANDBOX_BASH_NAME, createSandboxBashTool, installSandboxShell } from './tool.ts'
 export {
+  BROWSER_CANDIDATES, CHECK_PREFIX, DEFAULT_CHECK_PORT, buildCheckScript, detectRuntimeCheck,
+  detectVerifyCommand, latestCheckRound, nextCheckPass, readCheckVerdict, renderCheckCommand,
+  runtimeCheckScript, verifyFactsFrom,
+} from './verify.ts'
+export type {
+  CheckCommand, CheckVerdict, RuntimeCheckCommand, RuntimeProbeRequest, VerifyFacts,
+} from './verify.ts'
+export {
   STORY_RUN_AGENT_PHASES, STORY_RUN_ROUTES_SETTINGS_NAMESPACE, routeFor,
 } from './routes.ts'
 export type { StoryRunAgentPhase, StoryRunPhaseRoute, StoryRunRouteSettings } from './routes.ts'
@@ -142,6 +150,29 @@ export interface Config {
    * the reviews raise, bounded by `maxCodingPasses`.
    */
   fixSeverity?: 'blocker' | 'major' | 'minor'
+  /**
+   * Install-and-build command the coding phase must satisfy before its work
+   * reaches a reviewer. Detected from the checkout when unset; set it to the
+   * empty string to turn the build check off.
+   *
+   * A run used to publish code that did not compile, because nothing between
+   * the commit and the pull request ever built it: two agents read a diff, and
+   * a diff does not have a compiler in it.
+   */
+  verifyCommand?: string
+  /**
+   * Whether to start the app and read its browser console after a clean build.
+   * On by default, and skipped without complaint on a sandbox with no browser
+   * or a checkout no rule can pin a port on.
+   *
+   * This is the only check that catches a change which compiles and still
+   * renders nothing — a class both the compiler and the diff are blind to.
+   */
+  runtimeCheck?: boolean
+  /** Ceiling on coding passes driven by a failed check, counting the first. */
+  maxCheckPasses?: number
+  /** Whole-command deadline for one check, which installs and builds. */
+  checkTimeoutMs?: number
   /**
    * Whether a finished run pushes its branch and opens a pull request. Off by
    * default: pushing is the one step that leaves the sandbox and becomes
@@ -251,6 +282,10 @@ export const Config: z<Config> = z.object({
   maxQuestionsPerRound: z.number().step(1).min(1).default(5),
   maxCodingPasses: z.number().step(1).min(1).default(2),
   fixSeverity: z.union([z.const('blocker'), z.const('major'), z.const('minor')]).default('major'),
+  verifyCommand: z.string(),
+  runtimeCheck: z.boolean().default(true),
+  maxCheckPasses: z.number().step(1).min(1).default(2),
+  checkTimeoutMs: z.number().step(1).min(10_000).default(900_000),
   openPullRequest: z.boolean().default(false),
   sandboxRoot: z.string().default('/tmp/cadence-runs'),
   localScratchRoot: z.string().default(''),
@@ -296,6 +331,7 @@ function snapshotRun(run: StoryRun): StoryRun {
     clarifications: Object.freeze(run.clarifications.map(round => Object.freeze({ ...round }))),
     reviews: Object.freeze(run.reviews.map(review => Object.freeze({ ...review }))),
     fixes: Object.freeze(run.fixes.map(fix => Object.freeze({ ...fix }))),
+    checks: Object.freeze(run.checks.map(check => Object.freeze({ ...check }))),
     usage: Object.freeze(run.usage.map(entry => Object.freeze({ ...entry }))),
     events: Object.freeze([...run.events]),
     sessions: Object.freeze({ ...run.sessions }),
@@ -545,6 +581,7 @@ export class StoryRunService extends TypertRemoteService {
       clarifications: Object.freeze([]),
       reviews: Object.freeze([]),
       fixes: Object.freeze([]),
+      checks: Object.freeze([]),
       usage: Object.freeze([]),
       events: Object.freeze([]),
       sessions: Object.freeze({}),
@@ -690,6 +727,10 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
     maxQuestionsPerRound: config.maxQuestionsPerRound ?? 5,
     maxCodingPasses: config.maxCodingPasses ?? 2,
     fixSeverity: config.fixSeverity ?? 'major',
+    ...config.verifyCommand === undefined ? {} : { verifyCommand: config.verifyCommand },
+    runtimeCheck: config.runtimeCheck ?? true,
+    maxCheckPasses: config.maxCheckPasses ?? 2,
+    checkTimeoutMs: config.checkTimeoutMs ?? 900_000,
     openPullRequest: config.openPullRequest ?? false,
     sandboxRoot: config.sandboxRoot ?? '/tmp/cadence-runs',
     // The scratch root defaults to this machine's temp area rather than a

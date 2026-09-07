@@ -35,6 +35,7 @@ export const storyPreviewSchema = z.object({
     z.literal('failed'),
   ]),
   command: z.string(),
+  template: z.string().optional(),
   source: z.union([
     z.literal('configured'),
     z.literal('operator'),

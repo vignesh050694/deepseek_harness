@@ -5,16 +5,40 @@
  * owe an operator.
  */
 
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer, connect } from 'node:net'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import type { AddressInfo, Server, Socket } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { StoryPreviewService } from '../src/index.ts'
 import { StoryPreviewError } from '../src/runtime.ts'
-import { checkoutFacts, detectPreviewCommand, portIsMovable, renderCommand, DEFAULT_PREVIEW_PORT } from '../src/detect.ts'
-import { freePortScript, launchScript, livenessScript, logScript, portProbeScript, stopScript } from '../src/script.ts'
+import { checkoutFacts, detectPreviewCommand, portInCommand, portIsMovable, renderCommand, DEFAULT_PREVIEW_PORT } from '../src/detect.ts'
+import {
+  freePortScript,
+  launchScript,
+  livenessScript,
+  logScript,
+  portProbeScript,
+  reclaimPortScript,
+  stopScript,
+} from '../src/script.ts'
 import { openTunnel, probePort, waitForPort } from '../src/tunnel.ts'
 import type { StoryPreview } from '../src/types.ts'
+
+/** Whether this machine has a POSIX shell to run a composed script in. */
+function hasShell(): boolean {
+  try {
+    execFileSync('sh', ['-c', 'exit 0'], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+const SHELL = hasShell()
 
 /* ------------------------------------------------------------------ detect */
 
@@ -79,8 +103,14 @@ describe('detectPreviewCommand', () => {
       }),
     ))
 
-    expect(proposal?.command).toBe('npm run start -- --host 127.0.0.1 --port {{port}}')
+    expect(proposal?.command).toBe(
+      'NG_FORCE_TTY=false npm run start -- --host 127.0.0.1 --port {{port}}',
+    )
     expect(proposal?.command).not.toContain('PORT=')
+    // A launched preview has no stdin, so ng serve's "use a different port?"
+    // prompt reads EOF and takes the CLI down with an unhandled exception. The
+    // port being taken is worth one readable line, not a stack trace.
+    expect(proposal?.command).toContain('NG_FORCE_TTY=false')
     // ng serve rejects it outright, so pinning the port this way would abort
     // the server rather than bind it.
     expect(proposal?.command).not.toContain('--strictPort')
@@ -187,6 +217,41 @@ describe('portIsMovable', () => {
 })
 
 /* ------------------------------------------------------------------ script */
+
+describe('portInCommand', () => {
+  it('reads the port a rendered command names, because that is the port it will bind', () => {
+    expect(portInCommand('npm run start -- --host 127.0.0.1 --port 5177')).toBe(5177)
+  })
+
+  it('answers nothing while the placeholder is still there, since no port is chosen yet', () => {
+    expect(portInCommand('npm run start -- --host 127.0.0.1 --port {{port}}')).toBeUndefined()
+  })
+
+  it('reads a compound command from the stanza that starts the server, not the ones before it', () => {
+    expect(portInCommand(
+      'PATH=/tmp/node-v22.22.3-linux-x64/bin:$PATH; git fetch origin story/x'
+      + ' && git checkout FETCH_HEAD && npm ci && npm run start -- --host 127.0.0.1 --port 5177',
+    )).toBe(5177)
+  })
+
+  it('reads every form this package itself proposes', () => {
+    expect(portInCommand('python manage.py runserver 127.0.0.1:8000')).toBe(8000)
+    expect(portInCommand('npm run dev -- -H 127.0.0.1 -p 3000')).toBe(3000)
+    expect(portInCommand('npm run dev -- --port=5188')).toBe(5188)
+    expect(portInCommand('PORT=4321 npm run dev')).toBe(4321)
+    expect(portInCommand('NG_FORCE_TTY=false npm run start -- --host 127.0.0.1 --port 5199')).toBe(5199)
+  })
+
+  it('reads the number whole, so a longer port is never read as a shorter one', () => {
+    expect(portInCommand('npm run dev -- --port 51730')).toBe(51730)
+  })
+
+  it('answers nothing rather than guessing from a flag that is not a port', () => {
+    expect(portInCommand('npm start')).toBeUndefined()
+    expect(portInCommand('mkdir -p build && npm start')).toBeUndefined()
+    expect(portInCommand('npm run dev -- --port 99999')).toBeUndefined()
+  })
+})
 
 describe('portProbeScript', () => {
   const script = portProbeScript(5173)
@@ -309,17 +374,230 @@ describe('launchScript', () => {
 describe('stopScript', () => {
   const script = stopScript('/srv/run')
 
-  it('kills children before the shell that spawned them', () => {
+  it('collects the whole descendant tree before it signals anything', () => {
+    // The order is the point: every pid is known before the first kill, so the
+    // reparenting each kill causes cannot move a process out of reach.
+    expect(script).toContain('ps -eo pid=,ppid=')
+    expect(script.indexOf('preview_tree="$preview_tree $preview_frontier"'))
+      .toBeLessThan(script.indexOf('kill -TERM "$preview_target"'))
+  })
+
+  it('bounds the walk, so a parent cycle cannot spin the stop forever', () => {
+    expect(script).toContain('[ "$preview_depth" -lt 16 ]')
+  })
+
+  it('falls back to one generation on a machine whose process table it cannot read', () => {
+    expect(script).toContain('ps -eo pid=,ppid= >/dev/null 2>&1')
     expect(script.indexOf('pkill -TERM -P')).toBeLessThan(script.indexOf('kill -TERM "$preview_pid"'))
   })
 
   it('escalates to KILL and always exits zero', () => {
     expect(script).toContain('pkill -KILL -P')
+    expect(script).toContain('kill -KILL "$preview_target"')
     expect(script.trim().endsWith('exit 0')).toBe(true)
   })
 
   it('survives a checkout that is already gone', () => {
     expect(script).toContain('|| exit 0')
+  })
+})
+
+describe.skipIf(!SHELL)('stopScript, executed', () => {
+  /**
+   * Run a stop script against a stand-in process table, and answer what it
+   * tried to kill.
+   *
+   * `ps`, `kill` and `sleep` are replaced by shell FUNCTIONS rather than by
+   * files on PATH: `kill` is a shell builtin, so a file could never shadow it,
+   * and a test that let the real builtin through would signal whatever pids the
+   * table happens to name on the machine running the suite.
+   *
+   * @param table - the stand-in `pid ppid` lines the walk reads.
+   * @param workdir - the directory holding the pid file.
+   * @returns every line the script's kills produced, in order.
+   */
+  function runStop(table: readonly string[], workdir: string): string {
+    // Echoed line by line: a printf format string would need an escape that
+    // survives both this file and the shell, and there is nothing to gain by it.
+    const emit = table.map(line => `echo "${line}"`).join('; ')
+    const harnessScript = [
+      `ps() { ${emit}; }`,
+      'kill() { echo "kill $*"; }',
+      'sleep() { :; }',
+      `. "${workdir}/stop.sh"`,
+    ].join('\n')
+    const file = join(workdir, 'harness.sh')
+    writeFileSync(file, `${harnessScript}\n`, 'utf8')
+    return execFileSync('sh', [file], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  }
+
+  it('kills a grandchild, which is where a dev server actually lives', () => {
+    // `sh -c` runs `npm run start`, npm runs a shell of its own, and that shell
+    // runs the server holding the port. Signalling by parent reaches one
+    // generation and leaves that server alive, still holding the port — which
+    // is why a later launch is told the port it was given is already in use.
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-preview-stop-'))
+    mkdirSync(join(dir, '.dsh'), { recursive: true })
+    writeFileSync(join(dir, '.dsh', 'preview.pid'), '100\n', 'utf8')
+    writeFileSync(join(dir, 'stop.sh'), `${stopScript(dir)}\n`, 'utf8')
+
+    const killed = runStop(['100 1', '200 100', '300 200', '400 300', '500 1'], dir)
+
+    // Only running it proves the walk reaches past the first generation; the
+    // script's text says nothing about how deep `ps` actually goes.
+    expect(killed).toContain('kill -TERM 400')
+    expect(killed).toContain('kill -TERM 300')
+    expect(killed).toContain('kill -TERM 200')
+    expect(killed).toContain('kill -TERM 100')
+    // Deepest first: a parent still alive when its child dies may replace it.
+    expect(killed.indexOf('kill -TERM 400')).toBeLessThan(killed.indexOf('kill -TERM 100'))
+    expect(killed).toContain('kill -KILL 400')
+    expect(existsSync(join(dir, '.dsh', 'preview.pid'))).toBe(false)
+  })
+
+  it('signals nothing outside the tree it was asked to stop', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-preview-stop-'))
+    mkdirSync(join(dir, '.dsh'), { recursive: true })
+    writeFileSync(join(dir, '.dsh', 'preview.pid'), '100\n', 'utf8')
+    writeFileSync(join(dir, 'stop.sh'), `${stopScript(dir)}\n`, 'utf8')
+
+    // 500 and its child 600 are another run's preview on the same sandbox.
+    const killed = runStop(['100 1', '200 100', '500 1', '600 500'], dir)
+
+    expect(killed).not.toContain(' 500')
+    expect(killed).not.toContain(' 600')
+  })
+
+  it('parses on a POSIX shell, quoting and placeholders and all', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-preview-syntax-'))
+    const scripts: readonly (readonly [string, string])[] = [
+      ['stop.sh', stopScript("/srv/it's run")],
+      ['launch.sh', launchScript({ workdir: "/srv/it's run", command: 'npm run dev', env: { A: "b'c" } })],
+      ['probe.sh', portProbeScript(5173)],
+      ['free.sh', freePortScript(5173, 64)],
+      ['live.sh', livenessScript('/srv/run')],
+      ['log.sh', logScript('/srv/run', 2048)],
+    ]
+    for (const [name, text] of scripts) {
+      const file = join(dir, name)
+      writeFileSync(file, text, 'utf8')
+      expect(() => execFileSync('sh', ['-n', file], { stdio: 'ignore' })).not.toThrow()
+    }
+  })
+})
+
+
+describe('reclaimPortScript', () => {
+  const script = reclaimPortScript('/srv/run', 5177)
+
+  it('decides ownership by the holder cwd, never by the port alone', () => {
+    expect(script).toContain('readlink "/proc/$reclaim_pid/cwd"')
+    expect(script).toContain('"$reclaim_root"|"$reclaim_root"/*)')
+  })
+
+  it('asks more than one way, and treats no answer as not mine', () => {
+    expect(script).toContain('command -v ss')
+    expect(script).toContain('command -v lsof')
+    // An unreadable cwd falls to the `*)` arm, which only records `foreign`.
+    expect(script.indexOf('reclaim_foreign=yes')).toBeGreaterThan(script.indexOf('reclaim_cwd='))
+  })
+})
+
+describe.skipIf(!SHELL)('reclaimPortScript, executed', () => {
+  /**
+   * Run a reclaim against stand-in listeners.
+   *
+   * `ss` and `readlink` are files on PATH here rather than shell functions,
+   * because the script reaches them through `command -v` — which a function
+   * would satisfy without proving the real lookup works. `kill` stays the real
+   * builtin, so what the script spares or reaps is observed on live processes
+   * rather than taken from a trace.
+   *
+   * @param holders - the pids the port appears to be held by, and the cwd each reports.
+   * @param root - the run directory that bounds what may be reaped.
+   * @returns the verdict the script printed.
+   */
+  /**
+   * Whether a pid still exists.
+   * @param pid - the process to ask about.
+   * @returns whether signalling it would reach something.
+   */
+  function isAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  function runReclaim(holders: readonly { pid: number; cwd: string }[], root: string): string {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-preview-reclaim-'))
+    const bin = join(dir, 'bin')
+    mkdirSync(bin, { recursive: true })
+
+    const users = holders.map(h => `("node",pid=${String(h.pid)},fd=23)`).join(',')
+    writeFileSync(
+      join(bin, 'ss'),
+      `#!/bin/sh\necho 'LISTEN 0 511 127.0.0.1:5177 0.0.0.0:* users:(${users})'\n`,
+      { encoding: 'utf8', mode: 0o755 },
+    )
+    const arms = holders.map(h => `  */${String(h.pid)}/cwd) echo "${h.cwd}" ;;`).join('\n')
+    writeFileSync(
+      join(bin, 'readlink'),
+      `#!/bin/sh\ncase "$1" in\n${arms}\n  *) exit 1 ;;\nesac\n`,
+      { encoding: 'utf8', mode: 0o755 },
+    )
+    // Shimmed even though ss already answered: on a machine that has lsof the
+    // script would otherwise consult the real one and read its own sockets.
+    writeFileSync(join(bin, 'lsof'), '#!/bin/sh\nexit 0\n', { encoding: 'utf8', mode: 0o755 })
+    writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nexit 0\n', { encoding: 'utf8', mode: 0o755 })
+
+    const file = join(dir, 'reclaim.sh')
+    writeFileSync(file, `${reclaimPortScript(root, 5177)}\n`, 'utf8')
+    return execFileSync('sh', [file], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env['PATH'] ?? ''}` },
+    }).trim()
+  }
+
+  /**
+   * A live process to stand in for a dev server holding a port.
+   * @returns its pid, and a stop that is safe to call twice.
+   */
+  function listener(): { pid: number; stop: () => void } {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    return { pid: child.pid ?? 0, stop: () => { child.kill('SIGKILL') } }
+  }
+
+  it("reaps this run's own orphan, which nothing else can reach", () => {
+    const mine = listener()
+    try {
+      // The whole point: the pid file names the LAST launch, so this process is
+      // invisible to a stop and would hold the port for good.
+      const verdict = runReclaim([{ pid: mine.pid, cwd: '/srv/run/checkout' }], '/srv/run')
+      expect(verdict).toBe('reclaimed')
+    } finally {
+      mine.stop()
+    }
+  })
+
+  it("leaves another run's server alone, and says so", () => {
+    const theirs = listener()
+    try {
+      const verdict = runReclaim([{ pid: theirs.pid, cwd: '/srv/other-run/checkout' }], '/srv/run')
+      expect(verdict).toBe('foreign')
+      // Taking this one would show an operator a different story application as
+      // though it were this one, which is worse than refusing the preview.
+      expect(isAlive(theirs.pid)).toBe(true)
+    } finally {
+      theirs.stop()
+    }
+  })
+
+  it('answers none when nothing holds the port', () => {
+    expect(runReclaim([], '/srv/run')).toBe('none')
   })
 })
 
@@ -526,6 +804,67 @@ async function mount(script: HarnessScript = {}) {
 }
 
 describe('StoryPreviewService', () => {
+  /**
+   * Reach the private command resolution, which is where the port a preview
+   * waits on is decided. The operator branch returns before it touches the
+   * connection or the sandbox, so neither is needed to exercise it.
+   * @param service - the mounted service.
+   * @returns the resolver, bound.
+   */
+  function resolverOf(service: StoryPreviewService) {
+    return (service as unknown as {
+      resolveCommand: (request: {
+        runId: string
+        command?: string
+        remotePort?: number
+      }) => Promise<{ template: string; remotePort: number }>
+    }).resolveCommand.bind(service)
+  }
+
+  it('waits on the port the command names, not on a default nobody chose', async () => {
+    const { service } = await mount({ run: { id: 'r1' } })
+    // Exactly what a second start receives: the surface offered the command
+    // that RAN for editing, so its placeholder came back as a number. Resolving
+    // the default here would probe 5173, find it free because nothing is there,
+    // and then spend the whole readiness deadline waiting on silence while the
+    // server ran on 5177.
+    const resolved = await resolverOf(service)({
+      runId: 'r1',
+      command: 'npm run start -- --host 127.0.0.1 --port 5177',
+    })
+    expect(resolved.remotePort).toBe(5177)
+  })
+
+  it('keeps the resolved port for a command that still carries the placeholder', async () => {
+    const { service } = await mount({ run: { id: 'r1' } })
+    const resolved = await resolverOf(service)({
+      runId: 'r1',
+      command: 'npm run start -- --host 127.0.0.1 --port {{port}}',
+    })
+    expect(resolved.remotePort).toBe(DEFAULT_PREVIEW_PORT)
+  })
+
+  it('honours a pinned port over the default, as it always has', async () => {
+    const { service } = await mount({ run: { id: 'r1' } })
+    const resolved = await resolverOf(service)({
+      runId: 'r1',
+      command: 'npm run start -- --port {{port}}',
+      remotePort: 4200,
+    })
+    expect(resolved.remotePort).toBe(4200)
+  })
+
+  it('refuses a command whose port contradicts the one pinned for it', async () => {
+    const { service } = await mount({ run: { id: 'r1' } })
+    // Both numbers cannot be right, and picking either silently gives a preview
+    // that starts, reports itself healthy, and serves nothing.
+    await expect(resolverOf(service)({
+      runId: 'r1',
+      command: 'npm run start -- --port 5177',
+      remotePort: 5173,
+    })).rejects.toThrow(/binds port 5177 but port 5173 was pinned/)
+  })
+
   it('refuses a run it has never heard of, naming the run', async () => {
     const { service } = await mount()
     await expect(service.start({ runId: 'nope' })).rejects.toThrow(StoryPreviewError)

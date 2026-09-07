@@ -25,6 +25,7 @@ export type StoryPreviewErrorCode =
   | 'STORY_PREVIEW_TUNNEL_FAILED'
   | 'STORY_PREVIEW_PORT_REFUSED'
   | 'STORY_PREVIEW_PORT_IN_USE'
+  | 'STORY_PREVIEW_PORT_CONFLICT'
 
 /**
  * Brand a string as a preview-session id.

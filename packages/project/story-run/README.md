@@ -25,11 +25,32 @@ The GitHub token reaches the clone over that connection's stdin and is read into
 | `provisioning` | `git ls-remote`, then a clone of the base branch into the run's directory — or its creation when the remote is empty — then the work branch | the checkout exists |
 | `clarifying` | one auxiliary model request per round, given the story and the checkout's own tree, README, and recent commits | the model asks nothing, the answers arrive, or `maxClarificationRounds` is spent |
 | `planning` | one agent reading the repository | a plan whose JSON parses |
-| `coding` | one agent implementing the plan, then a commit and a diff read back over SSH | the diff is recorded |
+| `coding` | one agent implementing the plan, then a commit, a diff read back over SSH, and the machine checks below | the diff is recorded and the checks pass, or their pass ceiling is spent |
 | `reviewing` | one correctness-review agent and one adversarial-review agent over that diff | no blocking finding, or `maxCodingPasses` is spent |
 | `done` / `failed` | nothing | terminal |
 
 A blocking finding sends the run back to `coding` with the findings as its task, up to `maxCodingPasses`. Findings that survive the last pass are recorded on the run rather than retried.
+
+## The checks
+
+The coding phase does not hand its work to a reviewer until a machine has looked at it. Two checks run against the COMMITTED work, after the diff is recorded, and a failure sends the run back to `coding` with the command's own output as its task — up to `maxCheckPasses`, after which the reviews see the change as it stands and the failure is recorded on the run.
+
+They exist because a diff is not a build. A run once published a pull request whose project did not compile, whose lockfile no fresh clone could install, and whose main screen rendered nothing; two agents read that diff and neither caught any of it, because none of it is visible in a diff.
+
+**The build check** runs the project's own install and build — `npm ci` where a lockfile is committed, because that is what a fresh clone runs and the only command that fails on a lockfile nobody can reproduce. It catches what a compiler catches.
+
+**The runtime check** starts the app, loads one loopback URL in a headless browser, and reads the console. It catches the class the compiler cannot: a component that throws during construction leaves an empty page while the bundler reports success. It runs only after a clean build, since a change that does not compile has nothing to load.
+
+A check answers `passed`, `failed`, or **`skipped`**, and skipping is a first-class answer rather than a soft failure. A checkout with no `build` script, a sandbox with no browser, and a framework no rule can pin a port on are all ordinary; failing a run over any of them would blame the change for the machine. What is never inferred is success — a script that prints no verdict reads as `failed`, because a command killed by its deadline prints nothing and calling that clean would publish the very thing the check exists to stop.
+
+The runtime check needs a browser on the sandbox (`google-chrome`, `chromium`, or either's `-stable`/`-browser` spelling). Without one it skips every run, silently and by design; install one to turn it on.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `verifyCommand` | detected | Install-and-build command. Empty string turns the build check off. |
+| `runtimeCheck` | `true` | Whether to start the app and read its console after a clean build. |
+| `maxCheckPasses` | `2` | Coding passes a failed check may drive, counting the first. |
+| `checkTimeoutMs` | `900000` | Whole-command deadline for one check, which installs and builds. |
 
 `clarifying` is the only phase that waits on a person, which is why the machine is re-entrant: `advance()` reads the stored phase and drives forward from it, so a run resumes from its record rather than from a live closure.
 

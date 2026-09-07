@@ -677,7 +677,7 @@ describe('resuming after a restart', () => {
     await handle.global.set({
       runs: [{
         id: 'stranded', projectId: 'proj-1', storyId: 'story-1', phase: 'planning',
-        clarifications: [], reviews: [], fixes: [], usage: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+        clarifications: [], reviews: [], fixes: [], checks: [], usage: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
       }],
     } as never)
     const instance = new StoryRunService(ctx, {})
@@ -695,7 +695,7 @@ describe('resuming after a restart', () => {
       runs: [{
         id: 'parked', projectId: 'proj-1', storyId: 'story-1', phase: 'clarifying',
         clarifications: [{ round: 1, questions: [], askedAt: 0 }],
-        reviews: [], fixes: [], usage: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+        reviews: [], fixes: [], checks: [], usage: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
       }],
     } as never)
     const instance = new StoryRunService(ctx, {})
@@ -753,7 +753,7 @@ describe('what usage is priced at', () => {
     await handle.global.set({
       runs: [{
         id: 'spent', projectId: 'proj-1', storyId: 'story-1', phase: 'done',
-        clarifications: [], reviews: [], fixes: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
+        clarifications: [], reviews: [], fixes: [], checks: [], events: [], sessions: {}, startedAt: 0, updatedAt: 0,
         usage: [{ role: 'code', provider: 'openrouter', model, inputTokens: 10, outputTokens: 5, at: 0 }],
       }],
     } as never)
@@ -800,7 +800,7 @@ describe('a run whose clone never happened', () => {
       sandboxId: 'rh-1', sandboxName: 'build-box',
       workdir: '', workBranch: '', repositories: [],
     },
-    clarifications: [], reviews: [], fixes: [], usage: [], events: [], sessions: {},
+    clarifications: [], reviews: [], fixes: [], checks: [], usage: [], events: [], sessions: {},
     startedAt: 1, updatedAt: 2,
   }
 

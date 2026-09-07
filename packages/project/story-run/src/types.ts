@@ -211,6 +211,43 @@ export interface StoryFixPass {
   readonly at: number
 }
 
+/**
+ * One machine check a run ran against its own work.
+ *
+ * Recorded separately from the reviews because it is evidence rather than
+ * opinion: a build either succeeded or it did not, and unlike a reviewer this
+ * cannot be wrong about it. Kept on the run so a reader of a failed run sees
+ * the compiler's own words, and so a later pass knows what it is fixing.
+ */
+export interface StoryRunCheck {
+  /** Which check this is. */
+  readonly kind: StoryRunCheckKind
+  /** 1-based check round, counting the first. */
+  readonly pass: number
+  /** What it concluded. */
+  readonly verdict: StoryRunCheckVerdict
+  /** Why it was skipped, or which way it failed; absent on a clean pass. */
+  readonly reason?: string
+  /** The command it ran, never credential-bearing. */
+  readonly command: string
+  /** Bounded tail of what the command printed, which is what a fix pass reads. */
+  readonly output: string
+  /** Epoch milliseconds the check finished. */
+  readonly at: number
+}
+
+/** The checks a run knows how to run. */
+export type StoryRunCheckKind = 'build' | 'runtime'
+
+/**
+ * A check's conclusion.
+ *
+ * `skipped` is a first-class answer, not a soft failure: a checkout with no
+ * build script and a sandbox with no browser are both ordinary, and failing a
+ * run over either would blame the change for the machine.
+ */
+export type StoryRunCheckVerdict = 'passed' | 'failed' | 'skipped'
+
 /** One finding's outcome in a fix pass. */
 export interface StoryFixOutcome {
   /** The finding this refers to, as the review recorded its id. */
@@ -432,6 +469,8 @@ export interface StoryRun {
   readonly reviews: readonly StoryReview[]
   /** What each fix pass did about the findings sent back to it, in order. */
   readonly fixes: readonly StoryFixPass[]
+  /** Every machine check this run ran, in order. */
+  readonly checks: readonly StoryRunCheck[]
   /** What each phase of this run spent, in the order the phases finished. */
   readonly usage: readonly StoryRunUsage[]
   /** The pull request this run opened, absent when it opened none. */

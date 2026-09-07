@@ -44,8 +44,24 @@ import { executionAddress, runSandboxCommand } from '@deepseek-ai/dsh-story-run'
 import type { StoryRunSandbox } from '@deepseek-ai/dsh-story-run/types'
 import { storyPreviewDomainSpec } from './spec.ts'
 import { StoryPreviewError, StoryPreviewId } from './runtime.ts'
-import { checkoutFacts, detectPreviewCommand, portIsMovable, renderCommand, PORT_PLACEHOLDER } from './detect.ts'
-import { freePortScript, launchScript, logScript, portProbeScript, stopScript, PREVIEW_LOG } from './script.ts'
+import {
+  checkoutFacts,
+  detectPreviewCommand,
+  portInCommand,
+  portIsMovable,
+  renderCommand,
+  DEFAULT_PREVIEW_PORT,
+  PORT_PLACEHOLDER,
+} from './detect.ts'
+import {
+  freePortScript,
+  launchScript,
+  logScript,
+  portProbeScript,
+  reclaimPortScript,
+  stopScript,
+  PREVIEW_LOG,
+} from './script.ts'
 import { LOOPBACK, openTunnel, waitForPort } from './tunnel.ts'
 import type { PreviewTunnel } from './tunnel.ts'
 import type {
@@ -64,8 +80,8 @@ export type * from './types.ts'
 export { storyPreviewDomainSpec, storyPreviewSchema } from './spec.ts'
 export { StoryPreviewError, StoryPreviewId } from './runtime.ts'
 export type { StoryPreviewErrorCode } from './runtime.ts'
-export { DEFAULT_PREVIEW_PORT, PORT_PLACEHOLDER, checkoutFacts, detectPreviewCommand, portIsMovable, renderCommand } from './detect.ts'
-export { PREVIEW_DIR, PREVIEW_LOG, PREVIEW_PID, freePortScript, launchScript, livenessScript, logScript, portProbeScript, stopScript } from './script.ts'
+export { DEFAULT_PREVIEW_PORT, PORT_PLACEHOLDER, checkoutFacts, detectPreviewCommand, portInCommand, portIsMovable, renderCommand } from './detect.ts'
+export { PREVIEW_DIR, PREVIEW_LOG, PREVIEW_PID, freePortScript, launchScript, livenessScript, logScript, portProbeScript, reclaimPortScript, stopScript } from './script.ts'
 export type { LaunchRequest } from './script.ts'
 export { LOOPBACK, openTunnel, probePort, waitForPort } from './tunnel.ts'
 export type { PreviewTunnel } from './tunnel.ts'
@@ -420,7 +436,14 @@ export class StoryPreviewService extends TypertRemoteService {
     this.tunnels.delete(request.runId)
     await runSandboxCommand(connection, stopScript(sandbox.workdir), undefined, this.budget(signal))
 
-    // Only AFTER that stop: this run's own leftover server is a thing we just
+    // Then the port itself, because the stop above could not have freed it. The
+    // pid file names one launch — the last — so a server orphaned by an earlier
+    // one is unreachable through it, and it sits on the port refusing every
+    // preview this run will ever ask for. Reclaiming is scoped by the holder's
+    // working directory, so it takes back only what this run started.
+    await this.reclaimPort(connection, sandbox, resolved.remotePort, signal)
+
+    // Only AFTER both: this run's own leftover server is a thing we just
     // cleared, and refusing on it would make a restart impossible. What remains
     // on the port belongs to something else — another run's preview on the same
     // sandbox, or an unrelated process — and tunnelling to it would show the
@@ -434,6 +457,7 @@ export class StoryPreviewService extends TypertRemoteService {
       runId: request.runId,
       state: 'starting',
       command,
+      template: resolved.template,
       source: resolved.source,
       remotePort: remotePort,
       logPath: `${sandbox.workdir}/${PREVIEW_LOG}`,
@@ -557,6 +581,80 @@ export class StoryPreviewService extends TypertRemoteService {
   }
 
   /**
+   * Take back a port this run's own orphaned dev server is still holding.
+   *
+   * Best effort and never fatal: this is a repair attempted on the way to a
+   * launch, and a machine that cannot say who holds a port is a machine where
+   * the launch should proceed to the ordinary refusal rather than to an error
+   * about the repair. The script itself declines to kill anything it cannot
+   * prove belongs to this run, so a failure here costs a preview nothing it
+   * would otherwise have had.
+   *
+   * @param connection - the pooled connection to the sandbox.
+   * @param sandbox - the run's checkout, whose workdir bounds what may be killed.
+   * @param port - the port to reclaim.
+   * @param signal - cancels the attempt.
+   * @returns once the attempt has been made.
+   */
+  private async reclaimPort(
+    connection: SshConnection,
+    sandbox: StoryRunSandbox,
+    port: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    try {
+      await runSandboxCommand(
+        connection,
+        reclaimPortScript(sandbox.workdir, port),
+        undefined,
+        this.budget(signal),
+      )
+    } catch {
+      // Deliberately swallowed: see the doc comment.
+    }
+  }
+
+  /**
+   * Decide which port this preview is ABOUT, before anything is launched.
+   *
+   * The port this service probes, waits on, and tunnels to has to be the port
+   * the dev server will actually bind, and there are two ways to know it. A
+   * command carrying {@link PORT_PLACEHOLDER} is told the port, so the answer is
+   * whatever this service resolves. A command WITHOUT the placeholder was told
+   * nothing: it names its port in its own text, and that text is the only
+   * authority on the matter — a default this service picked instead would be a
+   * number nobody connected to the command, free precisely because nothing is
+   * listening on it, and the preview would then spend its whole readiness
+   * deadline waiting on silence while the server ran happily one port away.
+   *
+   * That is not a corner case. The surface that offers the last command for
+   * editing hands back what was RUN, and what was run has the placeholder
+   * already substituted — so the second start of any preview reaches this with a
+   * hard port in the text and none in the request.
+   *
+   * @param template - the command as it will be rendered.
+   * @param pinned - the port a person put in the request or the configuration.
+   * @param fallback - the port to use when neither the command nor a person names one.
+   * @returns the port to probe, wait on, and tunnel to.
+   * @throws {@link StoryPreviewError} `STORY_PREVIEW_PORT_CONFLICT` when a pinned
+   * port and the command's own text name different ports.
+   */
+  private portFor(template: string, pinned: number | undefined, fallback: number): number {
+    if (template.includes(PORT_PLACEHOLDER)) return pinned ?? fallback
+    const named = portInCommand(template)
+    if (named === undefined) return pinned ?? fallback
+    if (pinned !== undefined && pinned !== named) {
+      throw new StoryPreviewError(
+        `the command binds port ${String(named)} but port ${String(pinned)} was pinned for this preview, `
+        + 'so the tunnel would point at a port the server was never told to bind. '
+        + `Put ${PORT_PLACEHOLDER} in the command where the port goes, or pin ${String(named)}.`,
+        'STORY_PREVIEW_PORT_CONFLICT',
+      )
+    }
+    return named
+  }
+
+  /**
    * Decide what to run, and say where the decision came from.
    *
    * Configuration outranks detection and the operator outranks both: a person
@@ -578,19 +676,22 @@ export class StoryPreviewService extends TypertRemoteService {
      */
     portPinned: boolean
   }> {
-    const portPinned = request.remotePort !== undefined || this.config.remotePort !== undefined
+    const pinned = request.remotePort ?? this.config.remotePort
+    const portPinned = pinned !== undefined
     if (request.command !== undefined && request.command.trim().length > 0) {
+      const template = request.command.trim()
       return {
-        template: request.command.trim(),
-        remotePort: request.remotePort ?? this.config.remotePort ?? 5173,
+        template,
+        remotePort: this.portFor(template, pinned, DEFAULT_PREVIEW_PORT),
         source: 'operator',
         portPinned,
       }
     }
     if (this.config.command !== undefined && this.config.command.trim().length > 0) {
+      const template = this.config.command.trim()
       return {
-        template: this.config.command.trim(),
-        remotePort: request.remotePort ?? this.config.remotePort ?? 5173,
+        template,
+        remotePort: this.portFor(template, pinned, DEFAULT_PREVIEW_PORT),
         source: 'configured',
         portPinned,
       }
@@ -604,7 +705,7 @@ export class StoryPreviewService extends TypertRemoteService {
     }
     return {
       template: proposal.command,
-      remotePort: request.remotePort ?? proposal.remotePort,
+      remotePort: this.portFor(proposal.command, pinned, proposal.remotePort),
       source: 'detected',
       portPinned,
     }

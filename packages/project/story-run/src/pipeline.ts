@@ -35,7 +35,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 // Type-only: resolves the optional ctx.agentDefaultModel the route falls back to.
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type { ProjectStory, StoryStatus } from '@deepseek-ai/dsh-project-management'
-import { RemoteHostId } from '@deepseek-ai/dsh-remote-host'
+import { RemoteHostId, shellQuote } from '@deepseek-ai/dsh-remote-host'
 import type { RemoteExecutionRef, SshConnection } from '@deepseek-ai/dsh-remote-host'
 import { StoryRunError } from './runtime.ts'
 import {
@@ -51,6 +51,7 @@ import {
   buildPlanPrompt,
   buildReviewPrompt,
   extractJson,
+  buildCheckFixPrompt,
   findingsToFix,
   openDecisionQuestions,
   specDigest,
@@ -71,6 +72,17 @@ import {
 import type { SandboxCommandBudget } from './sandbox.ts'
 import { createSandboxBashTool, installSandboxShell } from './tool.ts'
 import { routeFor } from './routes.ts'
+import {
+  buildCheckScript,
+  detectRuntimeCheck,
+  detectVerifyCommand,
+  latestCheckRound,
+  nextCheckPass,
+  readCheckVerdict,
+  renderCheckCommand,
+  runtimeCheckScript,
+  verifyFactsFrom,
+} from './verify.ts'
 import { installStoryRunRoutes } from './routes-settings.ts'
 import type { StoryRunAgentPhase, StoryRunRouteSettings } from './routes.ts'
 import type {
@@ -92,6 +104,7 @@ import type {
   StoryRunPhase,
   StoryRunCheckout,
   StoryRunPullRequest,
+  StoryRunCheck,
   StoryRunSandbox,
   StoryRunUsage,
   StoryRunUsageRole,
@@ -111,6 +124,17 @@ export interface ResolvedStoryRunConfig {
    * everything the reviews raise.
    */
   readonly fixSeverity: StoryFindingSeverity
+  /**
+   * Install-and-build command the coding phase must satisfy. Detected from the
+   * checkout when absent; empty turns the build check off.
+   */
+  readonly verifyCommand?: string
+  /** Whether to start the app and read its browser console after a clean build. */
+  readonly runtimeCheck: boolean
+  /** Ceiling on coding passes driven by a failed check, counting the first. */
+  readonly maxCheckPasses: number
+  /** Whole-command deadline for one check. */
+  readonly checkTimeoutMs: number
   /**
    * Whether a finished run pushes its branch and opens a pull request. Off
    * unless a deployment says otherwise: pushing is the one step of this
@@ -901,19 +925,37 @@ export class StoryRunPipeline {
       throw new StoryRunError('the coding phase was reached with no plan', 'STORY_RUN_PHASE_CONFLICT')
     }
     const pass = run.reviews.length === 0 ? 1 : Math.floor(run.reviews.length / 2) + 1
+
+    // A failed check outranks a review finding as the reason for this pass.
+    // It is evidence rather than opinion — the compiler said so — and a change
+    // that does not build cannot be usefully reviewed anyway. Only the newest
+    // round counts, and only while passes remain: past the ceiling the run
+    // goes on to the reviews with the failure recorded rather than looping.
+    const lastCheckRound = latestCheckRound(run.checks)
+    const checksExhausted = (lastCheckRound[0]?.pass ?? 0) >= this.config.maxCheckPasses
+    const failedChecks = checksExhausted
+      ? []
+      : lastCheckRound.filter(check => check.verdict === 'failed')
+
     // Only the LAST pass's findings are sent back: an earlier pass's findings
     // were already answered, and re-sending them would ask the agent to redo
     // work it has already accounted for.
-    const outstanding = findingsToFix(run.reviews, this.config.fixSeverity, pass - 1)
-    const prompt = outstanding.length === 0
-      ? buildCodePrompt(this.config.codeBrief, await this.briefOf(run, story, sandbox), run.clarifications, plan)
-      : buildFixPrompt(outstanding)
+    const outstanding = failedChecks.length > 0
+      ? []
+      : findingsToFix(run.reviews, this.config.fixSeverity, pass - 1)
+    const prompt = failedChecks.length > 0
+      ? buildCheckFixPrompt(failedChecks)
+      : outstanding.length === 0
+        ? buildCodePrompt(this.config.codeBrief, await this.briefOf(run, story, sandbox), run.clarifications, plan)
+        : buildFixPrompt(outstanding)
     await this.note(
       run.id,
       'phase',
-      outstanding.length === 0
-        ? 'Implementing the plan in the sandbox'
-        : `Addressing ${String(outstanding.length)} finding(s), pass ${String(pass)}`,
+      failedChecks.length > 0
+        ? `Fixing ${String(failedChecks.length)} failed check(s) from round ${String(lastCheckRound[0]?.pass ?? 1)}`
+        : outstanding.length === 0
+          ? 'Implementing the plan in the sandbox'
+          : `Addressing ${String(outstanding.length)} finding(s), pass ${String(pass)}`,
     )
     const outcome = await this.runAgent(run, sandbox, 'code', prompt, signal)
     // The commit below captures whatever reached the checkout, so a turn that
@@ -962,14 +1004,181 @@ export class StoryRunPipeline {
       throw new StoryRunError(noChangesMessage(outcome.failure), 'STORY_RUN_NO_CHANGES')
     }
 
+    // The checks run on the COMMITTED work, after the diff is recorded, so a
+    // failure is always about something a reviewer would otherwise have been
+    // asked to read.
+    const checkPass = nextCheckPass(run.checks)
+    const checks = await this.runChecks(run, sandbox, connection, checkPass, signal)
+    const brokenChecks = checks.filter(check => check.verdict === 'failed')
+    const checkPassesLeft = checkPass < this.config.maxCheckPasses
+    const nextPhase: StoryRunPhase = brokenChecks.length > 0 && checkPassesLeft
+      ? 'coding'
+      : 'reviewing'
+    if (brokenChecks.length > 0 && !checkPassesLeft) {
+      await this.note(
+        run.id,
+        'note',
+        `${String(brokenChecks.length)} check(s) still failing after ${String(checkPass)} round(s); `
+        + 'the reviews see the change as it stands, and the failure is recorded on the run.',
+      )
+    }
+
     await this.store.mutate(run.id, current => ({
       ...current,
       diff,
-      phase: 'reviewing',
+      phase: nextPhase,
+      checks: [...current.checks, ...checks],
       ...fix === undefined ? {} : { fixes: [...current.fixes, fix] },
       sessions: { ...current.sessions, code: outcome.sessionId },
     }))
-    await this.publishStatus(run, 'reviewing')
+    await this.publishStatus(run, nextPhase)
+  }
+
+  /**
+   * Read what a checkout says about building and running itself.
+   *
+   * One round trip for both facts. Answers empty facts for a checkout it
+   * cannot read, which lands the caller on "skip the check" rather than "fail
+   * the run" — a repository with no `package.json` is ordinary.
+   */
+  private async readVerifyFacts(
+    connection: SshConnection,
+    workdir: string,
+    signal: AbortSignal,
+  ): Promise<ReturnType<typeof verifyFactsFrom>> {
+    const marker = '---dsh-manifest---'
+    const outcome = await runSandboxCommand(
+      connection,
+      [
+        `cd ${shellQuote(workdir)} 2>/dev/null || exit 0`,
+        'ls -1 2>/dev/null | head -200',
+        `printf '\\n%s\\n' ${shellQuote(marker)}`,
+        'cat package.json 2>/dev/null || true',
+      ].join('\n'),
+      undefined,
+      this.commandBudget(signal),
+    )
+    const cut = outcome.stdout.indexOf(marker)
+    const listing = (cut === -1 ? outcome.stdout : outcome.stdout.slice(0, cut))
+      .split('\n').map(line => line.trim()).filter(line => line.length > 0)
+    const manifest = cut === -1 ? '' : outcome.stdout.slice(cut + marker.length).trim()
+    return verifyFactsFrom(manifest.length === 0 ? undefined : manifest, listing)
+  }
+
+  /**
+   * Build and, when it builds, load every checkout this run touched.
+   *
+   * Never throws for a check's own result: a failed build is a finding about
+   * the change, not an infrastructure error, and it belongs on the run where a
+   * fix pass and a person can both read it. Only an unreachable sandbox
+   * escapes, and it escapes from `runSandboxCommand` as it always did.
+   */
+  private async runChecks(
+    run: StoryRun,
+    sandbox: StoryRunSandbox,
+    connection: SshConnection,
+    pass: number,
+    signal: AbortSignal,
+  ): Promise<readonly StoryRunCheck[]> {
+    const produced: StoryRunCheck[] = []
+    // The command budget with the check deadline instead: an install and a
+    // build take minutes, where every other sandbox command is seconds.
+    const budget = { ...this.commandBudget(signal), timeoutMs: this.config.checkTimeoutMs }
+
+    for (const checkout of sandbox.repositories) {
+      const facts = await this.readVerifyFacts(connection, checkout.workdir, signal)
+      const configured = this.config.verifyCommand
+      const detected = detectVerifyCommand(facts)
+      const command = configured ?? detected?.command
+
+      if (command === undefined || command.trim().length === 0) {
+        produced.push({
+          kind: 'build',
+          pass,
+          verdict: 'skipped',
+          reason: configured === '' ? 'turned-off' : 'no-build-script',
+          command: '',
+          output: '',
+          at: Date.now(),
+        })
+        continue
+      }
+
+      await this.note(run.id, 'phase', `Build check on ${checkout.repository}: ${command}`)
+      const built = await runSandboxCommand(
+        connection,
+        buildCheckScript(checkout.workdir, command),
+        undefined,
+        budget,
+      )
+      const buildVerdict = readCheckVerdict(built.stdout)
+      produced.push({
+        kind: 'build',
+        pass,
+        verdict: buildVerdict.verdict,
+        ...buildVerdict.reason === undefined ? {} : { reason: buildVerdict.reason },
+        command,
+        output: excerpt(`${built.stdout}
+${built.stderr}`.trim(), this.config.maxOutputBytes),
+        at: Date.now(),
+      })
+      await this.note(
+        run.id,
+        'note',
+        `Build check ${buildVerdict.verdict} on ${checkout.repository}`,
+      )
+
+      // A change that does not compile has nothing to load, and starting a dev
+      // server on it would report a second failure with the same cause.
+      if (buildVerdict.verdict !== 'passed' || !this.config.runtimeCheck) continue
+
+      const runtime = detectRuntimeCheck(facts)
+      if (runtime === undefined) {
+        produced.push({
+          kind: 'runtime',
+          pass,
+          verdict: 'skipped',
+          reason: 'no-runtime-rule',
+          command: '',
+          output: '',
+          at: Date.now(),
+        })
+        continue
+      }
+
+      const devCommand = renderCheckCommand(runtime.command, runtime.port)
+      await this.note(run.id, 'phase', `Runtime check on ${checkout.repository}: ${devCommand}`)
+      const loaded = await runSandboxCommand(
+        connection,
+        runtimeCheckScript({
+          workdir: checkout.workdir,
+          command: devCommand,
+          port: runtime.port,
+          path: runtime.path,
+          waitSeconds: Math.max(10, Math.floor(this.config.checkTimeoutMs / 4000)),
+        }),
+        undefined,
+        budget,
+      )
+      const runtimeVerdict = readCheckVerdict(loaded.stdout)
+      produced.push({
+        kind: 'runtime',
+        pass,
+        verdict: runtimeVerdict.verdict,
+        ...runtimeVerdict.reason === undefined ? {} : { reason: runtimeVerdict.reason },
+        command: devCommand,
+        output: excerpt(loaded.stdout, this.config.maxOutputBytes),
+        at: Date.now(),
+      })
+      await this.note(
+        run.id,
+        'note',
+        `Runtime check ${runtimeVerdict.verdict} on ${checkout.repository}`
+        + (runtimeVerdict.reason === undefined ? '' : ` (${runtimeVerdict.reason})`),
+      )
+    }
+
+    return produced
   }
 
   /** Run the correctness review and the adversarial review over the recorded diff. */

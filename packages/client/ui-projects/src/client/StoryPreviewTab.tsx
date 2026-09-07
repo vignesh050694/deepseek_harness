@@ -64,10 +64,16 @@ export function StoryPreviewTab({
   // Seed the box from whatever the host proposes, but never overwrite what the
   // operator has typed: their text is the correction, and losing it to a poll
   // that arrived a moment later would be maddening.
+  //
+  // The TEMPLATE, not the command that ran. They differ by one substitution and
+  // it is the one that matters: offering the rendered text hands `--port 5177`
+  // back to a host that had written `--port {{port}}`, and a command naming a
+  // hard port can no longer be moved off that port when something else holds
+  // it. Sessions recorded before the template was kept fall back to it.
   useEffect(() => {
     if (command.length > 0) return
-    setCommand(preview?.command ?? proposal?.command ?? '')
-  }, [preview?.command, proposal?.command, command.length])
+    setCommand(preview?.template ?? preview?.command ?? proposal?.command ?? '')
+  }, [preview?.template, preview?.command, proposal?.command, command.length])
 
   const live = preview !== undefined && (preview.state === 'starting' || preview.state === 'ready')
 

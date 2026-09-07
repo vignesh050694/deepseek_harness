@@ -131,6 +131,22 @@ export const storyFixPassSchema = z.object({
   at: nonNegativeSafeInteger,
 })
 
+/**
+ * Runtime schema for one machine check.
+ *
+ * `.default([])` on the run's array below, so a run recorded before checks
+ * existed still parses rather than failing the store open.
+ */
+export const storyRunCheckSchema = z.object({
+  kind: z.enum(['build', 'runtime']),
+  pass: z.number().int().min(1),
+  verdict: z.enum(['passed', 'failed', 'skipped']),
+  reason: z.string().optional(),
+  command: z.string(),
+  output: z.string(),
+  at: nonNegativeSafeInteger,
+})
+
 /** Runtime schema for one phase's token spend. */
 export const storyRunUsageSchema = z.object({
   role: z.enum(['clarify', 'plan', 'code', 'review', 'adversarial']),
@@ -211,6 +227,7 @@ export const storyRunSchema = z.object({
   // at all: the storage domain parses this global on open, so an absent field
   // is backfilled there rather than guarded at every reader.
   fixes: z.array(storyFixPassSchema).default([]),
+  checks: z.array(storyRunCheckSchema).default([]),
   usage: z.array(storyRunUsageSchema).default([]),
   pullRequests: z.array(storyRunPullRequestSchema).default([]),
   diff: z.string().optional(),
