@@ -297,6 +297,53 @@ export async function provisionCheckout(
 }
 
 /**
+ * Generated dependency lockfiles, omitted from every diff this module reads.
+ *
+ * Not a style preference — a budget one. An Angular scaffold's
+ * `package-lock.json` is around seven thousand lines and a quarter of a
+ * megabyte, which is most of {@link readDiff}'s whole capture on its own. Left
+ * in, it pushes every hand-written file in the repository past the ceiling, and
+ * both the reviewer reading the tab and the model reading the diff are handed a
+ * change that appears to consist of nothing but a lockfile.
+ *
+ * Nothing meaningful is lost. A lockfile is derived from a manifest, and the
+ * manifests stay in the diff, so a dependency that was added or moved is still
+ * visible where a person would look for it — and now actually fits.
+ */
+export const GENERATED_LOCKFILES: readonly string[] = [
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lockb',
+  'poetry.lock',
+  'Pipfile.lock',
+  'Gemfile.lock',
+  'composer.lock',
+  'Cargo.lock',
+  'go.sum',
+]
+
+/**
+ * The `git diff` pathspecs that drop {@link GENERATED_LOCKFILES} at any depth.
+ *
+ * `:(exclude,glob)` rather than a bare pattern: without `glob` magic git's `*`
+ * matches across directory separators, so `*package-lock.json` would also drop
+ * a hand-written `my-package-lock.json`. With it, a leading double star and
+ * slash means "zero or more leading directories" and the name is matched whole.
+ *
+ * Exported so the syntax can be exercised against a real git rather than
+ * asserted against a string: a pathspec that is subtly wrong does not fail, it
+ * quietly stops excluding.
+ * @returns one quoted pathspec argument per lockfile, ready to append after `--`.
+ */
+export function lockfileExclusions(): string {
+  return GENERATED_LOCKFILES
+    .map(name => shellQuote(`:(exclude,glob)**/${name}`))
+    .join(' ')
+}
+
+/**
  * Read the unified diff of a run's work so far: everything on the work branch
  * that is not on its base, plus anything still uncommitted.
  * @param connection - the pooled SSH connection to that machine.
@@ -313,11 +360,121 @@ export async function readDiff(
 ): Promise<string> {
   const outcome = await runSandboxCommand(
     connection,
-    `git add -A && git diff ${shellQuote(`origin/${baseBranch}`)} --`,
+    `git add -A && git diff ${shellQuote(`origin/${baseBranch}`)} -- ${lockfileExclusions()}`,
     workdir,
     budget,
   )
   return outcome.exitCode === 0 ? outcome.stdout : ''
+}
+
+
+/** Separates the two halves of {@link readDiffStat}'s output. */
+const DIFF_STAT_SPLIT = '---dsh-diff-stat-split---'
+
+/** Ceiling on how many files one repository contributes to a run's inventory. */
+const MAX_DIFF_STAT_ENTRIES = 2000
+
+/** One changed file, as the inventory knows it. */
+export interface DiffStatEntry {
+  /** Repository-relative path. */
+  readonly path: string
+  /** What happened to the file as a whole. */
+  readonly status: 'added' | 'modified' | 'deleted'
+  /** Added line count, zero for a binary file. */
+  readonly additions: number
+  /** Deleted line count, zero for a binary file. */
+  readonly deletions: number
+  /** Whether git reported the change as binary, whose lines cannot be counted. */
+  readonly binary: boolean
+}
+
+/**
+ * Read the complete inventory of files a run changed.
+ *
+ * Separate from {@link readDiff}, and deliberately unbounded where that one is
+ * capped, because the two answer different questions. The diff answers "what
+ * changed in this file", which is worth reading for as many files as a budget
+ * allows. The inventory answers "which files changed", which is worthless
+ * partially: a list that stops at the letter P looks exactly like a change that
+ * touched nothing after it, and that is how a seventy-four file pull request
+ * comes to be shown as eight.
+ *
+ * It can afford to be complete because it is small. One line per file — two
+ * numbers and a path — so the inventory of a change whose text runs to
+ * megabytes is a few kilobytes.
+ *
+ * Lockfiles are NOT excluded here, unlike in the diff text. Omitting a file's
+ * content to save a budget is a judgement about what is worth reading;
+ * omitting its name is a claim that it did not change.
+ *
+ * `--no-renames` so a path is always a literal path: with rename detection on,
+ * numstat writes `dir/{old => new}` in the path column, and every consumer of
+ * this then has to know that. A rename listed as a delete and an add is
+ * unambiguous, and this is an inventory rather than a history.
+ *
+ * @param connection - the pooled SSH connection to that machine.
+ * @param workdir - the run's checkout.
+ * @param baseBranch - the branch the work is measured against.
+ * @param budget - capture, deadline, and cancellation for the call.
+ * @returns the raw two-part output, empty when the call failed.
+ */
+export async function readDiffStat(
+  connection: SshConnection,
+  workdir: string,
+  baseBranch: string,
+  budget: SandboxCommandBudget,
+): Promise<string> {
+  const base = shellQuote(`origin/${baseBranch}`)
+  const outcome = await runSandboxCommand(
+    connection,
+    `git add -A && git diff ${base} --numstat --no-renames`
+    + ` && echo ${shellQuote(DIFF_STAT_SPLIT)}`
+    + ` && git diff ${base} --name-status --no-renames`,
+    workdir,
+    budget,
+  )
+  return outcome.exitCode === 0 ? outcome.stdout : ''
+}
+
+/**
+ * Parse what {@link readDiffStat} printed into one entry per changed file.
+ *
+ * Split from the reading so the shape of git's output is testable without a
+ * machine. Tolerant by design: a line it cannot read is skipped rather than
+ * failing the inventory, since a single odd path must not cost a reviewer the
+ * whole list.
+ *
+ * @param text - the raw output, both halves and the separator.
+ * @returns one entry per file, in git's order, capped at a sane ceiling.
+ */
+export function parseDiffStat(text: string): readonly DiffStatEntry[] {
+  const [counts = '', statuses = ''] = text.split(`${DIFF_STAT_SPLIT}\n`)
+
+  const status = new Map<string, DiffStatEntry['status']>()
+  for (const line of statuses.split('\n')) {
+    const [code, path] = line.split('\t')
+    if (code === undefined || path === undefined || path.length === 0) continue
+    status.set(path, code.startsWith('A') ? 'added' : code.startsWith('D') ? 'deleted' : 'modified')
+  }
+
+  const entries: DiffStatEntry[] = []
+  for (const line of counts.split('\n')) {
+    const [added, deleted, path] = line.split('\t')
+    if (added === undefined || deleted === undefined || path === undefined) continue
+    if (path.length === 0) continue
+    // git writes `-` for both counts of a binary file, which is not zero
+    // changes; it is a change whose lines were never countable.
+    const binary = added === '-' || deleted === '-'
+    entries.push({
+      path,
+      status: status.get(path) ?? 'modified',
+      additions: binary ? 0 : Number.parseInt(added, 10) || 0,
+      deletions: binary ? 0 : Number.parseInt(deleted, 10) || 0,
+      binary,
+    })
+    if (entries.length >= MAX_DIFF_STAT_ENTRIES) break
+  }
+  return entries
 }
 
 /**

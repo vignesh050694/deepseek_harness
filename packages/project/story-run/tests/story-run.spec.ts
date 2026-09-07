@@ -4,6 +4,10 @@
  * must survive, and the refusals `start` and `answer` owe an operator.
  */
 
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { StoryRunService } from '../src/index.ts'
@@ -19,7 +23,16 @@ import {
   renderClarifications,
   specDigest,
 } from '../src/prompts.ts'
-import { joinRemote, parentOf, pathSegment, provisionScript, pushFailureMessage } from '../src/sandbox.ts'
+import {
+  joinRemote,
+  lockfileExclusions,
+  parentOf,
+  pathSegment,
+  provisionScript,
+  parseDiffStat,
+  pushFailureMessage,
+  GENERATED_LOCKFILES,
+} from '../src/sandbox.ts'
 import { STORY_RUN_AGENT_PHASES, routeFor } from '../src/routes.ts'
 import { SANDBOX_BASH_NAME, createSandboxBashTool } from '../src/tool.ts'
 import {
@@ -1031,5 +1044,144 @@ describe('a packet-backed prompt', () => {
     const prompt = buildReviewPrompt('brief', plain, plan, 'diff')
     expect(prompt).not.toContain('"acceptance"')
     expect(prompt).toContain('### Requirement')
+  })
+})
+
+/** Whether this machine has git, to exercise a pathspec against instead of asserting on it. */
+function hasGit(): boolean {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+const GIT = hasGit()
+
+describe('lockfileExclusions', () => {
+  it('names every lockfile it claims to, with glob magic', () => {
+    const spec = lockfileExclusions()
+    for (const name of GENERATED_LOCKFILES) expect(spec).toContain(`:(exclude,glob)**/${name}`)
+  })
+})
+
+describe.skipIf(!GIT)('lockfileExclusions, executed', () => {
+  it('drops lockfiles at any depth and keeps everything else', () => {
+    // Run against real git, because a pathspec that is subtly wrong does not
+    // error — it silently stops excluding, and the diff quietly goes back to
+    // being mostly lockfile.
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-lockspec-'))
+    const git = (...args: readonly string[]): string =>
+      execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+
+    git('init', '-q', '.')
+    git('config', 'user.email', 't@example.com')
+    git('config', 'user.name', 'test')
+    writeFileSync(join(dir, 'README.md'), 'base\n', 'utf8')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    const base = git('rev-parse', 'HEAD').trim()
+
+    mkdirSync(join(dir, 'apps', 'web'), { recursive: true })
+    for (const [path, body] of [
+      ['package-lock.json', '{"lock":1}\n'],
+      ['apps/web/package-lock.json', '{"lock":2}\n'],
+      ['apps/web/yarn.lock', 'yarn\n'],
+      // Hand-written and NOT a lockfile: the whole reason for glob magic, since
+      // git's bare `*` matches across directory separators.
+      ['my-package-lock.json', 'mine\n'],
+      ['package.json', '{"deps":1}\n'],
+      ['apps/web/main.ts', 'export const a = 1\n'],
+    ] as const) {
+      writeFileSync(join(dir, path), body, 'utf8')
+    }
+    git('add', '-A')
+
+    const args = GENERATED_LOCKFILES.map(name => `:(exclude,glob)**/${name}`)
+    const changed = git('diff', base, '--name-only', '--', ...args).split('\n').filter(Boolean).sort()
+
+    expect(changed).toStrictEqual(['apps/web/main.ts', 'my-package-lock.json', 'package.json'])
+  })
+})
+
+describe('parseDiffStat', () => {
+  const SPLIT = '---dsh-diff-stat-split---'
+
+  it('pairs each file counts with its status', () => {
+    const entries = parseDiffStat([
+      '17\t0\t.editorconfig',
+      '3\t2\tsrc/app.ts',
+      SPLIT,
+      'A\t.editorconfig',
+      'M\tsrc/app.ts',
+      '',
+    ].join('\n'))
+
+    expect(entries).toStrictEqual([
+      { path: '.editorconfig', status: 'added', additions: 17, deletions: 0, binary: false },
+      { path: 'src/app.ts', status: 'modified', additions: 3, deletions: 2, binary: false },
+    ])
+  })
+
+  it('reads a binary change as binary rather than as no change', () => {
+    // git writes `-` for both counts. Zero would say the file is untouched.
+    const [entry] = parseDiffStat(`-\t-\tpublic/logo.png\n${SPLIT}\nA\tpublic/logo.png\n`)
+    expect(entry?.binary).toBe(true)
+    expect(entry?.additions).toBe(0)
+    expect(entry?.status).toBe('added')
+  })
+
+  it('calls a file modified when no status line names it', () => {
+    const [entry] = parseDiffStat('1\t1\tsrc/app.ts\n')
+    expect(entry?.status).toBe('modified')
+  })
+
+  it('skips a line it cannot read instead of losing the inventory', () => {
+    const entries = parseDiffStat(`nonsense\n5\t1\tsrc/app.ts\n${SPLIT}\nM\tsrc/app.ts\n`)
+    expect(entries.map(entry => entry.path)).toStrictEqual(['src/app.ts'])
+  })
+
+  it('yields nothing for empty output', () => {
+    expect(parseDiffStat('')).toStrictEqual([])
+  })
+})
+
+describe.skipIf(!GIT)('parseDiffStat, over real git output', () => {
+  it('reads what git actually prints, including a deletion and a binary file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-diffstat-'))
+    const git = (...args: readonly string[]): string =>
+      execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+
+    git('init', '-q', '.')
+    git('config', 'user.email', 't@example.com')
+    git('config', 'user.name', 'test')
+    writeFileSync(join(dir, 'keep.md'), 'one\ntwo\n', 'utf8')
+    writeFileSync(join(dir, 'gone.md'), 'bye\n', 'utf8')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    const base = git('rev-parse', 'HEAD').trim()
+
+    writeFileSync(join(dir, 'keep.md'), 'one\ntwo\nthree\n', 'utf8')
+    rmSync(join(dir, 'gone.md'))
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(join(dir, 'src', 'app.ts'), 'export const a = 1\n', 'utf8')
+    // A real binary blob, so git reports `-` counts rather than lines.
+    writeFileSync(join(dir, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0xff]))
+    git('add', '-A')
+
+    const stat = [
+      git('diff', base, '--numstat', '--no-renames'),
+      '---dsh-diff-stat-split---\n',
+      git('diff', base, '--name-status', '--no-renames'),
+    ].join('')
+
+    const entries = parseDiffStat(stat)
+    const byPath = new Map(entries.map(entry => [entry.path, entry]))
+
+    expect(byPath.get('keep.md')).toMatchObject({ status: 'modified', additions: 1, deletions: 0 })
+    expect(byPath.get('gone.md')?.status).toBe('deleted')
+    expect(byPath.get('src/app.ts')).toMatchObject({ status: 'added', additions: 1 })
+    expect(byPath.get('logo.png')).toMatchObject({ status: 'added', binary: true })
   })
 })

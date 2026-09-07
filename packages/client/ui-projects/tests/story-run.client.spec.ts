@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
 import { StoryRunController, isAdvancing, isAwaitingAnswers } from '../src/client/story-run-controller.ts'
 import type { StoryRunRemote } from '../src/client/slots.ts'
-import { diffTotals, parseUnifiedDiff } from '../src/client/diff.ts'
+import { diffTotals, diffTruncation, parseUnifiedDiff } from '../src/client/diff.ts'
 
 function run(overrides: Partial<Omit<StoryRun, 'id'>> & { id?: string } = {}): StoryRun {
   return {
@@ -213,5 +213,29 @@ describe('parseUnifiedDiff', () => {
   it('yields nothing for an empty diff rather than an invented file', () => {
     expect(parseUnifiedDiff('')).toStrictEqual([])
     expect(parseUnifiedDiff('   \n  ')).toStrictEqual([])
+  })
+})
+
+describe('diffTruncation', () => {
+  it('reads the ceiling off a diff the collector had to cut', () => {
+    expect(diffTruncation('diff --git a/x b/x\n+a\n… diff truncated at 262144 bytes')).toBe(262_144)
+  })
+
+  it('answers nothing for a whole diff', () => {
+    expect(diffTruncation('diff --git a/x b/x\n+a\n')).toBeUndefined()
+    expect(diffTruncation('')).toBeUndefined()
+  })
+
+  it('is the only thing that can tell a cut diff from a small one', () => {
+    // The parser cannot: the marker is not a header, so it is folded into the
+    // last file as an ordinary line and the file count looks complete.
+    const cut = [
+      'diff --git a/package-lock.json b/package-lock.json',
+      '@@ -0,0 +1 @@',
+      '+{}',
+      '… diff truncated at 262144 bytes',
+    ].join('\n')
+    expect(parseUnifiedDiff(cut)).toHaveLength(1)
+    expect(diffTruncation(cut)).toBe(262_144)
   })
 })

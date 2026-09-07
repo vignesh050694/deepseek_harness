@@ -33,7 +33,7 @@ const sampleProject: Project = {
       priority: 'high',
       status: 'planning',
       branch: 'feature/auth',
-      repository: 'scrapify/core-api',
+      sources: [{ repository: 'scrapify/core-api', baseBranch: 'main' }],
       createdAt: 1714000000000,
       updatedAt: 1714000000000,
     },

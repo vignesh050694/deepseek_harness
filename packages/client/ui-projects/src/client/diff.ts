@@ -65,6 +65,26 @@ function seal(building: Building): DiffFile {
   }
 }
 
+/**
+ * The byte ceiling a diff was cut at, absent when the diff is whole.
+ *
+ * The collector marks a diff it had to cut, but the marker is not a
+ * `diff --git` header, so {@link parseUnifiedDiff} folds it into whichever file
+ * it was reading at the time. The count in the header then describes what
+ * survived while looking exactly like a count of what changed — which is how a
+ * seventy-four file pull request comes to be presented as eight. Read off the
+ * raw text, before parsing, so the surface can say so.
+ *
+ * @param diff - the raw diff text as stored on the run.
+ * @returns the ceiling in bytes, or `undefined` when nothing was cut.
+ */
+export function diffTruncation(diff: string): number | undefined {
+  const match = /diff truncated at (\d+) bytes/.exec(diff)
+  if (match === null) return undefined
+  const bytes = Number(match[1])
+  return Number.isFinite(bytes) && bytes > 0 ? bytes : undefined
+}
+
 /** The `b/` path of a `diff --git` header, falling back to the `a/` path. */
 function headerPath(line: string): string | undefined {
   const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(line)

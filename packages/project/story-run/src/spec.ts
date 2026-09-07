@@ -231,6 +231,14 @@ export const storyRunSchema = z.object({
   usage: z.array(storyRunUsageSchema).default([]),
   pullRequests: z.array(storyRunPullRequestSchema).default([]),
   diff: z.string().optional(),
+  diffFiles: z.array(z.object({
+    repository: z.string(),
+    path: z.string(),
+    status: z.union([z.literal('added'), z.literal('modified'), z.literal('deleted')]),
+    additions: z.number().int().nonnegative(),
+    deletions: z.number().int().nonnegative(),
+    binary: z.boolean(),
+  })).optional(),
   events: z.array(storyRunEventSchema).default([]),
   sessions: z.object({
     plan: z.string().optional(),

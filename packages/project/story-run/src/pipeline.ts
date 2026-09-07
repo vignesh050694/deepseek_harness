@@ -66,6 +66,8 @@ import {
   pushBranch,
   pushFailureMessage,
   readDiff,
+  readDiffStat,
+  parseDiffStat,
   runSandboxCommand,
   writeRemoteFile,
 } from './sandbox.ts'
@@ -98,6 +100,7 @@ import type {
   StoryReviewKind,
   StoryAcceptanceVerdict,
   StoryRun,
+  StoryRunDiffFile,
   StoryRunEvent,
   StoryRunId,
   StoryRunSpec,
@@ -109,6 +112,18 @@ import type {
   StoryRunUsage,
   StoryRunUsageRole,
 } from './types.ts'
+
+/**
+ * The line that precedes every diff this pipeline stores.
+ *
+ * Anything dropped from a diff has to be declared in the diff, or a reviewer —
+ * a person reading the tab, or a model reading the text — concludes from its
+ * absence that nothing changed there. It sits ahead of the first `diff --git`
+ * header, which is territory the tab's parser skips and a reader does not.
+ */
+const DIFF_LOCKFILE_NOTE
+  = '(generated dependency lockfiles are omitted from this diff; '
+    + 'dependency changes are visible in the manifests that produce them)'
 
 /** Every deployment-owned value one run reads, already defaulted. */
 export interface ResolvedStoryRunConfig {
@@ -985,7 +1000,7 @@ export class StoryRunPipeline {
       )
       await this.record(run.id, 'command', commit.command, commit.exitCode ?? undefined)
     }
-    const diff = await this.readBoundedDiff(connection, sandbox, signal)
+    const { diff, files: diffFiles } = await this.readBoundedDiff(connection, sandbox, signal)
 
     // Nothing to review and nothing to publish. `commitWork` documents its
     // non-zero exit as the caller's to interpret, and this is that reading:
@@ -1026,6 +1041,7 @@ export class StoryRunPipeline {
     await this.store.mutate(run.id, current => ({
       ...current,
       diff,
+      diffFiles,
       phase: nextPhase,
       checks: [...current.checks, ...checks],
       ...fix === undefined ? {} : { fixes: [...current.fixes, fix] },
@@ -1653,19 +1669,37 @@ ${built.stderr}`.trim(), this.config.maxOutputBytes),
     connection: SshConnection,
     sandbox: StoryRunSandbox,
     signal: AbortSignal,
-  ): Promise<string> {
+  ): Promise<{ diff: string; files: readonly StoryRunDiffFile[] }> {
     const budget = { ...this.commandBudget(signal), maxBytes: this.config.maxDiffBytes }
     const parts = await Promise.all(sandbox.repositories.map(async checkout => ({
       repository: checkout.repository,
       diff: await readDiff(connection, checkout.workdir, checkout.baseBranch, budget),
+      stat: await readDiffStat(connection, checkout.workdir, checkout.baseBranch, budget),
     })))
-    const diff = parts
+    const files = parts.flatMap(part => parseDiffStat(part.stat)
+      .map(entry => ({ repository: part.repository, ...entry })))
+    const body = parts
       .filter(part => part.diff.trim().length > 0)
       .map(part => `===== ${part.repository} =====\n${part.diff}`)
       .join('\n')
-    return diff.length > this.config.maxDiffBytes
-      ? `${diff.slice(0, this.config.maxDiffBytes)}\n… diff truncated at ${String(this.config.maxDiffBytes)} bytes`
-      : diff
+    if (body.length === 0) {
+      // Empty TEXT is not an empty change: a run that touched only a lockfile
+      // has everything it did filtered out of the diff, and reporting that as
+      // no diff would let the caller read it as "the agent changed nothing" and
+      // stop the run on work that exists. The inventory is what knows.
+      return {
+        diff: files.length === 0
+          ? ''
+          : `${DIFF_LOCKFILE_NOTE}\n(every file this run changed is one of them)`,
+        files,
+      }
+    }
+    // The note is added AFTER the ceiling is applied, so the one line that
+    // explains what is missing can never itself be the thing that is cut.
+    const bounded = body.length > this.config.maxDiffBytes
+      ? `${body.slice(0, this.config.maxDiffBytes)}\n… diff truncated at ${String(this.config.maxDiffBytes)} bytes`
+      : body
+    return { diff: `${DIFF_LOCKFILE_NOTE}\n${bounded}`, files }
   }
 
   /** Verify the sandbox is still reachable before a phase commits to it. */

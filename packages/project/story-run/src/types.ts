@@ -448,6 +448,22 @@ export interface StoryRunSessions {
 }
 
 /** Full durable state of one run. */
+/** One file a run changed, as the complete inventory knows it. */
+export interface StoryRunDiffFile {
+  /** `owner/name` of the repository the file belongs to. */
+  readonly repository: string
+  /** Repository-relative path. */
+  readonly path: string
+  /** What happened to the file as a whole. */
+  readonly status: 'added' | 'modified' | 'deleted'
+  /** Added line count, zero for a binary file. */
+  readonly additions: number
+  /** Deleted line count, zero for a binary file. */
+  readonly deletions: number
+  /** Whether git reported the change as binary, whose lines cannot be counted. */
+  readonly binary: boolean
+}
+
 export interface StoryRun {
   /** Stable identity. */
   readonly id: StoryRunId
@@ -482,6 +498,18 @@ export interface StoryRun {
   readonly pullRequests: readonly StoryRunPullRequest[]
   /** Unified diff of the work branch against its base, refreshed as the run progresses. */
   readonly diff?: string
+  /**
+   * Every file the run changed, whether or not its content fitted in
+   * {@link diff}.
+   *
+   * The diff is capped so a reviewer — and a model — is handed something
+   * readable; this is not, because a partial LIST is indistinguishable from a
+   * smaller change. A surface shows this and reaches into the diff for the
+   * lines of whichever file is open.
+   *
+   * Absent on runs recorded before the inventory was collected.
+   */
+  readonly diffFiles?: readonly StoryRunDiffFile[]
   /** The run's own activity log, oldest first and bounded by configuration. */
   readonly events: readonly StoryRunEvent[]
   /** The sessions this run drove. */

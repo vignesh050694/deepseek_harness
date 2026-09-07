@@ -1926,3 +1926,15 @@
   line-height: 1.55;
   color: #c3c9d2;
 }
+
+/* A diff the collector had to cut. Stated where the file counts are, because
+   the counts are what a reader would otherwise trust as complete. */
+.diffTruncated {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #f0b429;
+  background: rgba(240, 180, 41, 0.08);
+  border: 1px solid rgba(240, 180, 41, 0.25);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
