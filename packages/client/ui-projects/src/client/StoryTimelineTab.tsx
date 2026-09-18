@@ -18,8 +18,10 @@ import {
   PHASE_ORDER,
   humanElapsed,
   isWorking,
+  phaseDurations,
   phaseStartedAt,
   reachedIndex,
+  runElapsed,
   standingOf,
 } from './phase-view.ts'
 import { isAwaitingAnswers } from './story-run-controller.ts'
@@ -58,6 +60,8 @@ export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
     return () => { clearInterval(timer) }
   }, [working])
 
+  const durations = phaseDurations(run, now)
+  const total = runElapsed(run, now)
   const pulls = run?.pullRequests ?? []
 
   return (
@@ -77,6 +81,9 @@ export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
           <span className={css.tlProgressNum}>{complete}</span>
           <span className={css.tlProgressOf}>{` / ${String(PHASE_ORDER.length)}`}</span>
           <span className={css.tlProgressLabel}>complete</span>
+          {run !== undefined && (
+            <span className={css.tlProgressTotal}>{`${humanElapsed(total)} total`}</span>
+          )}
         </div>
       </div>
 
@@ -143,9 +150,18 @@ export function StoryTimelineTab({ run }: StoryTimelineTabProps) {
                       {badgeFor(run).text}
                     </span>
                   )}
-                  {active && working && (
-                    <span className={css.tlElapsed}>{humanElapsed(now - startedAt)}</span>
-                  )}
+                  {active && working
+                    ? <span className={css.tlElapsed}>{humanElapsed(now - startedAt)}</span>
+                    : standing !== 'pending' && phase !== 'done' && durations.has(phase) && (
+                      // A dash rather than a number when the log's head was
+                      // dropped: this run no longer knows, and saying `0s`
+                      // would be a confident wrong answer.
+                      <span className={css.tlTook}>
+                        {durations.get(phase) === undefined
+                          ? '—'
+                          : humanElapsed(durations.get(phase) ?? 0)}
+                      </span>
+                    )}
                 </div>
                 <p className={clsx(css.tlDesc, standing === 'pending' && css.tlDescPending)}>
                   {PHASE_DETAIL[phase]}

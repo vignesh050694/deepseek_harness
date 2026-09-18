@@ -18,6 +18,7 @@
 import type {
   ClarificationRound,
   StoryFindingSeverity,
+  StoryFixPass,
   StoryPlan,
   StoryQuestion,
   StoryReview,
@@ -139,6 +140,10 @@ export const DEFAULT_REVIEW_BRIEF = [
   '',
   'Reserve "blocker" for a defect that makes the change wrong or incomplete; only a blocker sends',
   'the work back for another pass.',
+  '',
+  'Read only: do not create, edit or delete anything in the checkout, and do not run a command that',
+  'would. The other reviewer is reading the same working tree at the same time, and the next coding',
+  'pass commits whatever it finds there — a scratch file you leave behind ships in the change.',
 ].join('\n')
 
 /** Default brief for the adversarial review. */
@@ -151,6 +156,10 @@ export const DEFAULT_ADVERSARIAL_BRIEF = [
   '',
   'For each finding, state the concrete path that reaches the failure. A weakness you cannot',
   'demonstrate a path to is not a finding.',
+  '',
+  'Read only: do not create, edit or delete anything in the checkout, and do not run a command that',
+  'would. The other reviewer is reading the same working tree at the same time, and the next coding',
+  'pass commits whatever it finds there — a scratch file you leave behind ships in the change.',
 ].join('\n')
 
 /** The JSON contract the clarification request must answer with. */
@@ -712,6 +721,85 @@ export function findingsToFix(
   return reviews
     .filter(review => pass === undefined || review.pass === pass)
     .flatMap(review => review.findings.filter(finding => SEVERITY_RANK[finding.severity] >= floor))
+}
+
+/**
+ * The same findings, most severe first, ties keeping the order they came in.
+ *
+ * Only matters because a fix pass takes a bounded batch: when something has to
+ * wait for the next pass, it should be the nit rather than the blocker.
+ *
+ * @param findings - the findings to order.
+ * @returns a new array, blockers first.
+ */
+export function worstFirst(
+  findings: readonly StoryReviewFinding[],
+): readonly StoryReviewFinding[] {
+  return [...findings].sort((left, right) =>
+    SEVERITY_RANK[right.severity] - SEVERITY_RANK[left.severity])
+}
+
+/**
+ * The round number the next set of reviews belongs to.
+ *
+ * Read off the highest pass recorded rather than counted from the list's
+ * length: the number of reviewers in a round is configuration — a deployment
+ * that adds a static-analysis reviewer to the two agents has three — and any
+ * arithmetic over `reviews.length` silently renumbers every later pass the
+ * moment that count changes.
+ *
+ * @param reviews - the run's completed reviews.
+ * @returns 1 when nothing has been reviewed yet, otherwise one past the newest.
+ */
+export function nextReviewPass(reviews: readonly StoryReview[]): number {
+  return reviews.reduce((highest, review) => Math.max(highest, review.pass), 0) + 1
+}
+
+/**
+ * The findings a fix pass should be handed: the newest review round's, plus
+ * anything an earlier round raised that no pass ever answered.
+ *
+ * The carry-forward is the point. A pass that was cut off mid-turn accounts
+ * for nothing, and {@link findingsToFix} on its own would then hand the next
+ * pass only the NEWEST round — quietly retiring every finding the cancelled
+ * pass was given, without one of them having been read. A finding the agent
+ * did answer stays retired even when it answered "I disagree": a reasoned
+ * refusal is an outcome, and re-offering it would loop the run against the
+ * same argument until the pass ceiling.
+ *
+ * @param reviews - the run's completed reviews.
+ * @param fixes - the fix passes recorded so far.
+ * @param threshold - the lowest severity that earns another pass.
+ * @param pass - the review round this fix pass answers.
+ * @returns the qualifying findings, earlier rounds first, no duplicates.
+ */
+export function outstandingFindings(
+  reviews: readonly StoryReview[],
+  fixes: readonly StoryFixPass[],
+  threshold: StoryFindingSeverity,
+  pass: number,
+): readonly StoryReviewFinding[] {
+  // '(all)' is the marker `readFixPass` writes when a pass produced no
+  // accounting at all, so it names no finding and retires none of them.
+  const answered = new Set(fixes.flatMap(entry => [
+    ...entry.fixed.map(item => item.findingId),
+    ...entry.unresolved.map(item => item.findingId),
+  ]).filter(id => id !== '(all)'))
+  const seen = new Set<string>()
+  const qualifying = findingsToFix(reviews, threshold)
+  return qualifying.filter((finding) => {
+    if (seen.has(finding.id)) return false
+    const round = reviews.find(review => review.findings.includes(finding))?.pass ?? pass
+    if (round > pass) return false
+    // Answered is answered, whichever round raised it. A pass takes a bounded
+    // BATCH of what it is owed, so some of the newest round's findings can
+    // already have an outcome while their siblings have never been offered to
+    // anyone — keying this on the round instead of the answer re-sent the ones
+    // that were already fixed.
+    if (answered.has(finding.id)) return false
+    seen.add(finding.id)
+    return true
+  })
 }
 
 /**

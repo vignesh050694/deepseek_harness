@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { ProjectService } from '../src/index.ts'
+import { projectStorySchema } from '../src/spec.ts'
 import type { ProjectListValue } from '../src/types.ts'
 
 class MockDomainHandle {
@@ -125,5 +126,43 @@ describe('story requirements', () => {
     expect(story.dependsOn).toEqual(['story-1'])
     expect(story.dependencyType).toBe('finish_to_start')
     expect(story.sources).toEqual([{ repository: 'acme/api', baseBranch: 'release/2' }])
+  })
+
+  // The service test above holds a mock store that never validates, so the
+  // durable schema is the only place these fields can silently vanish — and
+  // hydration runs `parse`, which drops unknown keys and throws on an enum
+  // value it does not list.
+  describe('durable story schema', () => {
+    const baseStory = {
+      id: 's1',
+      projectId: 'p1',
+      title: 'wi-builder-01',
+      priority: 'medium',
+      status: 'backlog',
+      createdAt: 1,
+      updatedAt: 1,
+    }
+
+    it('round-trips per-repository source branches', () => {
+      const parsed = projectStorySchema.parse({
+        ...baseStory,
+        sources: [
+          { repository: 'acme/api', baseBranch: 'ST-894/checkout' },
+          { repository: 'acme/web', baseBranch: 'ST-894/checkout' },
+        ],
+      })
+      expect(parsed.sources).toEqual([
+        { repository: 'acme/api', baseBranch: 'ST-894/checkout' },
+        { repository: 'acme/web', baseBranch: 'ST-894/checkout' },
+      ])
+    })
+
+    it('accepts every dependency type the form offers', () => {
+      for (const type of ['finish_to_start', 'start_to_start', 'finish_to_finish', 'start_to_finish'] as const) {
+        const parsed = projectStorySchema.parse({ ...baseStory, dependsOn: ['s0'], dependencyType: type })
+        expect(parsed.dependencyType).toBe(type)
+        expect(parsed.dependsOn).toEqual(['s0'])
+      }
+    })
   })
 })

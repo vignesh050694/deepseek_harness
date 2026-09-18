@@ -108,7 +108,7 @@ export const storyReviewFindingSchema = z.object({
 
 /** Runtime schema for one completed review pass. */
 export const storyReviewSchema = z.object({
-  kind: z.enum(['code-review', 'adversarial']),
+  kind: z.enum(['code-review', 'adversarial', 'sonarqube']),
   pass: z.number().int().min(1),
   findings: z.array(storyReviewFindingSchema),
   verdict: z.enum(['approved', 'changes-requested']),
@@ -227,6 +227,13 @@ export const storyRunSchema = z.object({
   // at all: the storage domain parses this global on open, so an absent field
   // is backfilled there rather than guarded at every reader.
   fixes: z.array(storyFixPassSchema).default([]),
+  // Present only while a fix pass is in flight. Optional rather than defaulted:
+  // "no pass is running" is the absence of the record, not an empty one.
+  activeFix: z.object({
+    pass: z.number(),
+    findingIds: z.array(z.string()),
+    startedAt: z.number(),
+  }).optional(),
   checks: z.array(storyRunCheckSchema).default([]),
   usage: z.array(storyRunUsageSchema).default([]),
   pullRequests: z.array(storyRunPullRequestSchema).default([]),

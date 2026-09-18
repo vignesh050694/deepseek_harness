@@ -9,6 +9,8 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+// The Models tab's own slot declaration, merged into SlotMap on import.
+import './slot-contract.ts'
 import type { BoundActions } from '@deepseek-ai/dsh-client-ui-slots'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
@@ -179,6 +181,11 @@ export function apply(ctx: ClientContext): void {
     order: 15,
     locale: NS,
     store: pageStore,
+    // The Models tab's body comes from whichever plugin owns story-run model
+    // routing. Declaring it as a child is how this page reaches it: the client
+    // bundle admits no cross-plugin value import, so the component arrives
+    // through the slot rather than through an import of its module.
+    children: { 'cadence.models.page': { kind: 'list', scope: 'root' } },
     inject: (_actions: PageActions): ProjectsPageInjected => ({
       onCreate: async request => await controller.create(request),
       onDelete: async id => await controller.delete(id),

@@ -111,11 +111,18 @@ async function bench(overrides: {
   return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, scope, api }
 }
 
-/** Declare the settings shell's section list the way ui-settings-general does. */
+/**
+ * Declare both hosts: the settings shell's section list the way
+ * ui-settings-general does, and Cadence Factory's Models tab the way
+ * ui-projects does. This surface mounts into both.
+ */
 function declare(slots: SlotRegistry): () => void {
   return slots.register({
     name: 'root',
-    children: { 'settings.section': { kind: 'list', scope: 'root' } },
+    children: {
+      'settings.section': { kind: 'list', scope: 'root' },
+      'cadence.models.page': { kind: 'list', scope: 'root' },
+    },
   } as never, () => null)
 }
 
@@ -136,6 +143,25 @@ describe('ui-story-run-agents apply', () => {
     expect(entry.locale).toBe(NS)
     expect(resolveSlotLabel(entry.options.label)).toBe('Story run agents')
     expect(b.api.llm.providers).not.toHaveBeenCalled()
+
+    await b.ctx.fiber.dispose()
+  })
+
+  it('mounts the same editor into the Cadence Factory Models tab', async () => {
+    const b = await bench()
+    declare(b.slots)
+
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+
+    // The Models tab declares this slot and renders whatever arrives; the key
+    // and the component are the whole contract between the two plugins.
+    const entry = b.slots.entries('cadence.models.page')[0]!
+    expect(entry.component).toBe(StoryRunAgentsSection)
+    expect(entry.options).toMatchObject({ id: 'story-run-agents' })
+    expect(entry.locale).toBe(NS)
+    // One editor in two hosts, not two editors: a copy on the Cadence side
+    // would drift from the phases the pipeline actually reads.
+    expect(b.slots.entries('settings.section')[0]!.component).toBe(entry.component)
 
     await b.ctx.fiber.dispose()
   })

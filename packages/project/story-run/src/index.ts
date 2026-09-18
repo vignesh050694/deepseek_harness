@@ -78,7 +78,7 @@ export {
   DEFAULT_PLAN_BRIEF, DEFAULT_REVIEW_BRIEF, REVIEW_ACCEPTANCE_CONTRACT,
   acceptanceBlock, buildClarifyPrompt,
   buildCodePrompt, buildFixPrompt, buildPlanPrompt, buildReviewPrompt,
-  extractJson, findingsToFix, openDecisionQuestions, renderClarifications, specDigest,
+  extractJson, findingsToFix, openDecisionQuestions, outstandingFindings, renderClarifications, specDigest,
 } from './prompts.ts'
 export type { RepositoryContext, SpecBrief, SpecDigestSource, StoryBrief } from './prompts.ts'
 export {
@@ -171,6 +171,8 @@ export interface Config {
   runtimeCheck?: boolean
   /** Ceiling on coding passes driven by a failed check, counting the first. */
   maxCheckPasses?: number
+  /** How many findings one fix pass is handed; the rest wait for the next pass. */
+  maxFindingsPerFixPass?: number
   /** Whole-command deadline for one check, which installs and builds. */
   checkTimeoutMs?: number
   /**
@@ -236,6 +238,16 @@ export interface Config {
   commandTimeoutMs?: number
   /** Deadline for one phase agent's whole turn. */
   agentTimeoutMs?: number
+  /** Base URL of a self-hosted SonarQube server; empty turns the scan off. */
+  sonarUrl?: string
+  /** Token the scanner and the issues fetch authenticate with. */
+  sonarToken?: string
+  /** Project key every repository reports under; absent derives one per repository. */
+  sonarProjectKey?: string
+  /** The scanner binary in the sandbox. */
+  sonarScannerCommand?: string
+  /** Whole-command deadline for one scan. */
+  sonarTimeoutMs?: number
   /** Per-stream capture budget for one sandbox command. */
   maxOutputBytes?: number
   /** Ceiling on the stored diff. */
@@ -285,6 +297,7 @@ export const Config: z<Config> = z.object({
   verifyCommand: z.string(),
   runtimeCheck: z.boolean().default(true),
   maxCheckPasses: z.number().step(1).min(1).default(2),
+  maxFindingsPerFixPass: z.number().step(1).min(1).default(8),
   checkTimeoutMs: z.number().step(1).min(10_000).default(900_000),
   openPullRequest: z.boolean().default(false),
   sandboxRoot: z.string().default('/tmp/cadence-runs'),
@@ -305,6 +318,11 @@ export const Config: z<Config> = z.object({
   cloneTimeoutMs: z.number().step(1).min(1000).default(180_000),
   commandTimeoutMs: z.number().step(1).min(1000).default(60_000),
   agentTimeoutMs: z.number().step(1).min(1000).default(2_700_000),
+  sonarUrl: z.string().default(''),
+  sonarToken: z.string().default(''),
+  sonarProjectKey: z.string().default(''),
+  sonarScannerCommand: z.string().default('sonar-scanner'),
+  sonarTimeoutMs: z.number().step(1).min(1000).default(900_000),
   maxOutputBytes: z.number().step(1).min(1024).default(262_144),
   maxDiffBytes: z.number().step(1).min(1024).default(262_144),
   maxSpecPromptBytes: z.number().step(1).min(1024).default(196_608),
@@ -730,6 +748,7 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
     ...config.verifyCommand === undefined ? {} : { verifyCommand: config.verifyCommand },
     runtimeCheck: config.runtimeCheck ?? true,
     maxCheckPasses: config.maxCheckPasses ?? 2,
+    maxFindingsPerFixPass: config.maxFindingsPerFixPass ?? 8,
     checkTimeoutMs: config.checkTimeoutMs ?? 900_000,
     openPullRequest: config.openPullRequest ?? false,
     sandboxRoot: config.sandboxRoot ?? '/tmp/cadence-runs',
@@ -755,6 +774,11 @@ function resolveConfig(config: Config): ResolvedStoryRunConfig {
     cloneTimeoutMs: config.cloneTimeoutMs ?? 180_000,
     commandTimeoutMs: config.commandTimeoutMs ?? 60_000,
     agentTimeoutMs: config.agentTimeoutMs ?? 2_700_000,
+    sonarUrl: config.sonarUrl ?? '',
+    sonarToken: config.sonarToken ?? '',
+    sonarProjectKey: config.sonarProjectKey ?? '',
+    sonarScannerCommand: config.sonarScannerCommand ?? 'sonar-scanner',
+    sonarTimeoutMs: config.sonarTimeoutMs ?? 900_000,
     maxOutputBytes: config.maxOutputBytes ?? 262_144,
     maxDiffBytes: config.maxDiffBytes ?? 262_144,
     maxSpecPromptBytes: config.maxSpecPromptBytes ?? 196_608,

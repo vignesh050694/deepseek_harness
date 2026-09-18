@@ -7,7 +7,7 @@
 
 import { z } from 'zod'
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
-import type { Project, ProjectListValue, ProjectRepository, ProjectStory } from './types.ts'
+import type { Project, ProjectListValue, ProjectRepository, ProjectStory, StorySource } from './types.ts'
 
 const nonNegativeSafeInteger = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 
@@ -19,6 +19,12 @@ export const projectRepositorySchema = z.object({
   defaultBranch: z.string().optional(),
 }) as unknown as z.ZodType<ProjectRepository>
 
+/** Runtime schema for one repository's source branch on a story. */
+export const storySourceSchema = z.object({
+  repository: z.string().min(1),
+  baseBranch: z.string().min(1),
+}) as unknown as z.ZodType<StorySource>
+
 /** Runtime schema for a story item inside a project. */
 export const projectStorySchema = z.object({
   id: z.string().min(1),
@@ -28,14 +34,16 @@ export const projectStorySchema = z.object({
   moduleId: z.string().optional(),
   moduleName: z.string().optional(),
   dependsOn: z.array(z.string()).optional(),
-  dependencyType: z.enum(['finish_to_start', 'start_to_start', 'finish_to_finish']).optional(),
+  dependencyType: z.enum(['finish_to_start', 'start_to_start', 'finish_to_finish', 'start_to_finish']).optional(),
   title: z.string().min(1),
   description: z.string().optional(),
   priority: z.enum(['high', 'medium', 'low']).default('medium'),
   status: z.enum(['backlog', 'planning', 'coding', 'testing', 'deploying', 'done']).default('backlog'),
-  repository: z.string().optional(),
+  // One source branch per repository: a story that branched off a
+  // prerequisite carries the prerequisite's branch here, and a schema without
+  // the field dropped every one of them on the next hydrate.
+  sources: z.array(storySourceSchema).optional(),
   branch: z.string().optional(),
-  baseBranch: z.string().optional(),
   specBundleId: z.string().optional(),
   specPacketId: z.string().optional(),
   specPacketKey: z.string().optional(),

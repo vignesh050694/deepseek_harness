@@ -278,6 +278,20 @@ export function ProjectStoryBoard({
     if (!result.ok) setRunError(result.error.message)
   }
 
+  // A story that has nothing to wait for should not sit in Backlog until
+  // someone presses Start: creating it is the go-ahead. One that named a
+  // prerequisite still passes through the same gate the Start button uses, so
+  // a blocked story stays put and the precedence engine releases it later.
+  const handleCreateStory = async (request: CreateStoryRequest): Promise<AddStoryResult> => {
+    const result = await onCreateStory(request)
+    if (result.ok && !checkStoryDependency(result.value.story).blocked) {
+      // Deliberately not awaited: the modal closes on this result, and the
+      // run's own progress is reported on the card rather than in the form.
+      void handleStartRun(result.value.story.id)
+    }
+    return result
+  }
+
 
   const byColumn = useMemo(() => {
     const map: Record<StoryStatus, ProjectStory[]> = {
@@ -585,7 +599,7 @@ export function ProjectStoryBoard({
         open={modalOpen}
         project={project}
         onClose={onCloseModal}
-        onCreateStory={onCreateStory}
+        onCreateStory={handleCreateStory}
         onGithubBranches={onGithubBranches}
         t={t}
       />

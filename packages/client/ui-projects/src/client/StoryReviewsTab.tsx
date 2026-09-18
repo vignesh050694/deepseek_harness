@@ -16,8 +16,24 @@ import type {
   StoryFixOutcome,
   StoryReview,
   StoryReviewFinding,
+  StoryReviewKind,
   StoryRun,
 } from '@deepseek-ai/dsh-story-run/client'
+
+/**
+ * What each reviewer is called here.
+ *
+ * Spelled out in this bundle rather than imported from the story-run package:
+ * the client bundle admits type-only imports across plugins, and a shared
+ * constant would be a value. Keyed by {@link StoryReviewKind}, so a reviewer
+ * added there fails this file to compile rather than rendering under another
+ * reviewer's name.
+ */
+const REVIEW_NAMES: Readonly<Record<StoryReviewKind, string>> = {
+  'code-review': 'Code review',
+  adversarial: 'Adversarial review',
+  sonarqube: 'SonarQube',
+}
 import { WorkingStrip } from './WorkingStrip.tsx'
 import css from './StoryWorkspace.module.css'
 
@@ -29,7 +45,7 @@ export interface StoryReviewsTabProps {
 
 /** The heading one review carries. */
 function reviewTitle(review: StoryReview): string {
-  const name = review.kind === 'adversarial' ? 'Adversarial review' : 'Code review'
+  const name = REVIEW_NAMES[review.kind]
   return `${name} · pass ${String(review.pass)}`
 }
 
@@ -38,15 +54,48 @@ function outcomeOf(
   run: StoryRun,
   review: StoryReview,
   finding: StoryReviewFinding,
-): { outcome: StoryFixOutcome; resolved: boolean } | undefined {
+): { outcome: StoryFixOutcome; resolved: boolean; accounted: boolean } | undefined {
   // The pass AFTER this review is the one that was given its findings.
   const pass = run.fixes.find(entry => entry.pass === review.pass + 1)
   if (pass === undefined) return undefined
   const fixed = pass.fixed.find(item => item.findingId === finding.id)
-  if (fixed !== undefined) return { outcome: fixed, resolved: true }
-  const unresolved = pass.unresolved.find(item =>
-    item.findingId === finding.id || item.findingId === '(all)')
-  return unresolved === undefined ? undefined : { outcome: unresolved, resolved: false }
+  if (fixed !== undefined) return { outcome: fixed, resolved: true, accounted: true }
+  const unresolved = pass.unresolved.find(item => item.findingId === finding.id)
+  if (unresolved !== undefined) return { outcome: unresolved, resolved: false, accounted: true }
+  // '(all)' names no finding: it is what a pass that produced no accounting
+  // leaves behind. The pass may well have changed this code — its work is
+  // committed either way — so this says nobody reported, not nothing happened.
+  const whole = pass.unresolved.find(item => item.findingId === '(all)')
+  return whole === undefined ? undefined : { outcome: whole, resolved: false, accounted: false }
+}
+
+/**
+ * What is happening to a finding no fix pass has answered yet.
+ *
+ * Three different situations used to read as one line. A finding the agent is
+ * editing RIGHT NOW, one queued behind this pass's batch, and one the run gave
+ * up on at its pass ceiling are each worth a different sentence — whoever is
+ * watching wants to know whether to wait.
+ *
+ * @param run - the run the finding belongs to.
+ * @param finding - the finding with no recorded outcome.
+ * @returns the sentence to show under it.
+ */
+function statusOf(run: StoryRun, finding: StoryReviewFinding): string {
+  const active = run.activeFix
+  if (active !== undefined && active.findingIds.includes(finding.id)) {
+    return '⏳ The coding agent is working on this now.'
+  }
+  if (run.phase === 'coding' || run.phase === 'reviewing') {
+    return active === undefined
+      ? '• Queued for the next fix pass.'
+      : '• Queued — this pass is holding other findings first.'
+  }
+  // The run has stopped. Whether it stopped at the ceiling or simply never
+  // sent a pass, nothing further is coming for this finding on its own.
+  return run.phase === 'done' || run.phase === 'publishing'
+    ? '• Left unaddressed when the run finished; run the story again to send it back.'
+    : 'Recorded; no fix pass followed this review.'
 }
 
 /**
@@ -74,6 +123,7 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
 
   const total = reviews.flatMap(review => review.findings).length
   const addressed = run.fixes.flatMap(pass => pass.fixed).length
+  const inFlight = run.activeFix?.findingIds.length ?? 0
   const incomplete = reviews.filter(review => review.incomplete !== undefined).length
 
   return (
@@ -86,7 +136,8 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
           {[
             total === 0
               ? 'nothing found'
-              : `${String(total)} finding${total === 1 ? '' : 's'} · ${String(addressed)} addressed`,
+              : `${String(total)} finding${total === 1 ? '' : 's'} · ${String(addressed)} addressed`
+                + (inFlight === 0 ? '' : ` · ${String(inFlight)} in progress`),
             // Counted separately from findings: a review that did not run
             // found nothing BECAUSE it never looked, and a header that folds
             // the two together would report an unreviewed change as a clean one.
@@ -155,15 +206,15 @@ export function StoryReviewsTab({ run }: StoryReviewsTabProps) {
                         {answer === undefined
                           ? (
                             <p className={css.fixPending}>
-                              {run.phase === 'coding'
-                                ? 'A fix pass is working on this now.'
-                                : 'Recorded; no fix pass followed this review.'}
+                              {statusOf(run, finding)}
                             </p>
                           )
                           : (
                             <div className={clsx(css.fixNote, answer.resolved && css.fixNoteDone)}>
                               <span className={css.fixLabel}>
-                                {answer.resolved ? '✓ Fixed' : '○ Not changed'}
+                                {answer.resolved
+                                  ? '✓ Fixed'
+                                  : answer.accounted ? '○ Not changed' : '⚠ Not reported'}
                               </span>
                               <span className={css.fixText}>{answer.outcome.note}</span>
                             </div>

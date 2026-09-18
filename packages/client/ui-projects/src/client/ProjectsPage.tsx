@@ -7,7 +7,10 @@
 import { useEffect } from 'react'
 import clsx from 'clsx'
 import { IconFolderOpen16, IconPlusOutline16 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+import type {
+  InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
+} from '@deepseek-ai/dsh-client-ui-slots'
+import './slot-contract.ts'
 import type { Project } from '@deepseek-ai/dsh-project-management/client'
 import type { createProjectsPageStore, ProjectsPageState } from './page-store.ts'
 import type { ProjectsPageInjected, ProjectView, StoryRunView } from './slots.ts'
@@ -26,6 +29,7 @@ type PageStore = ReturnType<typeof createProjectsPageStore>
 
 export type ProjectsPageProps =
   PropsRuntime<'shell.overlay'>
+  & PropsRenderSlots<'cadence.models.page'>
   & PropsStore<PageStore>
   & InjectFace<ProjectsPageInjected>
   & PropsLocale<'projects'>
@@ -37,6 +41,7 @@ export type ProjectsPageProps =
 export function ProjectsPage({
   useStore,
   actions,
+  renderSlot,
   onCreate,
   onDelete,
   onCreateStory,
@@ -123,7 +128,15 @@ export function ProjectsPage({
     return <AgentsPage />
   }
   if (activeTab === 'models') {
-    return <ModelsPage />
+    // Every contribution, not one picked by id: the slot exists to be filled,
+    // and a deployment that mounts a different routing plugin should reach this
+    // tab without this page naming it.
+    return (
+      <ModelsPage
+        renderRoutingSection={() =>
+          renderSlot('cadence.models.page', { close: () => { actions.close() } })}
+      />
+    )
   }
   if (activeTab === 'usage') {
     return (

@@ -110,6 +110,18 @@
         # This deployment fixes everything its reviews raise, not only what
         # makes the change wrong; `maxCodingPasses` bounds the loop.
         fixSeverity: minor
+        # The loop is review -> fix -> review, and it stops when a round raises
+        # nothing still owed an answer. Two passes was not enough to converge on
+        # a real story: one fix pass, one confirming round, then the ceiling —
+        # so anything the second round raised shipped unaddressed. Four gives
+        # the loop room to actually finish while still bounding a run that
+        # cannot.
+        maxCodingPasses: 4
+        # One pass is handed this many findings, worst first; the rest wait for
+        # the next pass. A pass given two dozen spends its whole deadline on
+        # them and is cancelled before reporting on any, which loses the
+        # account of work it had already done.
+        maxFindingsPerFixPass: 8
         # The run's last step pushes its branch and opens a pull request. This
         # is the one action that leaves the sandbox, which is why it is stated
         # here rather than assumed.

@@ -32,139 +32,56 @@
   margin: 0;
 }
 
-.searchFilterBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 24px;
-  flex-wrap: wrap;
+.subtitle + .subtitle {
+  margin-top: 16px;
 }
 
-.searchInput {
-  background: #18191c;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
-  padding: 8px 14px;
-  color: #ffffff;
-  font-size: 13px;
-  min-width: 280px;
-  outline: none;
-}
-
-.searchInput:focus {
-  border-color: #3964fe;
-}
-
-.providersList {
-  display: flex;
+/* One row per phase: the reader is matching a phase to a model, and a grid of
+   equal cards would make the four look interchangeable when they are not. */
+.phaseNotes {
+  display: grid;
   gap: 8px;
+  margin-bottom: 28px;
 }
 
-.providerBtn {
-  all: unset;
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: #94a3b8;
-  background: #18191c;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  cursor: pointer;
-  transition: all 120ms ease;
-}
-
-.providerBtn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
-}
-
-.providerBtn.active {
-  background: #3964fe;
-  color: #ffffff;
-  border-color: #3964fe;
-}
-
-.modelGrid {
+.phaseNote {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  grid-template-columns: 116px 1fr;
   gap: 16px;
-}
-
-.modelCard {
-  background: #18191c;
+  align-items: baseline;
+  padding: 12px 14px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  transition: border-color 150ms ease;
-}
-
-.modelCard:hover {
-  border-color: rgba(57, 100, 254, 0.4);
-}
-
-.modelHeader {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.modelName {
-  font-size: 16px;
-  font-weight: 600;
-  color: #f1f5f9;
-  margin: 0;
-}
-
-.modelId {
-  font-size: 11px;
-  color: #8c8d94;
-  font-family: monospace;
-}
-
-.providerBadge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  color: #cbd5e1;
-}
-
-.modelDesc {
-  font-size: 13px;
-  color: #94a3b8;
-  line-height: 1.5;
-  margin: 0;
-}
-
-.specsGrid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  background: #111215;
   border-radius: 8px;
-  padding: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.02);
 }
 
-.specItem {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.specLabel {
-  font-size: 11px;
-  color: #8c8d94;
-}
-
-.specValue {
-  font-size: 12px;
+.phaseName {
+  font-size: 13px;
   font-weight: 600;
   color: #e2e8f0;
+}
+
+.phaseDetail {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #94a3b8;
+}
+
+/* The section is another plugin's component. It is given the width and left
+   alone: restyling a borrowed subtree from here would break the moment that
+   plugin changed its own markup. */
+.sectionHost {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 20px;
+}
+
+@media (max-width: 720px) {
+  .page {
+    padding: 24px 16px;
+  }
+
+  .phaseNote {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
 }

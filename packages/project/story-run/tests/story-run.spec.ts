@@ -19,6 +19,9 @@ import {
   buildReviewPrompt,
   extractJson,
   findingsToFix,
+  nextReviewPass,
+  outstandingFindings,
+  worstFirst,
   openDecisionQuestions,
   renderClarifications,
   specDigest,
@@ -562,6 +565,82 @@ describe('review outcomes', () => {
   it('can restrict to one pass, so an answered pass is not re-sent', () => {
     expect(findingsToFix(reviews, 'minor', 1).map(finding => finding.id)).toStrictEqual(['a', 'b'])
     expect(findingsToFix(reviews, 'minor', 2)).toStrictEqual([])
+  })
+
+  it('carries forward findings a cancelled pass never accounted for', () => {
+    // What a deadline-cancelled pass leaves behind: '(all)', which names no
+    // finding, so 'a' and 'b' were never answered by anyone.
+    const cancelled = [{
+      pass: 2,
+      fixed: [],
+      unresolved: [{ findingId: '(all)', note: 'the turn was cancelled' }],
+      at: 0,
+    }]
+    const round2 = [...reviews, {
+      kind: 'code-review' as const,
+      pass: 2,
+      verdict: 'changes-requested' as const,
+      completedAt: 0,
+      findings: [{ id: 'c', severity: 'blocker' as const, summary: 'new', detail: 'd' }],
+    }]
+    expect(outstandingFindings(round2, cancelled, 'minor', 2).map(f => f.id))
+      .toStrictEqual(['a', 'b', 'c'])
+  })
+
+  it('retires a finding the pass answered, refusals included', () => {
+    const answered = [{
+      pass: 2,
+      fixed: [{ findingId: 'a', note: 'fixed it' }],
+      unresolved: [{ findingId: 'b', note: 'disagree: this is intentional' }],
+      at: 0,
+    }]
+    const round2 = [...reviews, {
+      kind: 'code-review' as const,
+      pass: 2,
+      verdict: 'changes-requested' as const,
+      completedAt: 0,
+      findings: [{ id: 'c', severity: 'blocker' as const, summary: 'new', detail: 'd' }],
+    }]
+    // A reasoned refusal is an outcome; re-offering it would loop the run
+    // against the same argument until the pass ceiling.
+    expect(outstandingFindings(round2, answered, 'minor', 2).map(f => f.id)).toStrictEqual(['c'])
+  })
+
+  it('orders a batch worst first, so a nit is what waits for the next pass', () => {
+    const mixed = [
+      { id: 'n1', severity: 'minor' as const, summary: 'nit', detail: 'd' },
+      { id: 'b1', severity: 'blocker' as const, summary: 'crash', detail: 'd' },
+      { id: 'm1', severity: 'major' as const, summary: 'bug', detail: 'd' },
+      { id: 'n2', severity: 'minor' as const, summary: 'nit two', detail: 'd' },
+    ]
+    expect(worstFirst(mixed).map(f => f.id)).toStrictEqual(['b1', 'm1', 'n1', 'n2'])
+    // Ties keep the order they arrived in, so a batch is reproducible.
+    expect(worstFirst(mixed).slice(0, 2).map(f => f.id)).toStrictEqual(['b1', 'm1'])
+  })
+
+  it('numbers the next round off the highest pass, not the review count', () => {
+    expect(nextReviewPass([])).toBe(1)
+    // Three reviewers in a round is what a Sonar-configured deployment has;
+    // counting by length would call this round 2 and renumber everything after.
+    const round1 = ['code-review', 'adversarial', 'sonarqube'].map(kind => ({
+      kind: kind as 'code-review' | 'adversarial' | 'sonarqube',
+      pass: 1,
+      verdict: 'approved' as const,
+      completedAt: 0,
+      findings: [],
+    }))
+    expect(nextReviewPass(round1)).toBe(2)
+  })
+
+  it('keeps a deferred finding outstanding until a pass actually answers it', () => {
+    // The batch took 'a'; 'b' never reached an agent, so it is still owed.
+    const partial = [{
+      pass: 2,
+      fixed: [{ findingId: 'a', note: 'fixed' }],
+      unresolved: [],
+      at: 0,
+    }]
+    expect(outstandingFindings(reviews, partial, 'minor', 1).map(f => f.id)).toStrictEqual(['b'])
   })
 
   it('states the location of a blocking finding in the fix task', () => {

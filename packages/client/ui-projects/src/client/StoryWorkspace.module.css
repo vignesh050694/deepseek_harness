@@ -1234,6 +1234,15 @@
   color: #6b7280;
 }
 
+/* Wall-clock for the whole run, under the step count it qualifies. */
+.tlProgressTotal {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: #7b8492;
+  font-variant-numeric: tabular-nums;
+}
+
 .tlBar {
   height: 3px;
   border-radius: 3px;
@@ -1427,6 +1436,15 @@
   margin-left: auto;
   font-size: 11.5px;
   color: #7b8492;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What a finished phase took. Dimmer than .tlElapsed and in the same column:
+   a settled number should not compete with the one still counting. */
+.tlTook {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: #5b6270;
   font-variant-numeric: tabular-nums;
 }
 

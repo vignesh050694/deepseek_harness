@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import type { Project } from '@deepseek-ai/dsh-project-management/client'
@@ -9,6 +9,7 @@ import { en } from '../src/client/locales.ts'
 import { ProjectCard } from '../src/client/ProjectCard.tsx'
 import { ProjectsAction } from '../src/client/ProjectsAction.tsx'
 import { ProjectsPage } from '../src/client/ProjectsPage.tsx'
+import { ModelsPage } from '../src/client/ModelsPage.tsx'
 import type { ProjectsPageState } from '../src/client/page-store.ts'
 import type { ProjectView, StoryRunView } from '../src/client/slots.ts'
 
@@ -364,5 +365,172 @@ describe('ProjectsPage', () => {
 
     expect(screen.getByText('No projects created yet')).toBeDefined()
     expect(screen.getByText('Create First Project')).toBeDefined()
+  })
+})
+
+describe('ProjectStoryBoard auto-start', () => {
+  // Creating a story is the go-ahead to run it: the board starts the run for a
+  // story with nothing to wait for, so nobody has to press Start afterwards.
+  const renderBoard = (
+    onCreateStory: ReturnType<typeof vi.fn>,
+    onStartStoryRun: ReturnType<typeof vi.fn>,
+    project: Project = sampleProject,
+  ) => {
+    render(
+      <ProjectsPage
+        {...({
+          useStore: mockStore({ open: true, activeProjectId: 'proj-1', createStoryModalOpen: true }),
+          actions: mockActions(),
+          onCreate: vi.fn(),
+          onDelete: vi.fn(),
+          onCreateStory,
+          onDeleteStory: vi.fn(),
+          onLoad: vi.fn(),
+          onGithubStatus: vi.fn(async () => ({ ok: true as const, value: { connected: false as const, configured: false as const } })),
+          onGithubRepos: vi.fn(async () => ({ ok: true as const, value: { repos: [] } })),
+          onGithubBranches: vi.fn(async () => ({ ok: true as const, value: { branches: ['main'] } })),
+          useProjects: (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [project] }),
+          useStoryRuns: (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {}, all: [], pricing: {} }),
+          useStoryPreviews: (selector: (v: Readonly<Record<string, unknown>>) => unknown) => selector({}),
+          useSpecBundles: (selector: (v: Record<string, unknown>) => unknown) => selector({ status: 'idle', packets: [], history: [] }),
+          useStorySpec: (selector: (v: Record<string, unknown>) => unknown) => selector({ documents: [], loading: false }),
+          onOpenSpecBundles: () => {},
+          onImportSpecBundle: async () => ({ ok: true as const }),
+          onCreateSpecStories: async () => ({ ok: true as const }),
+          onSelectSpecBundle: async () => ({ ok: true as const }),
+          onClearSpecBundle: () => {},
+          onOpenStorySpec: () => {},
+          onOpenStoryPreview: () => {},
+          onStartStoryPreview: async () => ({ ok: true as const }),
+          onStopStoryPreview: async () => ({ ok: true as const }),
+          onStartStoryRun,
+          onAnswerClarification: vi.fn(async () => ({ ok: true as const })),
+          onCancelStoryRun: vi.fn(async () => ({ ok: true as const })),
+          onOpenStoryRuns: vi.fn(),
+          t,
+        } as unknown as ComponentProps<typeof ProjectsPage>)}
+      />,
+    )
+  }
+
+  const submitStoryForm = async () => {
+    fireEvent.change(screen.getByPlaceholderText(en['story.title.placeholder']), { target: { value: 'Checkout flow' } })
+    fireEvent.change(screen.getByPlaceholderText(en['story.desc.placeholder']), { target: { value: 'Build the checkout' } })
+    fireEvent.click(screen.getByText(en['story.create.submit']))
+    // Creation and the run start are two awaited hops off the submit handler.
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { await Promise.resolve() })
+  }
+
+  const createdStory = (overrides: Record<string, unknown> = {}) => ({
+    ok: true as const,
+    value: {
+      story: {
+        id: 'story-new',
+        projectId: 'proj-1',
+        title: '[ST-100] Checkout flow',
+        description: 'Build the checkout',
+        priority: 'medium',
+        status: 'backlog',
+        createdAt: 1714000000000,
+        updatedAt: 1714000000000,
+        ...overrides,
+      },
+    },
+  })
+
+  it('starts the run for a story that names no prerequisite', async () => {
+    const onCreateStory = vi.fn(async () => createdStory())
+    const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
+    renderBoard(onCreateStory, onStartStoryRun)
+
+    await submitStoryForm()
+
+    expect(onCreateStory).toHaveBeenCalledTimes(1)
+    expect(onStartStoryRun).toHaveBeenCalledWith('proj-1', 'story-new')
+  })
+
+  it('leaves a story blocked behind an unfinished prerequisite in Backlog', async () => {
+    // 'story-1' is in planning, so a Sequential dependant is not eligible yet.
+    const onCreateStory = vi.fn(async () => createdStory({
+      dependsOn: ['story-1'],
+      dependencyType: 'finish_to_start',
+    }))
+    const onStartStoryRun = vi.fn(async () => ({ ok: true as const }))
+    renderBoard(onCreateStory, onStartStoryRun)
+
+    await submitStoryForm()
+
+    expect(onCreateStory).toHaveBeenCalledTimes(1)
+    expect(onStartStoryRun).not.toHaveBeenCalled()
+  })
+})
+
+describe('ModelsPage', () => {
+  it('hosts the routing section it is handed', () => {
+    render(<ModelsPage renderRoutingSection={() => <p>routing editor</p>} />)
+    expect(screen.getByText('Story Run Models')).toBeDefined()
+    expect(screen.getByText('routing editor')).toBeDefined()
+    // The four phases are named on the page itself, so the choice is legible
+    // before a dropdown is opened.
+    for (const phase of ['Plan', 'Code', 'Review', 'Adversarial']) {
+      expect(screen.getByText(phase)).toBeDefined()
+    }
+  })
+
+  it('says so when no routing plugin is composed, rather than showing an empty frame', () => {
+    render(<ModelsPage />)
+    expect(screen.getByText(/composes no story-run routing plugin/)).toBeDefined()
+  })
+})
+
+describe('Cadence Factory models tab', () => {
+  it('fills its body from the Models-tab slot it declares', () => {
+    const renderSlot = vi.fn(() => <p>section body</p>)
+    render(
+      <ProjectsPage
+        {...({
+          useStore: mockStore({ open: true, activeTab: 'models' }),
+          actions: mockActions(),
+          renderSlot,
+          onCreate: vi.fn(),
+          onDelete: vi.fn(),
+          onCreateStory: vi.fn(),
+          onDeleteStory: vi.fn(),
+          onLoad: vi.fn(),
+          onGithubStatus: vi.fn(),
+          onGithubRepos: vi.fn(),
+          onGithubBranches: vi.fn(),
+          useProjects: (selector: (v: ProjectView) => unknown) => selector({ status: 'ready', projects: [] }),
+          useStoryRuns: (selector: (v: StoryRunView) => unknown) => selector({ status: 'ready', runs: {}, all: [], pricing: {} }),
+          useStoryPreviews: (selector: (v: Readonly<Record<string, unknown>>) => unknown) => selector({}),
+          useSpecBundles: (selector: (v: Record<string, unknown>) => unknown) => selector({ status: 'idle', packets: [], history: [] }),
+          useStorySpec: (selector: (v: Record<string, unknown>) => unknown) => selector({ documents: [], loading: false }),
+          onOpenSpecBundles: () => {},
+          onImportSpecBundle: async () => ({ ok: true as const }),
+          onCreateSpecStories: async () => ({ ok: true as const }),
+          onSelectSpecBundle: async () => ({ ok: true as const }),
+          onClearSpecBundle: () => {},
+          onOpenStorySpec: () => {},
+          onOpenStoryPreview: () => {},
+          onStartStoryPreview: async () => ({ ok: true as const }),
+          onStopStoryPreview: async () => ({ ok: true as const }),
+          onStartStoryRun: vi.fn(),
+          onAnswerClarification: vi.fn(),
+          onCancelStoryRun: vi.fn(),
+          onOpenStoryRuns: vi.fn(),
+          t,
+        } as unknown as ComponentProps<typeof ProjectsPage>)}
+      />,
+    )
+
+    // The slot key is the entire contract with whichever plugin owns routing:
+    // this page declares it and renders what arrives, and the routing plugin
+    // registers into it. A rename on either side leaves this tab empty, which
+    // is what this assertion is here to catch.
+    const [key, owner] = renderSlot.mock.calls[0] as unknown as [string, { close: unknown }]
+    expect(key).toBe('cadence.models.page')
+    expect(typeof owner.close).toBe('function')
+    expect(screen.getByText('section body')).toBeDefined()
   })
 })

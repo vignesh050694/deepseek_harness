@@ -146,8 +146,28 @@ export interface StoryPlan {
   readonly producedAt: number
 }
 
-/** Which of the two reviews produced a set of findings. */
-export type StoryReviewKind = 'code-review' | 'adversarial'
+/**
+ * Which reviewer produced a set of findings.
+ *
+ * `sonarqube` is a reviewer like the other two rather than a check like the
+ * build: its issues are findings a fix pass answers one at a time, not a
+ * transcript that either passed or did not.
+ */
+export type StoryReviewKind = 'code-review' | 'adversarial' | 'sonarqube'
+
+/**
+ * What each reviewer is called wherever a person reads its name.
+ *
+ * One map rather than a conditional per surface: the pipeline's phase notes,
+ * the pull-request body and the Reviews tab each used to spell the two names
+ * out in their own ternary, and a third reviewer would have read as "Code
+ * review" in all three.
+ */
+export const REVIEW_NAMES: Readonly<Record<StoryReviewKind, string>> = {
+  'code-review': 'Code review',
+  adversarial: 'Adversarial review',
+  sonarqube: 'SonarQube',
+}
 
 /** How much a finding matters. */
 export type StoryFindingSeverity = 'blocker' | 'major' | 'minor'
@@ -247,6 +267,27 @@ export type StoryRunCheckKind = 'build' | 'runtime'
  * run over either would blame the change for the machine.
  */
 export type StoryRunCheckVerdict = 'passed' | 'failed' | 'skipped'
+
+/**
+ * The fix pass running right now, and what it was handed.
+ *
+ * Recorded when the pass STARTS rather than derived when it ends, which is the
+ * only way a surface can tell "the agent is working on this finding" from
+ * "this finding is waiting its turn". Both look identical from the run's
+ * phase alone, and a pass that takes half an hour spends that whole time
+ * looking idle to whoever is watching the page.
+ *
+ * Cleared the moment the pass records its outcome, so a stale entry never
+ * outlives the turn it describes.
+ */
+export interface StoryActiveFix {
+  /** The coding pass this is. */
+  readonly pass: number
+  /** Ids of the findings handed to it, in the order it was given them. */
+  readonly findingIds: readonly string[]
+  /** Epoch milliseconds the pass began. */
+  readonly startedAt: number
+}
 
 /** One finding's outcome in a fix pass. */
 export interface StoryFixOutcome {
@@ -485,6 +526,8 @@ export interface StoryRun {
   readonly reviews: readonly StoryReview[]
   /** What each fix pass did about the findings sent back to it, in order. */
   readonly fixes: readonly StoryFixPass[]
+  /** The fix pass running now and the findings it holds; absent between passes. */
+  readonly activeFix?: StoryActiveFix
   /** Every machine check this run ran, in order. */
   readonly checks: readonly StoryRunCheck[]
   /** What each phase of this run spent, in the order the phases finished. */

@@ -93,6 +93,9 @@ export function CreateStoryModal({
     setSelectedModuleName('')
     setCustomModuleName('')
     setSelectedPrereqStoryId('')
+    // The flow select only exists while a prerequisite is chosen, so a stale
+    // type left here would silently apply to the next story that picks one.
+    setDependencyType('finish_to_start')
     setError(null)
 
     for (const repo of project.repositories) {

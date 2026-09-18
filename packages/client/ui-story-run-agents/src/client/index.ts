@@ -20,6 +20,8 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 // Type-only: pulls the settings shell's SlotMap merge (the 'settings.section' entry)
 // and the ctx.settingsScope Context merge.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+// Type-only: Cadence Factory's Models-tab slot, the surface's second host.
+import type {} from '@deepseek-ai/dsh-client-ui-projects/client'
 // Type-only: pulls ctx.locale into this program.
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {
@@ -137,6 +139,20 @@ export function apply(ctx: ClientContext): void {
     // After Sandbox Environments (70): both configure how a run executes, and
     // the machine is the choice an operator makes first.
     order: 80,
+    label: () => t('nav.label'),
+    locale: NS,
+    inject: injected,
+  }, StoryRunAgentsSection))
+
+  // The same editor, mounted a second time as the body of Cadence Factory's
+  // Models tab. Two hosts rather than two components on purpose: the phases
+  // this writes are the ones the pipeline reads, and a copy on the Cadence
+  // side would drift from them the first time a phase was added. Both owners
+  // pass `close`, so the component cannot tell which one mounted it.
+  ctx.slots.inject('cadence.models.page', () => ctx.slots.register({
+    name: 'cadence.models.page',
+    id: 'story-run-agents',
+    order: 10,
     label: () => t('nav.label'),
     locale: NS,
     inject: injected,

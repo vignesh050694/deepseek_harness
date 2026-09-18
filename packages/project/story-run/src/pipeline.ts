@@ -52,10 +52,14 @@ import {
   buildReviewPrompt,
   extractJson,
   buildCheckFixPrompt,
-  findingsToFix,
+  nextReviewPass,
+  worstFirst,
+  outstandingFindings,
   openDecisionQuestions,
   specDigest,
 } from './prompts.ts'
+import { buildSonarScript, readSonarOutput, sonarProjectKeyFor } from './sonar.ts'
+import { REVIEW_NAMES } from './types.ts'
 import type { RepositoryContext, SpecBrief, StoryBrief } from './prompts.ts'
 import {
   commitWork,
@@ -148,8 +152,34 @@ export interface ResolvedStoryRunConfig {
   readonly runtimeCheck: boolean
   /** Ceiling on coding passes driven by a failed check, counting the first. */
   readonly maxCheckPasses: number
+  /**
+   * How many findings one fix pass is handed. The rest wait for the next pass.
+   * Bounded so a pass finishes inside its deadline and reports what it did:
+   * an unbounded batch is how a pass spends an hour and accounts for nothing.
+   */
+  readonly maxFindingsPerFixPass: number
   /** Whole-command deadline for one check. */
   readonly checkTimeoutMs: number
+  /**
+   * Base URL of a self-hosted SonarQube server. Empty turns the scan off, and
+   * off is the default: a run must not start failing to reach a server nobody
+   * configured.
+   */
+  readonly sonarUrl: string
+  /** Token the scanner and the issues fetch authenticate with. */
+  readonly sonarToken: string
+  /**
+   * Project key every repository reports under. Empty derives one per
+   * repository from its `owner/name`, which is what keeps a project comparable
+   * against its own history across runs — and is the only correct answer for a
+   * story that spans two repositories, since one key for both would merge two
+   * codebases into one project.
+   */
+  readonly sonarProjectKey: string
+  /** The scanner binary in the sandbox. */
+  readonly sonarScannerCommand: string
+  /** Whole-command deadline for one scan. */
+  readonly sonarTimeoutMs: number
   /**
    * Whether a finished run pushes its branch and opens a pull request. Off
    * unless a deployment says otherwise: pushing is the one step of this
@@ -939,7 +969,7 @@ export class StoryRunPipeline {
     if (plan === undefined) {
       throw new StoryRunError('the coding phase was reached with no plan', 'STORY_RUN_PHASE_CONFLICT')
     }
-    const pass = run.reviews.length === 0 ? 1 : Math.floor(run.reviews.length / 2) + 1
+    const pass = nextReviewPass(run.reviews)
 
     // A failed check outranks a review finding as the reason for this pass.
     // It is evidence rather than opinion — the compiler said so — and a change
@@ -952,12 +982,26 @@ export class StoryRunPipeline {
       ? []
       : lastCheckRound.filter(check => check.verdict === 'failed')
 
-    // Only the LAST pass's findings are sent back: an earlier pass's findings
-    // were already answered, and re-sending them would ask the agent to redo
-    // work it has already accounted for.
-    const outstanding = failedChecks.length > 0
+    // The last pass's findings, plus anything an earlier pass was given and
+    // never answered. A pass that answered a finding — fixed it, or refused it
+    // with a reason — has retired it and does not see it again; a pass that was
+    // cut off mid-turn answered nothing, and without the carry-forward its
+    // whole round of findings would retire unread on the next pass.
+    const owed = failedChecks.length > 0
       ? []
-      : findingsToFix(run.reviews, this.config.fixSeverity, pass - 1)
+      : outstandingFindings(run.reviews, run.fixes, this.config.fixSeverity, pass - 1)
+
+    // One pass is given a BATCH, worst first, not everything owed. A pass
+    // handed two dozen findings spends its whole deadline on them and is
+    // cancelled before it reports on any — which is not slower than several
+    // smaller passes, it is slower AND produces no account of the work it did.
+    // What does not fit is carried by `outstandingFindings` into the next pass,
+    // and blockers going first means the passes that do complete are the ones
+    // that mattered.
+    const outstanding = worstFirst(owed).slice(0, this.config.maxFindingsPerFixPass)
+    const deferred = owed.length - outstanding.length
+    const carried = outstanding.filter(finding =>
+      (run.reviews.find(review => review.findings.includes(finding))?.pass ?? pass - 1) < pass - 1)
     const prompt = failedChecks.length > 0
       ? buildCheckFixPrompt(failedChecks)
       : outstanding.length === 0
@@ -970,8 +1014,20 @@ export class StoryRunPipeline {
         ? `Fixing ${String(failedChecks.length)} failed check(s) from round ${String(lastCheckRound[0]?.pass ?? 1)}`
         : outstanding.length === 0
           ? 'Implementing the plan in the sandbox'
-          : `Addressing ${String(outstanding.length)} finding(s), pass ${String(pass)}`,
+          : `Addressing ${String(outstanding.length)} finding(s), pass ${String(pass)}`
+            + (carried.length === 0
+              ? ''
+              : ` — ${String(carried.length)} carried over from a pass that never reported`)
+            + (deferred === 0 ? '' : `; ${String(deferred)} more queued for the next pass`),
     )
+    // Published BEFORE the turn so the surface can name the findings the agent
+    // is holding while it holds them, rather than only once it lets go.
+    if (outstanding.length > 0) {
+      await this.store.mutate(run.id, current => ({
+        ...current,
+        activeFix: { pass, findingIds: outstanding.map(finding => finding.id), startedAt: Date.now() },
+      }))
+    }
     const outcome = await this.runAgent(run, sandbox, 'code', prompt, signal)
     // The commit below captures whatever reached the checkout, so a turn that
     // stopped early still leaves work — and a half-implemented plan that
@@ -1038,15 +1094,21 @@ export class StoryRunPipeline {
       )
     }
 
-    await this.store.mutate(run.id, current => ({
-      ...current,
-      diff,
-      diffFiles,
-      phase: nextPhase,
-      checks: [...current.checks, ...checks],
-      ...fix === undefined ? {} : { fixes: [...current.fixes, fix] },
-      sessions: { ...current.sessions, code: outcome.sessionId },
-    }))
+    await this.store.mutate(run.id, (current) => {
+      // The pass is over either way, so the in-flight record goes with it: a
+      // finding left marked "being worked on" by a pass that has ended reads
+      // as progress that is not happening.
+      const { activeFix: _done, ...rest } = current
+      return {
+        ...rest,
+        diff,
+        diffFiles,
+        phase: nextPhase,
+        checks: [...current.checks, ...checks],
+        ...fix === undefined ? {} : { fixes: [...current.fixes, fix] },
+        sessions: { ...current.sessions, code: outcome.sessionId },
+      }
+    })
     await this.publishStatus(run, nextPhase)
   }
 
@@ -1205,80 +1267,26 @@ ${built.stderr}`.trim(), this.config.maxOutputBytes),
     if (plan === undefined) {
       throw new StoryRunError('the review phase was reached with no plan', 'STORY_RUN_PHASE_CONFLICT')
     }
-    const pass = Math.floor(run.reviews.length / 2) + 1
+    const pass = nextReviewPass(run.reviews)
     const brief = await this.briefOf(run, story, sandbox)
     const diff = run.diff ?? ''
 
-    const produced: StoryReview[] = []
-    for (const kind of ['code-review', 'adversarial'] as const) {
-      const label = kind === 'adversarial' ? 'Adversarial review' : 'Code review'
-      await this.note(run.id, 'phase', `${label}, pass ${String(pass)}`)
-      // The kind IS the phase here. Both reviewers read the same diff, so the
-      // only thing separating them is the brief they read it with — and an
-      // operator who wants the adversarial pass on a stronger model than the
-      // correctness pass has no other place to say so.
-      const outcome = await this.runAgent(
-        run,
-        sandbox,
-        kind === 'adversarial' ? 'adversarial' : 'review',
-        buildReviewPrompt(this.briefFor(kind), brief, plan, diff),
-        signal,
-      )
-      const parsed = reviewOutputSchema.safeParse(extractJson(outcome.text))
-      if (parsed.success) {
-        // Kept only for the ids the packet actually declared. A reviewer that
-        // invents a criterion, or renames one, must not be able to add it to
-        // the table the release gate reads.
-        const declared = new Set(brief.spec?.acceptanceIds ?? [])
-        const acceptance = (parsed.data.acceptance ?? [])
-          .filter(verdict => declared.has(verdict.id))
-        produced.push({
-          kind,
-          pass,
-          findings: parsed.data.findings.map(finding => normalizeFinding(finding)),
-          verdict: parsed.data.verdict,
-          ...acceptance.length === 0 ? {} : { acceptance },
-          completedAt: Date.now(),
-        })
-        continue
-      }
-      // A review whose TURN failed — the provider refused the request, the
-      // deadline passed, the output ceiling cut the answer off — never got to
-      // an opinion about the change. It is recorded as a review that did not
-      // complete, with the reason, and contributes NO findings: inventing one
-      // would send a coding pass off to fix a defect nobody found, and calling
-      // it a formatting mistake would blame the model for a failure upstream
-      // of it.
-      if (outcome.failure !== undefined) {
-        await this.note(run.id, 'note', `${label} pass ${String(pass)} did not complete: ${outcome.failure}`)
-        produced.push({
-          kind,
-          pass,
-          findings: [],
-          verdict: 'changes-requested',
-          incomplete: `${outcome.failure}. The implementation is committed on the run branch and was not `
-            + 'judged by this reviewer; run the story again or review the diff by hand.',
-          completedAt: Date.now(),
-        })
-        continue
-      }
-      // The turn DID complete and the model answered in prose anyway. That is
-      // the model's own doing, so it is recorded as one MAJOR finding: only a
-      // blocker sends the work back, so the run still terminates while a
-      // reader sees what the reviewer said and that nothing machine-checked it.
-      produced.push({
-        kind,
-        pass,
-        findings: [{
-          id: `${kind}-unparsed-${String(pass)}`,
-          severity: 'major',
-          summary: 'This review did not answer with the agreed JSON, so its verdict was not machine-read',
-          detail: excerpt(outcome.text, 4000),
-        }],
-        verdict: 'changes-requested',
-        completedAt: Date.now(),
-      })
-    }
+    // Both reviewers read the same recorded diff and neither can see the
+    // other's answer, so running them one after the other only ever added the
+    // slower one's minutes to the faster one's. They are started together and
+    // the round finishes when the later of the two does.
+    const produced = (await Promise.all(
+      (['code-review', 'adversarial'] as const).map(async kind =>
+        await this.oneReview(run, sandbox, plan, brief, diff, kind, pass, signal)),
+    )).flat()
+
+    // The third reviewer, when a deployment configured one. It runs after the
+    // agents rather than beside them so its issues join the same round, and a
+    // scan that cannot run contributes a review that says so instead of
+    // nothing — "SonarQube found no issues" and "SonarQube never ran" are not
+    // the same statement about this branch.
+    const sonar = await this.sonarReview(run, sandbox, pass, signal)
+    if (sonar !== undefined) produced.push(sonar)
 
     const goldenFailures = goldenSetFailures(run.spec, [...run.reviews, ...produced])
     if (goldenFailures.length > 0) {
@@ -1289,7 +1297,17 @@ ${built.stderr}`.trim(), this.config.maxOutputBytes),
       )
     }
 
-    const toFix = findingsToFix(produced, this.config.fixSeverity)
+    // Everything still owed an answer, not just what this round raised: a
+    // round that found nothing new does not settle the findings an earlier
+    // round raised and a cancelled pass never reported on, and sending the run
+    // to the pull request on that basis is how 23 findings reach a reviewer
+    // marked as unaddressed.
+    const toFix = outstandingFindings(
+      [...run.reviews, ...produced],
+      run.fixes,
+      this.config.fixSeverity,
+      pass,
+    )
     const exhausted = pass >= this.config.maxCodingPasses
     const nextPhase: StoryRunPhase = toFix.length > 0 && !exhausted
       ? 'coding'
@@ -1435,7 +1453,7 @@ ${built.stderr}`.trim(), this.config.maxOutputBytes),
     // page, and only one of them means the change was checked.
     const unreviewed = run.reviews
       .filter(review => review.incomplete !== undefined)
-      .map(review => `- ${review.kind === 'adversarial' ? 'Adversarial review' : 'Code review'}, `
+      .map(review => `- ${REVIEW_NAMES[review.kind]}, `
         + `pass ${String(review.pass)}: ${review.incomplete ?? ''}`)
     const fixed = run.fixes.flatMap(pass => pass.fixed.map(item => `- ${item.note}`))
     const spec = run.spec
@@ -1499,10 +1517,205 @@ ${built.stderr}`.trim(), this.config.maxOutputBytes),
           findingId: '(all)',
           note: outcome.failure === undefined
             ? `The pass did not account for its findings in the agreed JSON. It said: ${excerpt(outcome.text, 1000)}`
-            : `The pass stopped before accounting for its findings: ${outcome.failure}.`,
+            : `The pass stopped before accounting for its findings: ${outcome.failure}. `
+              + 'Whatever it had already written is committed, so this finding may well have been '
+              + 'addressed — nobody reported on it. It is carried into the next fix pass.',
         }],
         at: Date.now(),
       }
+  }
+
+  /**
+   * One reviewer's pass over the recorded diff.
+   *
+   * Answers a LIST so the caller can start both reviewers at once and flatten
+   * the results: every path here yields exactly one review, and the list is
+   * only the shape that survives `Promise.all`.
+   *
+   * @param run - the run being reviewed.
+   * @param sandbox - its checkout.
+   * @param plan - the plan the change was built from.
+   * @param brief - the story brief both reviewers read.
+   * @param diff - the recorded diff under review.
+   * @param kind - which reviewer this is.
+   * @param pass - the review round.
+   * @param signal - the run's cancellation signal.
+   * @returns the review, as a one-element list.
+   */
+  private async oneReview(
+    run: StoryRun,
+    sandbox: StoryRunSandbox,
+    plan: StoryPlan,
+    brief: StoryBrief,
+    diff: string,
+    kind: StoryReviewKind,
+    pass: number,
+    signal: AbortSignal,
+  ): Promise<readonly StoryReview[]> {
+    const label = REVIEW_NAMES[kind]
+    await this.note(run.id, 'phase', `${label}, pass ${String(pass)}`)
+    // The kind IS the phase here. Both reviewers read the same diff, so the
+    // only thing separating them is the brief they read it with — and an
+    // operator who wants the adversarial pass on a stronger model than the
+    // correctness pass has no other place to say so.
+    const outcome = await this.runAgent(
+      run,
+      sandbox,
+      kind === 'adversarial' ? 'adversarial' : 'review',
+      buildReviewPrompt(this.briefFor(kind), brief, plan, diff),
+      signal,
+    )
+    const parsed = reviewOutputSchema.safeParse(extractJson(outcome.text))
+    if (parsed.success) {
+      // Kept only for the ids the packet actually declared. A reviewer that
+      // invents a criterion, or renames one, must not be able to add it to
+      // the table the release gate reads.
+      const declared = new Set(brief.spec?.acceptanceIds ?? [])
+      const acceptance = (parsed.data.acceptance ?? [])
+        .filter(verdict => declared.has(verdict.id))
+      return [{
+        kind,
+        pass,
+        findings: parsed.data.findings.map(finding => normalizeFinding(finding)),
+        verdict: parsed.data.verdict,
+        ...acceptance.length === 0 ? {} : { acceptance },
+        completedAt: Date.now(),
+      }]
+    }
+    // A review whose TURN failed — the provider refused the request, the
+    // deadline passed, the output ceiling cut the answer off — never got to
+    // an opinion about the change. It is recorded as a review that did not
+    // complete, with the reason, and contributes NO findings: inventing one
+    // would send a coding pass off to fix a defect nobody found, and calling
+    // it a formatting mistake would blame the model for a failure upstream
+    // of it.
+    if (outcome.failure !== undefined) {
+      await this.note(run.id, 'note', `${label} pass ${String(pass)} did not complete: ${outcome.failure}`)
+      return [{
+        kind,
+        pass,
+        findings: [],
+        verdict: 'changes-requested',
+        incomplete: `${outcome.failure}. The implementation is committed on the run branch and was not `
+          + 'judged by this reviewer; run the story again or review the diff by hand.',
+        completedAt: Date.now(),
+      }]
+    }
+    // The turn DID complete and the model answered in prose anyway. That is
+    // the model's own doing, so it is recorded as one MAJOR finding: only a
+    // blocker sends the work back, so the run still terminates while a
+    // reader sees what the reviewer said and that nothing machine-checked it.
+    return [{
+      kind,
+      pass,
+      findings: [{
+        id: `${kind}-unparsed-${String(pass)}`,
+        severity: 'major',
+        summary: 'This review did not answer with the agreed JSON, so its verdict was not machine-read',
+        detail: excerpt(outcome.text, 4000),
+      }],
+      verdict: 'changes-requested',
+      completedAt: Date.now(),
+    }]
+  }
+
+  /**
+   * Scan every checkout with SonarQube and fold its issues into one review.
+   *
+   * Answers `undefined` when no server is configured, which is the default:
+   * a deployment that never set one up must not gain a reviewer that fails.
+   *
+   * Never throws for the scan's own result. A missing scanner, an unreachable
+   * server and a rejected token are all conditions of the machine rather than
+   * of the change, and a run with a reviewed, committed diff must not be
+   * discarded over one — each is recorded as a review that did not complete,
+   * carrying no findings, exactly as an agent reviewer whose turn failed is.
+   *
+   * @param run - the run being reviewed.
+   * @param sandbox - its checkout.
+   * @param pass - the review round these issues belong to.
+   * @param signal - the run's cancellation signal.
+   * @returns the review, or undefined when SonarQube is not configured.
+   */
+  private async sonarReview(
+    run: StoryRun,
+    sandbox: StoryRunSandbox,
+    pass: number,
+    signal: AbortSignal,
+  ): Promise<StoryReview | undefined> {
+    const serverUrl = this.config.sonarUrl.trim()
+    if (serverUrl.length === 0) return undefined
+
+    const { connection } = await this.ctx.remoteHosts.connect(this.address(sandbox))
+    const budget = { ...this.commandBudget(signal), timeoutMs: this.config.sonarTimeoutMs }
+    const findings: StoryReviewFinding[] = []
+    const unreachable: string[] = []
+
+    for (const checkout of sandbox.repositories) {
+      const configuredKey = this.config.sonarProjectKey.trim()
+      const projectKey = configuredKey.length === 0
+        ? sonarProjectKeyFor(checkout.repository)
+        : configuredKey
+      await this.note(run.id, 'phase', `SonarQube scan of ${checkout.repository} as ${projectKey}`)
+      const script = buildSonarScript({
+        workdir: checkout.workdir,
+        serverUrl,
+        projectKey,
+        scannerCommand: this.config.sonarScannerCommand,
+        timeoutSeconds: Math.max(30, Math.floor(this.config.sonarTimeoutMs / 1000)),
+      })
+      // The token is the first line of stdin and appears nowhere in `script`,
+      // so nothing credential-bearing reaches the run's command record.
+      const outcome = await runSandboxCommand(
+        connection,
+        script,
+        undefined,
+        budget,
+        `${this.config.sonarToken}
+`,
+      )
+      const result = readSonarOutput(outcome.stdout, checkout.repository, pass)
+      if (result.verdict === 'passed') {
+        findings.push(...result.findings)
+        await this.note(
+          run.id,
+          'note',
+          `SonarQube reported ${String(result.findings.length)} open issue(s) on ${checkout.repository}`,
+        )
+        continue
+      }
+      unreachable.push(`${checkout.repository}: ${result.verdict}`
+        + (result.reason === undefined ? '' : ` (${result.reason})`))
+      await this.note(
+        run.id,
+        'note',
+        `SonarQube did not scan ${checkout.repository}: ${result.reason ?? result.verdict}`,
+      )
+    }
+
+    // Every checkout failed to scan, so this reviewer has said nothing about
+    // the change and must not read as an approval.
+    if (unreachable.length === sandbox.repositories.length) {
+      return {
+        kind: 'sonarqube',
+        pass,
+        findings: [],
+        verdict: 'changes-requested',
+        incomplete: `the scan did not run — ${unreachable.join('; ')}. The branch was not measured by `
+          + 'SonarQube; check the server URL, the token, and that the scanner is installed in the sandbox.',
+        completedAt: Date.now(),
+      }
+    }
+    return {
+      kind: 'sonarqube',
+      pass,
+      findings,
+      verdict: findings.length === 0 ? 'approved' : 'changes-requested',
+      ...unreachable.length === 0
+        ? {}
+        : { incomplete: `some repositories were not scanned — ${unreachable.join('; ')}.` },
+      completedAt: Date.now(),
+    }
   }
 
   /** The brief one review kind uses. */
@@ -2021,8 +2234,12 @@ ${built.stderr}`.trim(), this.config.maxOutputBytes),
     const message = error instanceof Error ? error.message : String(error)
     const stored = await this.store.mutate(runId, (current) => {
       if (current.phase === 'done' || current.phase === 'failed') return current
+      // A run that died mid-pass must not leave its findings marked as being
+      // worked on: nothing is holding them any more, and the surface would
+      // show a stopped run as busy for as long as anyone left the page open.
+      const { activeFix: _abandoned, ...rest } = current
       return {
-        ...current,
+        ...rest,
         phase: 'failed',
         failure: { code, message, phase: current.phase, at: Date.now() },
       }
