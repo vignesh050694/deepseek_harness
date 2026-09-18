@@ -1,13 +1,15 @@
 /**
  * formatStoryPrompt: the model-facing opening prompt for a story's development
  * conversation. These specs pin the section contract — the title is the goal,
- * the description and acceptance criteria appear only when supplied, and the
- * priority is always a trailing delivery hint — so the model sees the story in
- * its own vocabulary with no UI or transport terms.
+ * the description and acceptance criteria appear only when supplied, the
+ * priority is a trailing delivery hint, and the standing implementation
+ * conventions always close the prompt — so the model sees the story in its own
+ * vocabulary with no UI or transport terms, and never without the instruction
+ * to match the workspace it is developing in.
  */
 import { describe, expect, it } from 'vitest'
 import type { UserStory, UserStoryId } from '@deepseek-ai/dsh-user-story/client'
-import { formatStoryPrompt } from '../src/client/prompt.ts'
+import { formatStoryPrompt, IMPLEMENTATION_CONVENTIONS } from '../src/client/prompt.ts'
 
 function story(overrides: Partial<UserStory> = {}): UserStory {
   return {
@@ -20,8 +22,10 @@ function story(overrides: Partial<UserStory> = {}): UserStory {
   }
 }
 
+const conventions = IMPLEMENTATION_CONVENTIONS.join('\n')
+
 describe('formatStoryPrompt', () => {
-  it('renders the full story with goal, background, definition of done, and priority', () => {
+  it('renders the full story with goal, background, definition of done, priority, and conventions', () => {
     const text = formatStoryPrompt(story({
       description: 'Users need to sign in.',
       acceptanceCriteria: 'A user can log in with email and password.',
@@ -39,6 +43,8 @@ describe('formatStoryPrompt', () => {
       'A user can log in with email and password.',
       '',
       'Priority: high',
+      '',
+      conventions,
     ].join('\n'))
   })
 
@@ -51,6 +57,8 @@ describe('formatStoryPrompt', () => {
       '# Add login',
       '',
       'Priority: high',
+      '',
+      conventions,
     ].join('\n'))
     expect(text).not.toContain('## Description')
     expect(text).not.toContain('## Acceptance criteria')
@@ -66,5 +74,21 @@ describe('formatStoryPrompt', () => {
   it('carries whichever priority the story holds', () => {
     expect(formatStoryPrompt(story({ priority: 'low' }))).toContain('Priority: low')
     expect(formatStoryPrompt(story({ priority: 'medium' }))).toContain('Priority: medium')
+  })
+
+  it('closes every story with the conventions, whatever the optional sections hold', () => {
+    for (const s of [story(), story({ description: 'd' }), story({ acceptanceCriteria: 'a' })]) {
+      expect(formatStoryPrompt(s).endsWith(`\n${conventions}`)).toBe(true)
+    }
+  })
+
+  it('names the repository as the authority and Base UI only as the fallback', () => {
+    const text = formatStoryPrompt(story())
+
+    expect(text).toContain('## Implementation conventions')
+    expect(text).toContain('.dsh/ui-conventions.md')
+    expect(text).toContain('Match this repository before adding to it.')
+    expect(text).toContain('@base-ui/react')
+    expect(text).toContain('established none')
   })
 })
