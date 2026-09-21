@@ -132,6 +132,15 @@ export function UsagePage({ projects, runView, onLoadRuns }: UsagePageProps) {
           </p>
         </header>
 
+        {/* Stated, never implied. Without this the page shows every model as
+            unpriced whether nobody prices them or the rates simply could not be
+            read — and only one of those means the runs were free. */}
+        {runView.pricingError !== undefined && (
+          <p className={css.rateNotice}>
+            {`Rates could not be read, so no cost is shown: ${runView.pricingError}`}
+          </p>
+        )}
+
         <div className={css.statsRow}>
           <div className={css.statCard}>
             <span className={css.statLabel}>Spent today</span>

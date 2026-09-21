@@ -32,6 +32,12 @@ export interface StoryRunView {
   readonly all: readonly StoryRun[]
   /** USD per million tokens per model, as the deployment configured them. */
   readonly pricing: Readonly<Record<string, ModelRate>>
+  /**
+   * Why the rates could not be read, absent when they were. Held apart from
+   * `error`, which is about the runs: a cost column with no rates is a smaller
+   * failure than a board with no runs, and conflating them hid this one.
+   */
+  readonly pricingError?: string
   /** Why the last read failed, absent when it did not. */
   readonly error?: string
 }
@@ -163,8 +169,29 @@ export class StoryRunController {
           // beside the runs keeps a cost view current without its own poll.
           // A write after disposal reaches nobody — `dispose()` clears the
           // listeners — so this needs no second disposal check.
-          const rates = await remote.pricing({})
-          if (rates.ok) this.state = { ...this.state, pricing: rates.value.pricing }
+          //
+          // Contained on purpose. This read is an ENRICHMENT of a run list that
+          // has already arrived: a failure here must cost the cost column, not
+          // the runs. Sharing the outer catch meant one throw marked the whole
+          // view errored and left `pricing` empty for the life of the
+          // controller, which the surface then showed as every model being
+          // unpriced — indistinguishable from a deployment that prices none.
+          try {
+            const rates = await remote.pricing()
+            if (rates.ok) {
+              // The key is dropped rather than set to undefined: the view type
+              // is exact-optional, so "no error" is the absence of the field.
+              const { pricingError: _cleared, ...rest } = this.state
+              this.state = { ...rest, pricing: rates.value.pricing }
+            } else {
+              this.state = { ...this.state, pricingError: rates.error.message }
+            }
+          } catch (error) {
+            this.state = {
+              ...this.state,
+              pricingError: error instanceof Error ? error.message : String(error),
+            }
+          }
         } else {
           this.state = { ...this.state, status: 'error', error: result.error.message }
         }

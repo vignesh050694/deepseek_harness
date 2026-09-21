@@ -5,7 +5,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { StoryRun } from '@deepseek-ai/dsh-story-run/client'
+import type { ModelPricingResult, StoryRun } from '@deepseek-ai/dsh-story-run/client'
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { StoryRunController, isAdvancing, isAwaitingAnswers } from '../src/client/story-run-controller.ts'
 import type { StoryRunRemote } from '../src/client/slots.ts'
 import { diffTotals, diffTruncation, parseUnifiedDiff } from '../src/client/diff.ts'
@@ -52,9 +53,11 @@ function fakeRemote(script: Partial<StoryRunRemote> = {}): {
       calls.push('cancel')
       return script.cancel ? await script.cancel(request) : { ok: true, value: { run: run() } }
     },
-    pricing: async (request) => {
+    // Takes no argument, exactly as the generated contract declares it: a
+    // mock with a parameter is how the real call came to be made with one.
+    pricing: async () => {
       calls.push('pricing')
-      return script.pricing ? await script.pricing(request) : { ok: true, value: { pricing: {} } }
+      return script.pricing ? await script.pricing() : { ok: true, value: { pricing: {} } }
     },
   }
   return { remote, calls }
@@ -81,6 +84,56 @@ describe('StoryRunController', () => {
     await vi.runOnlyPendingTimersAsync()
 
     expect(controller.runFor('story-1')?.id).toBe('new')
+    controller.dispose()
+  })
+
+  it('keeps the runs when the rates cannot be read, and says why', async () => {
+    // The rate read enriches a run list that has already arrived. Sharing the
+    // runs' catch meant one throw here marked the whole view errored and left
+    // `pricing` empty for the controller's life — which the cost page then
+    // showed as every model being unpriced, indistinguishable from a
+    // deployment that prices none.
+    const { remote } = fakeRemote({
+      list: async () => ({ ok: true, value: { runs: [run({ id: 'r1', storyId: 'story-1' })] } }),
+      pricing: async () => { throw new Error('rates unreachable') },
+    })
+    const controller = new StoryRunController(remote)
+    controller.open('proj-1')
+    await vi.runOnlyPendingTimersAsync()
+
+    const view = controller.getSnapshot()
+    expect(view.status).toBe('ready')
+    expect(view.all).toHaveLength(1)
+    expect(view.pricingError).toBe('rates unreachable')
+    controller.dispose()
+  })
+
+  it('clears a past rate failure once the rates come back', async () => {
+    let fail = true
+    const { remote } = fakeRemote({
+      list: async () => ({ ok: true, value: { runs: [run({ id: 'r1', storyId: 'story-1', phase: 'done' })] } }),
+      pricing: async (): Promise<RemoteResult<ModelPricingResult>> => {
+        if (fail) {
+          fail = false
+          return { ok: false, error: { code: 'X', message: 'down', details: {} } }
+        }
+        return {
+          ok: true,
+          value: { pricing: { 'a/b': { input: 1, output: 2, source: 'configured' } } },
+        }
+      },
+    })
+    // A parked run, and refresh driven by hand: a run still advancing polls
+    // again on its own, which would clear the failure before it was observed.
+    const controller = new StoryRunController(remote)
+    controller.open('proj-1')
+    await vi.runOnlyPendingTimersAsync()
+    expect(controller.getSnapshot().pricingError).toBe('down')
+
+    await controller.refresh()
+    const view = controller.getSnapshot()
+    expect(view.pricingError).toBeUndefined()
+    expect(view.pricing['a/b']).toEqual({ input: 1, output: 2, source: 'configured' })
     controller.dispose()
   })
 

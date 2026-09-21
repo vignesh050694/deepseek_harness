@@ -181,12 +181,20 @@ function reasoningInfo(
  * not "this route is free". Reporting those zeros would turn an unknown spend
  * into a confident $0.00 on somebody's cost page, so they are omitted and the
  * route reads as unpriced instead.
+ *
+ * The exception is a route whose id ends in `:free`. There the zeros are the
+ * published price rather than a gap in the catalog — the suffix is the
+ * provider's own statement that the route costs nothing — and omitting them
+ * left a page that ran entirely on free models unable to say so, showing every
+ * row as unpriced exactly as it would for a route nobody has rates for.
  * @param model - the resolved catalog model.
  * @returns the `rates` field, or an empty object for a route the catalog does not price.
  */
 function rateInfo(model: Model<Api>): Pick<LlmResolvedModelInfo, 'rates'> | Record<string, never> {
   const { input, output, cacheRead, cacheWrite } = model.cost
-  if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) return {}
+  if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) {
+    return model.id.endsWith(':free') ? { rates: { input: 0, output: 0 } } : {}
+  }
   return {
     rates: {
       input,

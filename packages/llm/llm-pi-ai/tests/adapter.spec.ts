@@ -438,6 +438,32 @@ describe('provider profile lifecycle', () => {
     expect((await declared.llm.resolveModelInfo('acme-gateway', 'acme-large')).rates).toBeUndefined()
   })
 
+  it('prices a :free route at zero, because there the zeros are the published price', async () => {
+    // Same all-zero cost record as an undescribed route, opposite meaning: the
+    // `:free` suffix is the provider's own statement that the route costs
+    // nothing. Without this a deployment running entirely on free models could
+    // not tell "these were free" from "nobody has rates for these".
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'acme-gateway': {
+          baseURL: 'https://acme.example/v1',
+          api: 'openai-completions',
+          models: [
+            { id: 'acme-large:free', name: 'Acme Large (free)' },
+            { id: 'acme-large', name: 'Acme Large' },
+          ],
+        },
+      },
+    })
+
+    expect((await ctx.llm.resolveModelInfo('acme-gateway', 'acme-large:free')).rates)
+      .toEqual({ input: 0, output: 0 })
+    // The paid sibling is untouched: only the suffix changes the reading.
+    expect((await ctx.llm.resolveModelInfo('acme-gateway', 'acme-large')).rates).toBeUndefined()
+  })
+
   it('exposes pi-ai model thinking levels verbatim without inventing a provider default', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)

@@ -70,7 +70,12 @@ export interface StoryRunRemote {
   }) => Promise<RemoteResult<StartStoryRunResult>>
   answer: (request: AnswerClarificationRequest) => Promise<RemoteResult<AnswerClarificationResult>>
   cancel: (request: { runId: string }) => Promise<RemoteResult<CancelStoryRunResult>>
-  pricing: (request: Record<string, never>) => Promise<RemoteResult<ModelPricingResult>>
+  /**
+   * The rates, keyed by model id. Takes NO argument: the host verb declares
+   * none, so the generated contract declares none, and every other zero-
+   * argument remote in this client is called the same way.
+   */
+  pricing: () => Promise<RemoteResult<ModelPricingResult>>
 }
 
 /** The spec-packet Remote as this surface calls it. */
